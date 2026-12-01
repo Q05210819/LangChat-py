@@ -22,6 +22,8 @@ class RunContext:
     sampling: SamplingParams
     adapter: object
     client: httpx.AsyncClient
+    knowledge_ids: tuple[str, ...] = ()
+    retrieval: object | None = None
 
 
 def _same(left: ModelMessage, right: ModelMessage) -> bool:

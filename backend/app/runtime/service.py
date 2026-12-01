@@ -25,6 +25,7 @@ from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize
 from app.auth.principal import Principal
 from app.db import Database
+from app.knowledge.retrieval import RetrievalService
 from app.models.service import ModelService
 from app.models.types import ModelChunk, ModelMessage, SamplingParams, Usage
 from app.observability.usage import record_model_call, usage_dict
@@ -134,6 +135,11 @@ class RunService:
             settings.global_run_limit, settings.principal_run_limit,
         )
         self.client_factory = lambda: httpx.AsyncClient()
+        self.retrieval = RetrievalService(
+            settings, database,
+            adapter_factory=self.models.adapter,
+            client_factory=lambda: self.client_factory(),
+        )
 
     @property
     def grace_seconds(self) -> float:
@@ -157,7 +163,8 @@ class RunService:
             # Re-check every bound knowledge base at run time with the same policy entry
             # point as agents. An ORG->PRIVATE flip therefore blocks new runs immediately,
             # before any model call or retrieval happens.
-            for knowledge_id in resolved.definition.get('knowledgeIds') or []:
+            knowledge_ids = tuple(resolved.definition.get('knowledgeIds') or [])
+            for knowledge_id in knowledge_ids:
                 try:
                     await authorize(
                         db, principal, 'use', ResourceRef('knowledge', knowledge_id),
@@ -259,6 +266,8 @@ class RunService:
             sampling=sampling,
             adapter=adapter,
             client=client,
+            knowledge_ids=knowledge_ids,
+            retrieval=self.retrieval,
         )
         prepared = PreparedRun(
             context=context,
@@ -323,7 +332,16 @@ class RunService:
         async for payload in graph.astream(
             {'run_id': handle.run_id}, config, stream_mode='custom',
         ):
-            if not isinstance(payload, dict) or payload.get('kind') != 'chunk':
+            if not isinstance(payload, dict):
+                continue
+            if payload.get('kind') == 'rag':
+                handle.emit('rag.retrieved', {
+                    'items': payload.get('items') or [],
+                    'status': 'completed',
+                    'type': 'rag',
+                })
+                continue
+            if payload.get('kind') != 'chunk':
                 continue
             chunk = payload.get('chunk')
             if not isinstance(chunk, ModelChunk):

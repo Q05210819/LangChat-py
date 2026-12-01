@@ -30,6 +30,18 @@ class Settings(BaseSettings):
     file_url_ttl_seconds: int = Field(default=300, gt=0, le=86400)
     file_signing_secret: SecretStr | None = None
     max_attachments: int = Field(default=6, gt=0)
+    job_lease_seconds: int = Field(default=120, gt=0)
+    job_heartbeat_seconds: int = Field(default=15, gt=0)
+    job_max_attempts: int = Field(default=3, gt=0)
+    job_reconcile_seconds: int = Field(default=30, gt=0)
+    job_stale_seconds: int = Field(default=60, gt=0)
+    job_soft_timeout_seconds: int = Field(default=540, gt=0)
+    job_hard_timeout_seconds: int = Field(default=600, gt=0)
+    job_visibility_timeout_seconds: int = Field(default=900, gt=0)
+    job_poll_seconds: float = Field(default=2, gt=0)
+    jobs_inline_worker: bool = True
+    celery_enabled: bool = False
+    index_embed_batch_size: int = Field(default=16, gt=0, le=256)
     skill_archive_max_bytes: int = Field(default=20 * 1024 * 1024, gt=0)
     skill_unpacked_max_bytes: int = Field(default=100 * 1024 * 1024, gt=0)
     skill_max_files: int = Field(default=1000, gt=0)

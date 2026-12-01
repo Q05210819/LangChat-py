@@ -18,11 +18,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import PlatformError
 from app.auth.entities import now_ms
-from app.auth.policy import ResourceRef, authorize, register_resource
+from app.auth.policy import ResourceRef, authorize
 from app.auth.principal import Principal
 from app.files.entities import StoredFile
 from app.files.storage import LocalStorage
 from app.knowledge.entities import KnowledgeBase, KnowledgeDocument, KnowledgeSegment
+from app.knowledge.indexing import enqueue_index
 from app.knowledge.parsers import ParsedDocument, ParseOptions, parse_content, parse_document
 from app.knowledge.schemas import (
     DocumentDTO,
@@ -36,8 +37,6 @@ from app.knowledge.schemas import (
 )
 from app.knowledge.segments import SegmentSnapshot, chunk_document
 from app.settings import Settings
-
-register_resource('knowledge', KnowledgeBase)
 
 VISIBILITIES = frozenset({'PRIVATE', 'ORG'})
 EMBED_STATUSES = ('pending', 'running', 'completed', 'failed')
@@ -330,10 +329,11 @@ class KnowledgeService:
     async def index(
         self, db: AsyncSession, principal: Principal, knowledge_id: str, body: IndexInput,
     ) -> dict:
-        await self.load_owned(db, principal, knowledge_id)
+        knowledge = await self.load_owned(db, principal, knowledge_id)
         docs = await self._selected_docs(db, knowledge_id, body.docs_ids)
         options = ParseOptions(chunk_size=body.chunk_size, overlap=body.overlap_size)
         submitted = failed = segment_total = 0
+        job_ids: list[str] = []
         now = now_ms()
         for doc in docs:
             doc.embed_start_time = now
@@ -367,6 +367,18 @@ class KnowledgeService:
             doc.segment_count = len(chunks)
             doc.char_count = sum(len(chunk.text) for chunk in chunks)
             doc.updater = principal.subject_id
+            if knowledge.vector_model_id:
+                # Embedding is a durable, recoverable job; the row is created in this
+                # transaction and dispatched only after it commits.
+                try:
+                    ref = await enqueue_index(db, principal, doc.id)
+                except PlatformError as exc:
+                    failed += 1
+                    doc.embed_status = 'failed'
+                    doc.embed_error = exc.message
+                    doc.embed_end_time = now
+                    continue
+                job_ids.append(ref.job_id)
             submitted += 1
             segment_total += len(chunks)
         await db.flush()
@@ -383,6 +395,7 @@ class KnowledgeService:
             'failedCount': failed,
             'segmentCount': segment_total,
             'taskStatus': task_status,
+            'jobIds': job_ids,
         }
 
     def _make_segment(

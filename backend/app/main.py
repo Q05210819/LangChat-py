@@ -18,6 +18,7 @@ from app.db import Database
 from app.files.router import router as files_router
 from app.files.service import FileService
 from app.files.storage import LocalStorage
+from app.jobs.dispatch import JobDispatcher
 from app.knowledge.router import aigc_router as knowledge_aigc_router
 from app.knowledge.router import core_router as knowledge_core_router
 from app.models.router import router as models_router
@@ -58,6 +59,7 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.database = database
         app.state.redis = redis
         app.state.run_service = RunService(settings, database)
+        app.state.job_dispatcher = JobDispatcher(settings, database)
         try:
             await interrupt_stale_runs(database)
         except Exception:
@@ -66,6 +68,7 @@ def create_app(settings: Settings) -> FastAPI:
         try:
             yield
         finally:
+            await app.state.job_dispatcher.drain()
             await redis.aclose()
             await database.close()
 

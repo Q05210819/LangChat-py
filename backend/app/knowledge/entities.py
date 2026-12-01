@@ -1,7 +1,17 @@
-from sqlalchemy import BigInteger, Boolean, Double, ForeignKey, Integer, String, Text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Double,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.auth.entities import Audit, Identity
+from app.auth.policy import register_resource
 from app.db import Base
 
 
@@ -62,6 +72,7 @@ class KnowledgeDocument(Identity, Audit, Base):
     indexing_status: Mapped[int] = mapped_column(Integer, default=0)
     char_count: Mapped[int] = mapped_column(Integer, default=0)
     segment_count: Mapped[int] = mapped_column(Integer, default=0)
+    active_generation_id: Mapped[str | None] = mapped_column(String(50))
 
 
 class KnowledgeSegment(Identity, Audit, Base):
@@ -86,3 +97,59 @@ class KnowledgeSegment(Identity, Audit, Base):
     index_hash: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[int] = mapped_column(Integer, default=0)
     source: Mapped[str] = mapped_column(Text, default='{}')
+
+
+class IndexGeneration(Identity, Audit, Base):
+    """One build of a document index.
+
+    Vectors are written into a generation-specific collection while ``status`` is
+    ``building``; only the generation that is still current may become ``active``.
+    ``fingerprint``/``dimension`` pin the embedding space so vectors from different
+    models are never mixed.
+    """
+
+    __tablename__ = 'aigc_index_generation'
+
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'), index=True,
+    )
+    knowledge_id: Mapped[str] = mapped_column(
+        ForeignKey('aigc_knowledge.id', ondelete='CASCADE'), index=True,
+    )
+    document_id: Mapped[str] = mapped_column(
+        ForeignKey('aigc_docs.id', ondelete='CASCADE'), index=True,
+    )
+    embedding_model_id: Mapped[str] = mapped_column(String(50))
+    fingerprint: Mapped[str] = mapped_column(String(200))
+    dimension: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20), default='building', index=True)
+    collection: Mapped[str] = mapped_column(String(80))
+    segment_count: Mapped[int] = mapped_column(Integer, default=0)
+    activated_at: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class SegmentVector(Identity, Audit, Base):
+    """Exact-search vector row used when pgvector is not available.
+
+    PostgreSQL builds use a system-named ``vector(N)`` collection instead; this table
+    keeps the same (generation, segment, content_revision) key on SQLite so retrieval
+    semantics can be verified without a vector database.
+    """
+
+    __tablename__ = 'aigc_segment_vector'
+    __table_args__ = (UniqueConstraint('generation_id', 'segment_id'),)
+
+    generation_id: Mapped[str] = mapped_column(
+        ForeignKey('aigc_index_generation.id', ondelete='CASCADE'), index=True,
+    )
+    segment_id: Mapped[str] = mapped_column(
+        ForeignKey('aigc_segment.id', ondelete='CASCADE'), index=True,
+    )
+    knowledge_id: Mapped[str] = mapped_column(String(50), index=True)
+    document_id: Mapped[str] = mapped_column(String(50), index=True)
+    content_revision: Mapped[int] = mapped_column(Integer)
+    dimension: Mapped[int] = mapped_column(Integer)
+    embedding: Mapped[str] = mapped_column(Text)
+
+
+register_resource('knowledge', KnowledgeBase)

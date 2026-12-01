@@ -176,7 +176,13 @@ async def delete_doc(
 async def index_knowledge(
     knowledge_id: str, body: IndexInput, db: DB, current: Current, request: Request,
 ):
-    return ok(await service(request).index(db, current.principal, knowledge_id, body))
+    result = await service(request).index(db, current.principal, knowledge_id, body)
+    job_ids = result.pop('jobIds', [])
+    if job_ids:
+        # Delivery happens only after the transaction commits; the job row is the fact.
+        await db.commit()
+        request.app.state.job_dispatcher.schedule(job_ids)
+    return ok(result)
 
 
 @core_router.post('/knowledges/{knowledge_id}/parse-preview')

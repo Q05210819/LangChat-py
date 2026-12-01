@@ -1,9 +1,9 @@
 """Real LangGraph standard graph for one run.
 
-The graph has a single model node today; T7/T9 add retrieval and tool nodes as additional
-nodes/edges without changing the run service. Custom stream mode carries canonical
-``ModelChunk`` objects to the service. The checkpointer is keyed by ``run_id`` only for
-in-run recovery; conversation history is always read from business messages.
+The graph retrieves scoped knowledge (when the agent binds any) and then calls the model.
+Custom stream mode carries canonical ``ModelChunk``/``rag`` objects to the service. The
+checkpointer is keyed by ``run_id`` only for in-run recovery; conversation history is
+always read from business messages.
 """
 
 import asyncio
@@ -15,7 +15,8 @@ from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 
 from app.api.errors import PlatformError
-from app.models.types import ModelRequest
+from app.knowledge.retrieval import KnowledgeHit, RetrievalRequest
+from app.models.types import ModelMessage, ModelRequest
 from app.runtime.context import RunContext
 from app.runtime.types import RunCancelled
 from app.settings import Settings
@@ -24,6 +25,25 @@ from app.settings import Settings
 class GraphState(TypedDict, total=False):
     run_id: str
     text: str
+    retrieval: str
+
+
+def _retrieval_message(hits: list[KnowledgeHit]) -> ModelMessage:
+    lines = ['以下是知识库检索到的参考资料，回答时优先依据这些内容，并注明引用的文档：']
+    for number, hit in enumerate(hits, 1):
+        lines.append(
+            f'[{number}] {hit.knowledge_name} / {hit.document_name}\n{hit.content}',
+        )
+    return ModelMessage('system', '\n\n'.join(lines))
+
+
+def _with_retrieval(
+    messages: tuple[ModelMessage, ...], block: str,
+) -> tuple[ModelMessage, ...]:
+    context_message = ModelMessage('system', block)
+    if messages and messages[0].role == 'system':
+        return (messages[0], context_message, *messages[1:])
+    return (context_message, *messages)
 
 
 async def _next_chunk(iterator, cancel: asyncio.Event, idle_seconds: float):
@@ -53,10 +73,42 @@ async def _next_chunk(iterator, cancel: asyncio.Event, idle_seconds: float):
 
 
 def build_graph(settings: Settings, context: RunContext, cancel: asyncio.Event):
+    async def retrieve_node(state: GraphState) -> GraphState:
+        if context.retrieval is None or not context.knowledge_ids:
+            return {}
+        query = next(
+            (message.content for message in reversed(context.messages)
+             if message.role == 'user'),
+            '',
+        )
+        try:
+            hits = await context.retrieval.retrieve(RetrievalRequest(
+                principal=context.principal,
+                knowledge_ids=list(context.knowledge_ids),
+                query=query,
+                agent_revision_id=context.agent.revision_id,
+            ))
+        except PlatformError as exc:
+            # Policy is re-checked at retrieval time; a revoked share aborts the run.
+            if exc.http_status == 403:
+                raise PlatformError(
+                    'AGENT_KB_DENIED', '无权使用智能体绑定的知识库', 403,
+                ) from exc
+            raise
+        writer = get_stream_writer()
+        writer({'kind': 'rag', 'items': [hit.reference() for hit in hits]})
+        if not hits:
+            return {}
+        return {'retrieval': _retrieval_message(hits).content}
+
     async def model_node(state: GraphState) -> GraphState:
         writer = get_stream_writer()
+        messages = context.messages
+        block = state.get('retrieval')
+        if block:
+            messages = _with_retrieval(messages, block)
         iterator = context.adapter.stream(ModelRequest(
-            messages=context.messages, sampling=context.sampling,
+            messages=messages, sampling=context.sampling,
         ))
         parts: list[str] = []
         try:
@@ -76,7 +128,9 @@ def build_graph(settings: Settings, context: RunContext, cancel: asyncio.Event):
         return {'run_id': state.get('run_id', ''), 'text': ''.join(parts)}
 
     builder = StateGraph(GraphState)
+    builder.add_node('retrieve', retrieve_node)
     builder.add_node('model', model_node)
-    builder.add_edge(START, 'model')
+    builder.add_edge(START, 'retrieve')
+    builder.add_edge('retrieve', 'model')
     builder.add_edge('model', END)
     return builder.compile(checkpointer=InMemorySaver())

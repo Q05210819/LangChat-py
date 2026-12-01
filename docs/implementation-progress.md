@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- 当前任务：T6 / M3 文档、解析、分段及即时权限（代码与自动验证完成），下一项 T7 / M3 索引任务、向量化与检索
+- 当前任务：T7 / M3 索引任务、向量化与检索（代码与自动验证完成），下一项 T8 / M4 Skill 包与文档工具
 - 上游固定提交：`2a6285a6b8c51d51cdc599771bb667a30bc03f5c`
 - 版本控制：本目录已 `git init`（main），基线已提交，之后每任务一份本地提交；未推送
 
@@ -196,6 +196,43 @@
 - 向量化与召回属于 T7：当前 `index` 只做解析/分段并如实标记 `pending`，不会伪造向量或 `completed`。
 - 未在原前端页面上传/预览/编辑分段；前端 typecheck/build 尚未在本轮运行。
 
+## T7 / M3：索引任务、向量化与检索
+
+状态：代码实现与自动验证完成；真实 PostgreSQL+pgvector、Redis/Celery、真实模型服务与前端联调待配置。
+
+### 代码实现
+
+- `app/jobs/entities.py` + `migrations/versions/0006_jobs_vectors.py`：`aigc_job`（`kind/status/attempt/attempt_token/available_at/lease_expires_at/progress/payload/error`）与 `aigc_index_generation`（每文档一个索引版本：`fingerprint=PROVIDER:model`、`dimension`、`status=building|active|retired|superseded|failed`、`collection=idx_<uuid>`、`segment_count/activated_at`），显式 DDL、索引与命名约束，upgrade/downgrade 可重复。
+- `app/jobs/leases.py`：所有状态迁移都是对 `(id, status, attempt_token)` 的条件 UPDATE 并按 rowcount 判定；`claim_job` 只领取 `queued` 或租约过期的 `running`，`heartbeat` 续租，`complete_job`/`fail_job` 以租约 token 围栏；`reconcile_jobs` 把过期租约重新入队，达到 `max_attempts` 时终态失败并写 `任务租约已过期，达到最大重试次数`。
+- `app/knowledge/indexing.py`：`enqueue_index` 在一个事务内创建新 generation + queued job，并把同文档仍在 building 的旧 generation 标记 `superseded`；`IndexingService.run_job` 领取任务、心跳续租、按批（`index_embed_batch_size`）调用 embeddings 适配器；写入前校验 `model_fingerprint` 与 `dimension`，激活前重新读取分段 `content_revision` 并比对，变化则 `INDEX_SEGMENTS_CHANGED` 可重试；只有 `complete_job` 条件更新成功才把 generation 置 `active`、退役旧版本、更新文档 `embedStatus=completed`/`indexingStatus=1`，因此重复投递、迟到 worker 或已被接管的 worker 都无法覆盖当前索引。
+- `app/knowledge/pgvector.py`：`VectorStore` 按 generation 独立集合写入。PostgreSQL 使用 `vector(N)` 表 + pgvector `<=>` 余弦距离；SQLite 使用 `aigc_segment_vector` 精确存储（JSON 向量），在 SQL 过滤后再计算余弦，保证测试与生产语义一致。
+- `app/knowledge/retrieval.py`：`RetrievalRequest`/`KnowledgeHit`；检索在 SQL 中完成知识库状态、文档启用、分段启用与 `content_revision` 过滤，`score <= threshold` 直接排除，命中后逐条重新 `authorize` 再返回；显式传入的不可读知识库按 403（而非静默跳过）避免泄露；`KnowledgeHit.reference()` 输出前端 `rag.retrieved` 的 camelCase 引用字段。
+- `app/runtime/graph.py`：标准图改为 `START → retrieve → model → END`；`retrieve` 仅在 `RunContext.retrieval` 与 `knowledgeIds` 同时存在时执行，查询取最后一条用户消息，403 映射为 `AGENT_KB_DENIED`，命中内容作为系统消息注入到 Agent 系统提示之后；`model` 节点照常流式输出。
+- `app/runtime/service.py`：`RunService` 构造 `RetrievalService` 并注入 `RunContext`；自定义流中 `{'kind':'rag'}` 载荷映射为 `rag.retrieved` 事件 `{items, status:'completed', type:'rag'}`，由既有 SSE 适配器放入 `choices[0].delta.event`。
+- `app/jobs/celery_app.py`、`app/jobs/tasks.py`：Celery 应用（broker/backend 复用 `redis_url`），`acks_late`、`reject_on_worker_lost`、`prefetch=1`、visibility timeout、软/硬时限；任务内自建 `Database`/`IndexingService` 并调用 `run_job`。
+- `app/jobs/dispatch.py`：`JobDispatcher` 在事务提交后投递。`celery_enabled=True` 时发 Celery；本机默认 `celery_enabled=False` + `jobs_inline_worker=True`，在 API 进程内以并发 1 运行，符合“1 API worker / 1 文档并发”的预算。
+- `app/jobs/reconcile.py`：`python -m app.jobs.reconcile` 运行对账循环（回收过期租约 + 运行到期任务），故意不在 API lifespan 自动启动。
+- `app/knowledge/service.py` / `router.py`：配置了向量模型的知识库在 `index` 时入队持久任务；路由在 `db.commit()` 之后才调用 `schedule()`，因此任务行先落库、投递失败可由对账恢复；未配置向量模型的旧行为保持不变（只解析分段并如实 `PENDING`）。
+- `app/settings.py`：新增 `celery_enabled`（默认 False）与既有租约/心跳/重试/时限/批大小配置。
+- 修正：`IndexingService`/`RetrievalService` 的默认 `adapter_factory`（`ModelService.adapter`）是 async，此前仅在测试注入同步假适配器时通过；现在统一 `await`，并相应把测试工厂改为 async。
+
+### 自动验证
+
+在 `backend/`：
+
+- `uv run pytest -q`：70 passed
+- `uv run ruff check .`：All checks passed
+- `uv run pytest -q tests/integration/test_index_recovery.py tests/integration/test_retrieval_scope.py tests/integration/test_rag_runtime.py tests/integration/test_migrations.py`：13 passed
+- 覆盖断言：同一任务重复投递只成功一次；租约过期后旧 worker 的完成写入被围栏拒绝；达到最大次数终态失败且错误文案固定；新入队把旧 building 版本置 `superseded`；激活前后分段 `contentRevision` 变化返回可重试错误且不激活；检索的私有/组织共享可见性、显式越权 403、阈值过滤、命中后二次鉴权；`0006_jobs_vectors` upgrade→downgrade→upgrade 与 ORM schema 一致。
+- 端到端 RAG（`tests/integration/test_rag_runtime.py`，单个受控 httpx 上游同时提供 `/embeddings` 与 `/chat/completions`）：上传文档 → 经 API 入队 → 内联 worker 向量化 → `index-status` 完成；运行 `/chat/completions` 后 SSE 恰好一条 `rag.retrieved`，`items[0]` 的 `knowledgeId/docsId/content/score/metadata.contentRevision` 正确，且模型实际收到的消息包含检索内容、运行期确实对查询做了向量化。
+
+### 待真实联调
+
+- 未在真实 PostgreSQL 16 + pgvector 上创建 `vector(N)` 表并执行 `<=>` 检索；SQLite 精确存储只验证了算法与过滤语义。
+- 未启动 Redis/Celery 真实 worker，也未执行“运行中杀死 worker 后由对账恢复”的实机检查；当前仅用租约测试模拟过期与重复投递。
+- 未配置真实 embeddings/chat 模型服务；受控上游验证了协议与链路，真实供应商的维度、限流与超时行为待配置后确认。
+- 未在原前端页面走“上传 → 索引 → 提问 → 引用”全流程；前端 typecheck/build 仍未在本轮运行。
+
 ## 下一步
 
-T7 / M3：索引任务、向量化与检索。先写索引恢复与检索作用域失败测试，再实现 `jobs` 租约、`app/knowledge/indexing|retrieval|pgvector`、`RetrievalRequest`/`KnowledgeHit`，并保证检索复用同一 principal/可见性策略。
+T8 / M4：Skill 包与文档工具。按执行计划先补 ToolCall/ToolResult/ToolExecutor 的失败测试，再实现 Skill 包加载、文档工具与运行期工具循环（复用 T5 `RunContext` 与 T7 检索结果），并保持权限与状态校验不被绕过。
