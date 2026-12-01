@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- 当前任务：T11 / M6 应用 API Key 与对外兼容（代码与自动验证完成），下一项 T12 / M6 市场与可观测
+- 当前任务：T12 / M6 Agent 市场与可观测隐私（代码与自动验证完成），下一项 T13 / M7 外部连接与集成矩阵
 - 上游固定提交：`2a6285a6b8c51d51cdc599771bb667a30bc03f5c`
 - 版本控制：本目录已 `git init`（main），基线已提交，之后每任务一份本地提交；未推送
 
@@ -366,7 +366,39 @@
 - “复制出的密钥确实可用”与“日志中无密钥明文”在当前环境以自动化断言（secret 接口往返、`credentials` 只存密文、请求日志不含原文）验证，尚无生产日志落盘检查，待部署环境确认。
 - 未在原前端 API Key 面板验证“创建 → 复制 → 调 OpenAI 接口”全流程；前端 typecheck/build 仍未在本轮运行。
 
+## T12 / M6：Agent 市场与可观测隐私
+
+状态：代码实现与自动验证完成；真实 PostgreSQL/Redis/模型服务联调与前端页面实测待配置。
+
+### 代码实现
+
+- `app/observability/entities.py`：`ModelCall` 新增可追溯维度与计费快照 `model_id`（索引，无外键，模型删除后报表仍可读）、`model_name`、`call_type`、`scene`、`billing_type`、`input_price/output_price/times_price`、`amount`；状态语义改为 `SUCCESS/ERROR`。
+- `app/observability/usage.py`：`record_model_call` 在调用发生时快照模型 ID/名称、调用类型、场景、计费方式与三项单价，并按 `TOKEN`（输入/输出 token × 单价 ÷ 1000，`ROUND_HALF_UP` 到 6 位）或 `TIMES` 计算 `amount`；缺失 usage 或单价时 `amount` 为 `NULL`，绝不以 0 冒充未知消耗。`total_amount` 统一三条规则：窗口无调用为 0，全部可计价为求和，存在调用但均不可计价为 `NULL`。
+- `app/runtime/service.py`：`_finalize` 只在模型确实被调用时写入一行 `ModelCall`，传入模型快照与价格，成功写 `SUCCESS`、失败写 `ERROR`（错误码保留 `MODEL_UPSTREAM_ERROR` 等）。
+- `app/observability/service.py`：`GET /api/v1/monitor/model-calls/overview` 的聚合逻辑。窗口 null/≤0 回退 7 天、上限 90 天；四张指标卡为调用总量/Token 消耗/平均耗时/调用成功率，成功率 `%.1f%%`（无调用为 `100.0%`）；趋势按本地日零填充；provider/callType/scene 分布空值归“未标注”；Top 模型按 token 降序取 8；最近调用取 10 条且只含元数据；`unknownUsageCount` 明确统计 usage 缺失的调用。`GET /api/v1/explore/overview` 只用本组织真实 `aigc_message`/`users`/`aigc_agent` 数据：消息数/Token 消耗/新增用户与“前 7 天”比较（持平或 `±N`），应用数含草稿与发布并提示已发布数；三条趋势零填充，治理/文档/供应商/最近活动为空列表，不生成演示数字。
+- `app/observability/router.py`：监控总览要求权限 `aigc:monitor:model-call`（`role_ops` 与管理员具备，普通成员 403）；Explore 对所有已登录成员开放。两者均按主体组织隔离。
+- `app/agents/market.py`：`GET /api/v1/market/agents` 只返回 `PUBLISHED` 且通过 `resource_predicate(..., 'use', kind='agent')` 的 Agent，因此私有智能体不会进入他人市场，组织共享仍受“可见即可用”规则约束；`GET /api/v1/market/agents/{id}/stats` 仅所有者可读，按 `Run.api_key_id` 给出整体与每个 API Key 的调用数、输入/输出/总 token、未知 usage 数、失败数、平均耗时、快照金额与最后调用时间，不返回任何消息正文、提示词或密钥。
+- `migrations/versions/0011_observability.py`：新增上述列与 `ix_aigc_model_call_model_id`；`call_type/scene` 用 server default 兼容存量行，并把历史 `COMPLETED/FAILED` 归一为 `SUCCESS/ERROR`。`tests/integration/test_migrations.py` 的 HEAD、离线段落与 ORM 精确比对同步更新。
+- `app/main.py` 挂载 market/monitor/explore 路由。未改前端：监控页、Explore 页与市场页的现有 API 客户端可直接消费对应契约，本轮无必须的最小前端改动，故 `docs/frontend-changes.md` 未变。
+
+### 自动验证
+
+在 `backend/`：
+
+- `uv run pytest -q tests/integration/test_monitor_privacy.py`：6 passed（先以 404 失败确认接口不存在，再实现转绿）
+- `uv run pytest -q tests/integration/test_migrations.py`：2 passed（SQLite 全量升降级 + `alembic check` 与 ORM 精确一致，PostgreSQL 离线 DDL 含新索引）
+- `uv run pytest -q`：165 passed，1 warning（技能包 zip 重名，与本任务无关）
+- `uv run ruff check app tests migrations`：All checks passed
+- 覆盖断言：私有已发布 Agent 不出现在他人管理列表/市场且直接调用 403；改为组织共享后进入两者并可运行；草稿组织共享可管理但不上市场；禁用后移出市场且调用 403；空窗口为真实零态（四项指标文案/色调、7 个零趋势点、金额 0）；0→7、500→90 的窗口回退与截断；成功+失败调用的聚合（2 次、11 token、成功率 50.0%、失败 1 次、error 色调、金额 0.0095 CNY、分布与 Top 模型/最近调用）；数据库行快照 modelId/modelName/callType/scene/计费方式/单价/金额，失败行金额与 token 均为 `NULL`；无 usage 的成功调用以 `totalToken=null`、`unknownUsageCount=1`、`totalAmount=null` 呈现；运维角色可读聚合但不能读他人密钥列表/明文/消息正文、不能改他人 Agent、市场中看不到私有 Agent；所有者可按 Key 查看聚合且无正文；Explore 使用真实用户数/消息数/Token 数与前 7 天对比，四种角色均可访问。
+
+### 待真实联调
+
+- 未在 PostgreSQL 上验证 0011 的批处理 ALTER 与大数据量聚合性能；当前 SQLite 迁移/ORM 精确比对与 PostgreSQL 离线 DDL 通过。
+- 未对运行中的前端执行监控页、Explore 页、市场页的浏览器联调与 typecheck/build；接口契约已由集成测试覆盖。
+- 未接真实模型服务，Token 与延迟为受控上游数据；计费金额仅验证 TOKEN 场景与未知 usage 语义，TIMES 计价有单元级实现但未纳入本任务集成断言。
+- 未验证跨时区部署下“本地日”趋势分桶；当前以服务进程本地时区切日，待部署配置确认。
+
 ## 下一步
 
-T12 / M6：Agent 市场与可观测（隐私）。计划新增 `app/agents/market.py`、`app/observability/{service,router}.py` 与 `tests/integration/test_monitor_privacy.py`，先写失败测试验证监控数据不泄漏会话正文/密钥/工具结果，再实现市场发布与监控聚合接口。
+T13 / M7：外部连接与集成矩阵。按 `docs/06-implementation-tasks.md` 推进知识库 Milvus、文件 S3、Docling 解析等可选连接器，输出 `docs/integration-matrix.md` 与 `deploy/optional-services.md`，并保持“需要外部服务的能力记为待联调、不伪造通过”的约束。
 

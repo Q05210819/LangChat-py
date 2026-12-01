@@ -1,6 +1,8 @@
-"""Per-call observability records. Billing snapshots are added in T12."""
+"""Per-call observability records and the immutable billing snapshot for each call."""
 
-from sqlalchemy import BigInteger, ForeignKey, Integer, String
+from decimal import Decimal
+
+from sqlalchemy import BigInteger, ForeignKey, Integer, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.auth.entities import Identity, now_ms
@@ -16,12 +18,26 @@ class ModelCall(Identity, Base):
     organization_id: Mapped[str] = mapped_column(
         ForeignKey('organizations.id'), index=True,
     )
+    # Dimensions are snapshotted so reports stay truthful after a model is renamed or
+    # removed. ``model`` keeps the upstream wire name; ``model_name`` is the catalog name.
+    model_id: Mapped[str | None] = mapped_column(String(50), index=True)
+    model_name: Mapped[str | None] = mapped_column(String(100))
     provider: Mapped[str] = mapped_column(String(50))
     model: Mapped[str] = mapped_column(String(200))
+    call_type: Mapped[str] = mapped_column(String(20), default='CHAT')
+    scene: Mapped[str] = mapped_column(String(50), default='AGENT_CHAT')
     prompt_tokens: Mapped[int | None] = mapped_column(Integer)
     completion_tokens: Mapped[int | None] = mapped_column(Integer)
     total_tokens: Mapped[int | None] = mapped_column(Integer)
     latency_ms: Mapped[int | None] = mapped_column(BigInteger)
-    status: Mapped[str] = mapped_column(String(20), default='COMPLETED')
+    status: Mapped[str] = mapped_column(String(20), default='SUCCESS')
     error_code: Mapped[str | None] = mapped_column(String(100))
+    # Prices and the computed amount are the values in force when the call happened;
+    # later model price edits must not rewrite history. ``amount`` stays NULL when usage
+    # or pricing is unknown — unknown consumption is never recorded as zero.
+    billing_type: Mapped[str | None] = mapped_column(String(20))
+    input_price: Mapped[Decimal | None] = mapped_column(Numeric(10, 6))
+    output_price: Mapped[Decimal | None] = mapped_column(Numeric(10, 6))
+    times_price: Mapped[Decimal | None] = mapped_column(Numeric(10, 6))
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(16, 6))
     create_time: Mapped[int] = mapped_column(BigInteger, default=now_ms)

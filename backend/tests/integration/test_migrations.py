@@ -28,7 +28,7 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0010_agent_api_key'
+HEAD = '0011_observability'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
@@ -178,6 +178,7 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'CREATE INDEX ix_aigc_conversation_api_key_id '
         'ON aigc_conversation (api_key_id)',
         'CREATE INDEX ix_aigc_run_api_key_id ON aigc_run (api_key_id)',
+        'CREATE INDEX ix_aigc_model_call_model_id ON aigc_model_call (model_id)',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout

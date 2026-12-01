@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request
 from redis.asyncio import Redis
 from sqlalchemy import text
 
+from app.agents.market import router as market_router
 from app.agents.router import router as agents_router
 from app.analysis.datasources import DatasourceService
 from app.analysis.router import analysis_router
@@ -29,6 +30,8 @@ from app.knowledge.router import core_router as knowledge_core_router
 from app.mcp.router import router as mcp_router
 from app.mcp.service import McpService
 from app.models.router import router as models_router
+from app.observability.router import explore_router
+from app.observability.router import router as monitor_router
 from app.runtime.router import router as runtime_router
 from app.runtime.service import RunService, interrupt_stale_runs
 from app.settings import Settings
@@ -103,6 +106,9 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(knowledge_core_router)
     app.include_router(datasources_router)
     app.include_router(analysis_router)
+    app.include_router(market_router)
+    app.include_router(monitor_router)
+    app.include_router(explore_router)
 
     @app.get("/health/live")
     async def live():
