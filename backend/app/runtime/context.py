@@ -7,8 +7,10 @@ import httpx
 
 from app.agents.service import ResolvedAgent
 from app.auth.principal import Principal
+from app.mcp.entities import McpServer
 from app.models.entities import Model
 from app.models.types import ModelMessage, SamplingParams, ToolSpec
+from app.tools.mcp import McpManager
 from app.tools.registry import ToolRegistry
 
 
@@ -27,6 +29,8 @@ class RunContext:
     retrieval: object | None = None
     tool_specs: tuple[ToolSpec, ...] = ()
     tools: ToolRegistry | None = None
+    mcp_servers: tuple[McpServer, ...] = ()
+    mcp_manager: McpManager | None = None
 
 
 def _same(left: ModelMessage, right: ModelMessage) -> bool:

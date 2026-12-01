@@ -21,6 +21,8 @@ from app.files.storage import LocalStorage
 from app.jobs.dispatch import JobDispatcher
 from app.knowledge.router import aigc_router as knowledge_aigc_router
 from app.knowledge.router import core_router as knowledge_core_router
+from app.mcp.router import router as mcp_router
+from app.mcp.service import McpService
 from app.models.router import router as models_router
 from app.runtime.router import router as runtime_router
 from app.runtime.service import RunService, interrupt_stale_runs
@@ -61,6 +63,7 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.redis = redis
         app.state.run_service = RunService(settings, database)
         app.state.skill_service = app.state.run_service.skills
+        app.state.mcp_service = McpService()
         app.state.job_dispatcher = JobDispatcher(settings, database)
         try:
             await interrupt_stale_runs(database)
@@ -85,6 +88,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(agents_router)
     app.include_router(runtime_router)
     app.include_router(skills_router)
+    app.include_router(mcp_router)
     app.include_router(knowledge_aigc_router)
     app.include_router(knowledge_core_router)
 

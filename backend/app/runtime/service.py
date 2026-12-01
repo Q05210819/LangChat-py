@@ -10,7 +10,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import httpx
@@ -26,6 +26,7 @@ from app.auth.policy import ResourceRef, authorize
 from app.auth.principal import Principal
 from app.db import Database
 from app.knowledge.retrieval import RetrievalService
+from app.mcp.service import McpService
 from app.models.service import ModelService
 from app.models.types import ModelChunk, ModelMessage, SamplingParams, Usage
 from app.observability.usage import record_model_call, usage_dict
@@ -42,6 +43,8 @@ from app.runtime.graph import build_graph
 from app.runtime.types import RunCancelled, RunEvent, RunInput, RunResult
 from app.settings import Settings
 from app.skills.service import SkillService
+from app.tools.mcp import McpManager
+from app.tools.registry import merge_registries
 from app.tools.skills import build_skill_registry
 
 
@@ -134,6 +137,8 @@ class RunService:
         self.models = ModelService(settings)
         self.conversations = ConversationService(settings)
         self.skills = SkillService(settings, database)
+        self.mcp = McpService()
+        self.mcp_manager = McpManager(settings)
         self.admission = Admission(
             settings.global_run_limit, settings.principal_run_limit,
         )
@@ -193,6 +198,11 @@ class RunService:
                 await self.skills.for_run(db, principal, skill_ids) if skill_ids else []
             )
             registry = build_skill_registry(principal, self.skills, pairs) if pairs else None
+
+            mcp_ids = list(resolved.definition.get('mcpIds') or [])
+            mcp_servers = (
+                await self.mcp.for_run(db, principal, mcp_ids) if mcp_ids else []
+            )
 
             first = next(
                 (item.content for item in incoming if item.role == 'user'),
@@ -282,6 +292,8 @@ class RunService:
             retrieval=self.retrieval,
             tool_specs=tuple(registry.specs()) if registry is not None else (),
             tools=registry,
+            mcp_servers=tuple(mcp_servers),
+            mcp_manager=self.mcp_manager,
         )
         prepared = PreparedRun(
             context=context,
@@ -297,10 +309,26 @@ class RunService:
 
     async def execute(self, handle: RunHandle) -> None:
         prepared = handle.prepared
+        mcp_run = None
         try:
             async with self.admission.slot(prepared.admission_key):
+                context = prepared.context
+                if context.mcp_servers and context.mcp_manager is not None:
+                    # Sessions are opened and closed in this task, so a session is never
+                    # reused across runs or shared between principals.
+                    mcp_run = await context.mcp_manager.open_run(list(context.mcp_servers))
+                    registry = merge_registries(
+                        context.tools, mcp_run.registry,
+                        max_result_chars=self.settings.tool_result_max_chars,
+                    )
+                    prepared.context = replace(
+                        context, tools=registry, tool_specs=tuple(registry.specs()),
+                    )
                 await self._drive(handle, prepared)
         finally:
+            if mcp_run is not None:
+                with suppress(BaseException):
+                    await mcp_run.aclose()
             with suppress(BaseException):
                 await prepared.context.client.aclose()
             handle.queue.put_nowait(None)

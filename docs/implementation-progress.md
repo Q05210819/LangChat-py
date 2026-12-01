@@ -269,6 +269,40 @@
 - 未在原前端 Skill 页面走“上传 → 浏览 → 编辑 → 启停 → 对话调用”全流程；前端 typecheck/build 仍未在本轮运行。
 - 技能工具当前只有“读取文档”能力；计划中的 `file_refs` 未加入 `ToolResult`，因为前端 SSE 契约目前只消费 `tool.before`/`tool.executed` 的名称、参数、状态与文本结果，后续引入附件引用时再扩展。
 
+## T9 / M4：MCP 网络与可信 STDIO
+
+状态：代码实现与自动验证完成；真实远端 Docker Engine、真实 MCP 上游与原 MCP 页面联调待配置。
+
+### 代码实现
+
+- `app/mcp/entities.py` + `migrations/versions/0008_mcp.py`：`aigc_mcp`（组织、名称、描述、传输类型、端点、请求头、`mcpJson`、镜像、Docker host、站点/封面、标签、授权开关、超时）；显式 DDL、索引、外键，upgrade/downgrade 可重复且与 ORM schema 一致。
+- `app/mcp/schemas.py` / `app/mcp/service.py` / `app/mcp/router.py`：`/api/v1/aigc/mcp` 的列表/详情/创建/更新/删除；传输类型限定 `HTTP|SSE|STDIO|DOCKER`，HTTP/SSE 必须有端点、STDIO/DOCKER 必须有镜像；请求头/`mcpJson`/标签在写入时规范化为 JSON 文本；创建/更新/删除需要 `aigc:mcp:list`，读取对已登录成员开放。`for_run` 每次运行重新读取数据库，按组织隔离、去重，停用服务跳过，缺失服务返回 `AGENT_MCP_NOT_FOUND`。
+- `app/tools/mcp.py`：`McpManager.list_tools(server)` 与 `open_run(servers)`；用官方 SDK 的 `streamable_http_client` + `create_mcp_http_client` 建立 Streamable HTTP 会话，`ClientSession.initialize()` / `list_tools()` / `call_tool()` 全部受 `mcp_connect_timeout_seconds` / `mcp_tool_timeout_seconds` 约束。SDK 会把非 2xx 握手包装成通用错误并丢失状态码，因此 HTTP 客户端挂响应钩子记录 401/403，映射为 `MCP_AUTH_FAILED`；其余建连失败 `MCP_CONNECT_FAILED`，超时 `MCP_CONNECT_TIMEOUT`。工具名规范为 `<server>__<tool>`，冲突加数字后缀，按 `mcp_max_tools_per_server` 截断；工具超时/报错作为失败 `ToolResult` 回给模型，不自动重试。
+- `app/tools/registry.py`：新增 `definitions()` 与 `merge_registries(...)`，把技能工具与 MCP 工具合并，重名工具加数字后缀，保持 `max_result_chars`。
+- `app/runtime/context.py` / `app/runtime/service.py`：`RunContext` 增加 `mcp_servers` 与 `mcp_manager`；`start` 解析 Agent 的 `mcpIds` 并解析为本次运行的服务器；`execute` 在准入槽内打开 MCP 会话、合并注册表、替换 `context.tools`/`tool_specs`，`finally` 关闭会话与 HTTP 客户端。每个 run 独立建连，没有跨 run 缓存，因此配置轮换后下一次运行必然生效，不同授权上下文不会串用凭据。
+- `app/tools/mcp_stdio.py`：可选远端 STDIO Engine。默认关闭；要求 `mcp_engine_enabled`、`tcp://` 或 `ssh://` 的远端 Docker host、非空镜像白名单，`tcp://` 还需有效证书目录，否则 `MCP_STDIO_NOT_CONFIGURED`；本地 socket 一律拒绝。启动命令固定为 `docker -H <host> run --rm -i --name ... --label langchat.mcp=1 --memory ... --cpus ... --pids-limit ... --security-opt no-new-privileges [-e ...] <image> [args...]`，不挂载卷；镜像不在白名单 → `MCP_ENGINE_IMAGE_DENIED`；并发信号量默认 1，超时 → `MCP_ENGINE_BUSY`；结束/异常/取消时先关会话再 `docker rm -f` 兜底清理。
+- `app/agents/service.py`：创建/更新智能体时校验 `mcpIds`，缺失 → `AGENT_MCP_NOT_FOUND`。
+- `app/settings.py`：新增 `mcp_connect_timeout_seconds=15`、`mcp_tool_timeout_seconds=30`、`mcp_max_tools_per_server=100`、`mcp_engine_enabled=False`、`mcp_engine_docker_host`、`mcp_engine_cert_path`、`mcp_engine_tls_verify`、`mcp_engine_allowed_images`、`mcp_engine_memory_limit`、`mcp_engine_cpus`、`mcp_engine_pids_limit`、`mcp_engine_concurrency=1`。
+- `deploy/mcp-remote-engine.md`：远端 Engine 的配置、mTLS、白名单、资源上限、并发 1、清理、错误码，以及 `HTTP`/`SSE` 均映射 Streamable HTTP、未实现旧 SSE 双端点的诚实说明。
+- 前端契约：`HTTP` 与 `SSE` 在后端都走 Streamable HTTP；本轮未改前端，MCP 页面沿用既有字段。
+
+### 自动验证
+
+在 `backend/`：
+
+- `uv run pytest -q`：84 passed
+- `uv run ruff check app tests migrations`：All checks passed
+- `uv run pytest -q tests/integration/test_mcp_sessions.py`：7 passed
+- `uv run pytest -q tests/integration/test_migrations.py`：2 passed（`0008_mcp` upgrade→downgrade→upgrade、`alembic check`、ORM schema 一致）
+- 覆盖断言：用官方 SDK `MCPServer` + uvicorn 随机端口起真实 Streamable HTTP 服务，验证 MCP CRUD、请求头/标签规范化、工具发现（`echo`/`slow`/`fail`）、工具调用返回文本、鉴权失败 401→`MCP_AUTH_FAILED`、建连延迟→`MCP_CONNECT_TIMEOUT`、工具超时与工具报错→失败结果、每次运行独立会话且请求头随配置切换、停用服务跳过、未知服务→`AGENT_MCP_NOT_FOUND`；STDIO 未配置→`MCP_STDIO_NOT_CONFIGURED`、本地 socket 被拒、镜像白名单→`MCP_ENGINE_IMAGE_DENIED`、固定启动参数且无 `-v`/docker.sock；端到端受控上游两轮对话中，模型调用 `echo-server__echo`，SSE 恰好一对 `tool.before`/`tool.executed`（`request_id` 一致、结果为 `echo:你好`），工具结果回填后模型继续输出。
+
+### 待真实联调
+
+- 未连接真实远端 Docker daemon（`tcp://` + mTLS 或 `ssh://`），未实际创建/清理容器；容器资源上限、并发 1、取消后的孤儿清理只做了命令构造与门禁测试。
+- 未配置真实 MCP 上游（含旧版 HTTP+SSE 双端点服务）；旧协议未实现，连接会失败并记录 `MCP_CONNECT_FAILED`，不以字段名宣称支持。
+- 未在原前端 MCP 页面走“新增 → 编辑 → 删除 → Agent 绑定 → 对话调用”全流程；本轮未运行前端 typecheck/build。
+- 未接入真实模型服务验证多工具并行调用与 MCP 工具结果对总工具上限的消耗；当前以受控上游验证单工具链路。
+
 ## 下一步
 
-T9 / M4：MCP 网络与可信 STDIO。复用 T8 的 `ToolCall`/`ToolResult`/`ToolDefinition` 与 `RunContext`，先写受控 MCP 服务器的发现/调用/鉴权失败/超时/停用与凭据隔离测试，再实现 Streamable HTTP 与可选远端 STDIO Engine（未配置返回 `MCP_STDIO_NOT_CONFIGURED`），并接入工具循环与总工具上限。
+T10 / M5：自然语言问数与图表。先建独立只读 PostgreSQL 演示账号与分析数据，证明账号没有写权限；先测多语句、写 CTE、`SELECT INTO`、锁表、越权表/函数被拒，合法 CTE/JOIN/聚合可执行；再实现数据源 CRUD、连接测试、内省、语义目录、`sqlglot` AST 校验与只读执行（30 秒、最多 1,000 行并标明截断），以及自然语言到受限查询到表格/ECharts JSON 配置。

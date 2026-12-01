@@ -8,12 +8,15 @@ reach application code with a malformed payload.
 import asyncio
 import json
 from collections.abc import Iterable
+from dataclasses import replace
 
 import jsonschema
 
 from app.api.errors import PlatformError
 from app.models.types import ToolSpec
 from app.tools.types import ToolCall, ToolDefinition, ToolResult
+
+MAX_TOOL_NAME = 64
 
 
 class ToolRegistry:
@@ -32,6 +35,9 @@ class ToolRegistry:
 
     def specs(self) -> list[ToolSpec]:
         return [definition.spec for definition in self._definitions.values()]
+
+    def definitions(self) -> list[ToolDefinition]:
+        return list(self._definitions.values())
 
     def get(self, name: str) -> ToolDefinition | None:
         return self._definitions.get(name)
@@ -66,3 +72,29 @@ class ToolRegistry:
         if truncated:
             content = content[: self.max_result_chars]
         return ToolResult(call.id, 'completed', content, truncated=truncated)
+
+
+def merge_registries(
+    *registries: ToolRegistry | None, max_result_chars: int = 200_000,
+) -> ToolRegistry:
+    """Combine skill and MCP tools; later collisions get a numeric suffix."""
+    merged = ToolRegistry(max_result_chars=max_result_chars)
+    for registry in registries:
+        if registry is None:
+            continue
+        for definition in registry.definitions():
+            name = definition.spec.name
+            if merged.get(name) is not None:
+                suffix = 2
+                while True:
+                    tail = f'-{suffix}'
+                    candidate = name[: MAX_TOOL_NAME - len(tail)] + tail
+                    if merged.get(candidate) is None:
+                        name = candidate
+                        break
+                    suffix += 1
+                definition = replace(
+                    definition, spec=replace(definition.spec, name=name),
+                )
+            merged.register(definition)
+    return merged

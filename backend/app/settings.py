@@ -47,6 +47,18 @@ class Settings(BaseSettings):
     skill_max_files: int = Field(default=1000, gt=0)
     skill_workspace_root: Path | None = None
     tool_result_max_chars: int = Field(default=200_000, gt=0)
+    mcp_connect_timeout_seconds: float = Field(default=15, gt=0, le=120)
+    mcp_tool_timeout_seconds: float = Field(default=30, gt=0, le=600)
+    mcp_max_tools_per_server: int = Field(default=100, gt=0, le=1000)
+    mcp_engine_enabled: bool = False
+    mcp_engine_docker_host: str = ''
+    mcp_engine_cert_path: str = ''
+    mcp_engine_tls_verify: bool = True
+    mcp_engine_allowed_images: tuple[str, ...] = ()
+    mcp_engine_memory_limit: str = Field(default='512m', max_length=20)
+    mcp_engine_cpus: float = Field(default=1.0, gt=0, le=8)
+    mcp_engine_pids_limit: int = Field(default=256, gt=0, le=4096)
+    mcp_engine_concurrency: int = Field(default=1, gt=0, le=4)
 
     @property
     def skill_root(self) -> Path:

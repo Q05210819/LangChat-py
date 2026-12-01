@@ -19,6 +19,7 @@ import app.auth.entities  # noqa: F401
 import app.files.entities  # noqa: F401
 import app.jobs.entities  # noqa: F401
 import app.knowledge.entities  # noqa: F401
+import app.mcp.entities  # noqa: F401
 import app.models.entities  # noqa: F401
 import app.observability.entities  # noqa: F401
 import app.runtime.entities  # noqa: F401

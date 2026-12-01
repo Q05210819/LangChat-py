@@ -18,6 +18,7 @@ from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize, register_resource
 from app.auth.principal import Principal
 from app.knowledge.entities import KnowledgeBase
+from app.mcp.entities import McpServer
 from app.models.entities import Model
 from app.models.service import ModelService
 from app.settings import Settings
@@ -237,6 +238,15 @@ class AgentService:
                 raise PlatformError(
                     'AGENT_SKILL_SCOPE', '组织可见的智能体只能引用组织共享技能', 400,
                 )
+
+        raw_mcp = values.get('mcp_ids', current.mcp_ids if current else '[]')
+        for mcp_id in _array(raw_mcp):
+            server = await db.scalar(select(McpServer).where(
+                McpServer.id == mcp_id,
+                McpServer.organization_id == principal.organization_id,
+            ))
+            if server is None:
+                raise PlatformError('AGENT_MCP_NOT_FOUND', 'MCP 服务不存在', 400)
 
     def _definition(self, row: Agent) -> dict:
         return {
