@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     graph_recursion_limit: int = Field(default=32, gt=0)
     global_run_limit: int = Field(default=5, gt=0)
     principal_run_limit: int = Field(default=2, gt=0)
+    analysis_query_timeout_seconds: float = Field(default=30, gt=0, le=300)
+    analysis_connect_timeout_seconds: float = Field(default=5, gt=0, le=60)
+    analysis_max_rows: int = Field(default=1000, gt=0, le=100000)
     max_file_bytes: int = Field(default=20 * 1024 * 1024, gt=0)
     file_url_ttl_seconds: int = Field(default=300, gt=0, le=86400)
     file_signing_secret: SecretStr | None = None

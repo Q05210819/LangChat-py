@@ -14,6 +14,7 @@ from sqlalchemy import create_engine, inspect
 from sqlalchemy.engine import URL
 
 import app.agents.entities  # noqa: F401  registers the ORM tables compared below
+import app.analysis.entities  # noqa: F401
 import app.auth.entities  # noqa: F401
 import app.files.entities  # noqa: F401
 import app.jobs.entities  # noqa: F401
@@ -27,12 +28,12 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0008_mcp'
+HEAD = '0009_datasource'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
     'app.runtime.entities', 'app.observability.entities', 'app.skills.entities',
-    'app.mcp.entities',
+    'app.mcp.entities', 'app.analysis.entities',
 )
 
 pytestmark = pytest.mark.skipif(UV is None, reason='uv is required to run the Alembic CLI')
@@ -129,7 +130,8 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'aigc_run', 'aigc_run_event', 'aigc_model_call',
                              'aigc_docs', 'aigc_segment', 'aigc_job',
                              'aigc_index_generation', 'aigc_segment_vector',
-                             'aigc_skill', 'aigc_skill_version', 'aigc_mcp'}
+                             'aigc_skill', 'aigc_skill_version', 'aigc_mcp',
+                             'aigc_datasource'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -167,6 +169,9 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'ON aigc_index_generation (document_id)',
         'REFERENCES aigc_index_generation (id) ON DELETE CASCADE',
         'UNIQUE (generation_id, segment_id)',
+        'REFERENCES credentials (id) ON DELETE SET NULL',
+        'CREATE INDEX ix_aigc_datasource_organization_id '
+        'ON aigc_datasource (organization_id)',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout

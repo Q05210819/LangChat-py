@@ -19,6 +19,7 @@ dependencies = [
     "python-multipart>=0.0.34",
     "redis>=8.2.0",
     "sqlalchemy[asyncio]>=2",
+    "sqlglot>=27",
     "uvicorn[standard]>=0.55.0",
 ]
 

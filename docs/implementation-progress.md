@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- 当前任务：T8 / M4 Skill 包与文档工具（代码与自动验证完成），下一项 T9 / M4 MCP 网络与可信 STDIO
+- 当前任务：T10 / M5 自然语言问数与图表（代码与自动验证完成），下一项 T11 / M6 应用 API Key 与对外兼容
 - 上游固定提交：`2a6285a6b8c51d51cdc599771bb667a30bc03f5c`
 - 版本控制：本目录已 `git init`（main），基线已提交，之后每任务一份本地提交；未推送
 
@@ -303,6 +303,40 @@
 - 未在原前端 MCP 页面走“新增 → 编辑 → 删除 → Agent 绑定 → 对话调用”全流程；本轮未运行前端 typecheck/build。
 - 未接入真实模型服务验证多工具并行调用与 MCP 工具结果对总工具上限的消耗；当前以受控上游验证单工具链路。
 
+## T10 / M5：自然语言问数与图表
+
+状态：代码实现与自动验证完成；真实 PostgreSQL 只读账号、MySQL/Oracle/SQL Server 驱动与真实模型服务联调待配置。
+
+### 代码实现
+
+- `app/analysis/entities.py` + `migrations/versions/0009_datasource.py`：`aigc_datasource`（组织、名称、类型、主机/端口/库名/URL、用户名、凭据引用、schema、语义结构 JSON、备注、启停、审计列）；显式 DDL、组织索引、凭据外键 `ON DELETE SET NULL`，upgrade/downgrade 可重复且与 ORM schema 一致。
+- `app/analysis/datasources.py`：`/api/v1/datasources` 的列表/详情/创建/更新/删除、连接测试、内省、语义结构读写与目录。密码写入即 Fernet 加密并单独存 `credentials`（用途 `datasource:<id>`），任何响应 `password` 恒为空；更新时省略密码保留旧密文、显式传入则轮换；删除数据源同时删除其凭据。所有读写按 `organization_id` 隔离；写入/测试/内省/结构保存要求 `aigc:datasource:list`，读取与目录对已登录成员开放。`dbType` 仅接受 `MYSQL|POSTGRESQL|ORACLE|SQLSERVER`，结构 JSON 写入前校验形状。
+- `app/analysis/catalog.py` / `structure.py`：语义结构（表/列业务名、注释、导入与启用标记）解析；目录只返回“启用数据源 + 至少一张已导入且启用表”，每表给出列数，供前端选择问数范围。
+- `app/analysis/sql_policy.py`：`sqlglot` AST 遍历 + 真实表映射。只允许单条 `SELECT`/`WITH`；拒绝写语句、写 CTE、`SELECT INTO`、行锁、多语句、系统 schema、未授权表/函数、表函数与 `EXPLAIN`；方言按数据源类型解析，四种方言各有合法/非法样例。拒绝码 `ANALYSIS_SQL_REJECTED`。
+- `app/analysis/executor.py`：每次查询新建 `NullPool` 引擎，PostgreSQL 使用 `SET TRANSACTION READ ONLY` + `SET LOCAL statement_timeout`，SQLite（仅测试）使用 `PRAGMA query_only=ON`；行数上限默认 1,000 并返回 `truncated`；结果做 JSON 安全转换；错误映射为 `ANALYSIS_CONNECT_FAILED`/`ANALYSIS_INTROSPECT_FAILED`/`ANALYSIS_QUERY_TIMEOUT`/`ANALYSIS_QUERY_FAILED`，日志与响应均不含 SQL 或驱动原文。平台主库连接不复用为问数凭据。
+- `app/analysis/service.py`：`/api/v1/core/data-analysis/chat/stream` 的自然语言链路。先做请求校验（数据源/问题/表名非空、数据源存在且启用、所选表全部已导入且启用），再解析模型（指定 `modelId` 或最早 `CHAT|REASONING`）并构建数据源连接；SSE 先发 `message.start` 与 `log.delta(analysis.schema.loaded)`，随后是受控工具循环：`query_data`（只读 SQL）、`inspect_selected_tables`、`get_current_time`。每次 SQL 都先过 AST 策略再进只读事务；成功查询发出 `analysis.table` 与服务端生成的 `analysis.echart`（模型不编写图表配置，不 eval JS/formatter），工具失败作为结果回填模型而非中断。工具总数受 `max_tool_calls` 约束；结尾发 `message.completed`（会话/消息 ID、usage、小写 finish_reason）与 `message.stop`，异常统一发 `error` 事件。
+- `app/analysis/router.py`：数据源路由与问数路由；流式入口使用短会话完成准备，SSE 期间不持有数据库事务，响应头禁用缓冲。
+- `app/settings.py`：新增 `analysis_query_timeout_seconds=30`、`analysis_connect_timeout_seconds=5`、`analysis_max_rows=1000`。
+- `deploy/analysis-demo.sql`：PostgreSQL 演示 schema/数据与 `langchat_reader` 只读账号（`USAGE`+`SELECT`、`default_transaction_read_only=on`），附三条应以权限错误失败的写入验收命令；本机无 PostgreSQL，未执行。
+- 前端：本轮未修改。现有数据源/问数页面消费的 envelope、camelCase 字段与 SSE 事件名沿用既有契约。
+
+### 自动验证
+
+在 `backend/`：
+
+- `uv run pytest -q tests/analysis tests/integration/test_datasource_analysis.py tests/integration/test_migrations.py`：64 passed
+- `uv run pytest -q`：146 passed，1 warning（技能包 zip 重名，与本任务无关）
+- `uv run ruff check app tests migrations`：All checks passed
+- 覆盖断言：数据源 CRUD 与组织隔离、密码密文往返/省略保留/显式轮换/删除清理、写操作 RBAC（普通成员 403、分析师允许）与读操作开放；结构 JSON 非法形状拒绝、结构往返、停用表/停用数据源后目录不再出现；非 PostgreSQL/非 SQLite 驱动连接测试如实返回 `ANALYSIS_DRIVER_UNSUPPORTED`；SQL 策略覆盖多语句、写语句/写 CTE、`SELECT INTO`、锁表、系统 schema、未授权表/函数、表函数与 `EXPLAIN`，并放行合法 CTE/JOIN/聚合/UNION/派生表；执行器对真实 SQLite 文件执行查询、聚合/JOIN、行数上限与截断标记、查询错误不泄漏细节、超时映射、内省主键与可空标记、连接成功/失败映射；端到端受控模型上游两轮对话中，首轮返回 `query_data` 工具调用，真实执行 SQL 并产生 `analysis.table`（3 行、列/标题/SQL 正确）与 `analysis.echart`（bar、x 轴与数值正确），工具结果以 `role=tool` 回填后模型输出总结；选择未导入表或停用数据源在开流前以 400 明确拒绝。
+
+### 待真实联调
+
+- 未运行 PostgreSQL，`deploy/analysis-demo.sql` 未执行，“只读账号写入被拒”的数据库侧证据待补；当前只读保证由 AST 策略 + 事务只读 + 测试库 `PRAGMA query_only` 共同验证。
+- MySQL/Oracle/SQL Server 驱动未接入，按设计返回 `ANALYSIS_DRIVER_UNSUPPORTED`；真实驱动、方言差异与连接矩阵列入 T13。
+- 未配置真实模型服务；受控 httpx 上游只验证工具调用协议、SQL 执行与事件线格式，真实供应商的 SQL 纠错、并行工具调用与长结果表现待配置后确认。计划中的“纠错最多 1 次”当前以“错误回填 + 总工具上限 8 次”实现，没有单独的纠错计数器，联调时按真实模型行为再决定是否收紧。
+- 未在原数据源/问数页面走“建数据源 → 测试连接 → 导入语义 → 选择表 → 对话出表/图”全流程；前端 typecheck/build 仍未在本轮运行。
+
 ## 下一步
 
-T10 / M5：自然语言问数与图表。先建独立只读 PostgreSQL 演示账号与分析数据，证明账号没有写权限；先测多语句、写 CTE、`SELECT INTO`、锁表、越权表/函数被拒，合法 CTE/JOIN/聚合可执行；再实现数据源 CRUD、连接测试、内省、语义目录、`sqlglot` AST 校验与只读执行（30 秒、最多 1,000 行并标明截断），以及自然语言到受限查询到表格/ECharts JSON 配置。
+T11 / M6：应用 API Key 与对外兼容。先测完整 messages 上下文保留、同 key 并发无状态隔离与显式会话越权；再实现密钥散列查询 + 加密原文、专用 secret 读取接口、Bearer key 的流式/非流式入口与 OpenAI 兼容错误对象，并验证对外 SSE 不泄露平台日志、RAG 正文与内部工具结果。
+

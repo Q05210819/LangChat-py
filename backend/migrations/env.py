@@ -15,6 +15,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
 import app.agents.entities  # noqa: F401  registers ORM tables for autogenerate/check only
+import app.analysis.entities  # noqa: F401
 import app.auth.entities  # noqa: F401
 import app.files.entities  # noqa: F401
 import app.jobs.entities  # noqa: F401

@@ -7,6 +7,10 @@ from redis.asyncio import Redis
 from sqlalchemy import text
 
 from app.agents.router import router as agents_router
+from app.analysis.datasources import DatasourceService
+from app.analysis.router import analysis_router
+from app.analysis.router import router as datasources_router
+from app.analysis.service import AnalysisService
 from app.api.errors import (
     RequestTraceMiddleware,
     fail,
@@ -63,6 +67,10 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.redis = redis
         app.state.run_service = RunService(settings, database)
         app.state.skill_service = app.state.run_service.skills
+        app.state.datasource_service = DatasourceService(settings)
+        app.state.analysis_service = AnalysisService(
+            settings, app.state.datasource_service,
+        )
         app.state.mcp_service = McpService()
         app.state.job_dispatcher = JobDispatcher(settings, database)
         try:
@@ -91,6 +99,8 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(mcp_router)
     app.include_router(knowledge_aigc_router)
     app.include_router(knowledge_core_router)
+    app.include_router(datasources_router)
+    app.include_router(analysis_router)
 
     @app.get("/health/live")
     async def live():
