@@ -19,6 +19,8 @@ import app.auth.entities  # noqa: F401
 import app.files.entities  # noqa: F401
 import app.knowledge.entities  # noqa: F401
 import app.models.entities  # noqa: F401
+import app.observability.entities  # noqa: F401
+import app.runtime.entities  # noqa: F401
 from app.db import Base
 from app.settings import Settings
 

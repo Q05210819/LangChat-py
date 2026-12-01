@@ -18,14 +18,17 @@ import app.auth.entities  # noqa: F401
 import app.files.entities  # noqa: F401
 import app.knowledge.entities  # noqa: F401
 import app.models.entities  # noqa: F401
+import app.observability.entities  # noqa: F401
+import app.runtime.entities  # noqa: F401
 from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0003_models_agents'
+HEAD = '0004_runtime'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
-    'app.knowledge.entities', 'app.agents.entities',
+    'app.knowledge.entities', 'app.agents.entities', 'app.runtime.entities',
+    'app.observability.entities',
 )
 
 pytestmark = pytest.mark.skipif(UV is None, reason='uv is required to run the Alembic CLI')
@@ -116,7 +119,8 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
     assert set(migrated) == {'organizations', 'users', 'roles', 'menus', 'user_roles',
                              'role_menus', 'sessions', 'credentials', 'aigc_oss',
                              'aigc_model', 'aigc_knowledge', 'aigc_agent',
-                             'aigc_agent_revision'}
+                             'aigc_agent_revision', 'aigc_conversation', 'aigc_message',
+                             'aigc_run', 'aigc_run_event', 'aigc_model_call'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -142,6 +146,9 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'CREATE INDEX ix_aigc_agent_visibility ON aigc_agent (visibility)',
         'REFERENCES aigc_model (id) ON DELETE SET NULL',
         'CONSTRAINT aigc_agent_revision_agent_id_revision_no_key UNIQUE (agent_id, revision_no)',
+        'CREATE UNIQUE INDEX uq_aigc_run_active_conversation ON aigc_run (conversation_id) '
+        "WHERE status IN ('QUEUED', 'RUNNING')",
+        'CONSTRAINT aigc_run_event_run_id_seq_key UNIQUE (run_id, seq)',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout

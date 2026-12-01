@@ -1,0 +1,437 @@
+"""Run lifecycle: admission, streaming execution and conditional terminal state.
+
+One run is one LangGraph invocation plus one assistant message. An admission slot is held
+for the whole execution and released in ``finally``; the terminal state is written with a
+conditional UPDATE so cancel, timeout, failure and a process restart race to exactly one
+outcome. The partial unique index on ``aigc_run`` serializes active runs per conversation.
+"""
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from contextlib import suppress
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
+
+from app.agents.conversations import ConversationService
+from app.agents.service import resolve_agent
+from app.api.errors import PlatformError
+from app.api.sse import chunk_for_event
+from app.auth.entities import now_ms
+from app.auth.principal import Principal
+from app.db import Database
+from app.models.service import ModelService
+from app.models.types import ModelChunk, ModelMessage, SamplingParams, Usage
+from app.observability.usage import record_model_call, usage_dict
+from app.runtime.admission import Admission
+from app.runtime.context import RunContext, merge_turns, trim_messages
+from app.runtime.entities import (
+    ACTIVE_RUN_STATUSES,
+    Conversation,
+    Message,
+    Run,
+    RunEventRow,
+)
+from app.runtime.graph import build_graph
+from app.runtime.types import RunCancelled, RunEvent, RunInput, RunResult
+from app.settings import Settings
+
+
+@dataclass
+class PreparedRun:
+    context: RunContext
+    conversation_id: str
+    assistant_seq: int
+    admission_key: str
+
+
+class RunHandle:
+    """Consumer-facing handle: iterate events, collect a result, or cancel."""
+
+    def __init__(self, service: 'RunService', run_id: str, prepared: PreparedRun):
+        self.service = service
+        self.run_id = run_id
+        self.prepared = prepared
+        self.queue: asyncio.Queue[RunEvent | None] = asyncio.Queue()
+        self.cancel_event = asyncio.Event()
+        self.emitted: list[RunEvent] = []
+        self.text = ''
+        self.usage: Usage | None = None
+        self.finish_reason: str | None = None
+        self.model_called = False
+        self.started_at = now_ms()
+        self.result: RunResult | None = None
+        self._seq = 0
+        self._task: asyncio.Task | None = None
+
+    def emit(self, type: str, payload: dict[str, Any] | None = None) -> RunEvent:
+        self._seq += 1
+        event = RunEvent(run_id=self.run_id, seq=self._seq, type=type, payload=payload or {})
+        self.emitted.append(event)
+        self.queue.put_nowait(event)
+        return event
+
+    def _ensure_started(self) -> None:
+        if self._task is None:
+            self._task = asyncio.create_task(
+                self.service.execute(self), name=f'run-{self.run_id}',
+            )
+
+    async def events(self) -> AsyncIterator[RunEvent]:
+        self._ensure_started()
+        try:
+            while True:
+                item = await self.queue.get()
+                if item is None:
+                    break
+                yield item
+        finally:
+            if self._task is not None and not self._task.done():
+                self.cancel_event.set()
+                with suppress(BaseException):
+                    await self._wait()
+
+    async def collect(self) -> RunResult:
+        async for _ in self.events():
+            pass
+        assert self.result is not None
+        return self.result
+
+    async def cancel(self) -> None:
+        self.cancel_event.set()
+        await self._wait()
+
+    async def _wait(self) -> None:
+        task = self._task
+        if task is None or task.done():
+            return
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=self.service.grace_seconds)
+        except TimeoutError:
+            task.cancel()
+            with suppress(BaseException):
+                await task
+        except asyncio.CancelledError:
+            if task.cancelled():
+                return
+            raise
+        except Exception:
+            return
+
+
+class RunService:
+    def __init__(self, settings: Settings, database: Database):
+        self.settings = settings
+        self.database = database
+        self.models = ModelService(settings)
+        self.conversations = ConversationService(settings)
+        self.admission = Admission(
+            settings.global_run_limit, settings.principal_run_limit,
+        )
+        self.client_factory = lambda: httpx.AsyncClient()
+
+    @property
+    def grace_seconds(self) -> float:
+        return self.settings.run_timeout_seconds + 5
+
+    async def start(self, principal: Principal, run_input: RunInput) -> RunHandle:
+        if principal.kind != 'USER' or not principal.user_id:
+            raise PlatformError('AUTH_403', '无权限访问', 403)
+        incoming = [
+            ModelMessage(role=message.role, content=message.content)
+            for message in run_input.messages
+            if message.role in ('user', 'assistant', 'system')
+        ]
+        if not incoming:
+            raise PlatformError('COMMON_400', 'messages 不能为空', 400)
+
+        async with self.database.sessions.begin() as db:
+            resolved = await resolve_agent(
+                db, principal, run_input.agent_id, run_input.revision_id,
+            )
+            model_id = resolved.definition.get('reasoningModelId')
+            if not model_id:
+                raise PlatformError('AGENT_MODEL_NOT_CONFIGURED', '智能体未配置推理模型', 400)
+            model = await self.models.load(db, principal, model_id)
+            if model.type not in ('CHAT', 'REASONING'):
+                raise PlatformError('AGENT_MODEL_TYPE', '推理模型必须是对话或推理模型', 400)
+
+            first = next(
+                (item.content for item in incoming if item.role == 'user'),
+                incoming[-1].content,
+            )
+            conversation = await self.conversations.ensure_for_run(
+                db, principal, resolved.agent_id, run_input.conversation_id, first,
+            )
+            history = [
+                ModelMessage(role=row.role, content=row.message or '')
+                for row in await self.conversations.history(db, conversation.id)
+            ]
+            context_messages, new_messages = merge_turns(history, incoming)
+            system_prompt = str(resolved.definition.get('systemPrompt') or '')
+            system = ModelMessage('system', system_prompt) if system_prompt else None
+            model_config = resolved.definition.get('modelConfig') or {}
+            sampling = SamplingParams(
+                temperature=self._pick(
+                    run_input.temperature, model_config.get('temperature'),
+                ),
+                top_p=self._pick(run_input.top_p, model_config.get('topP')),
+                max_output_tokens=self._pick(
+                    run_input.max_output_tokens, model_config.get('maxOutputTokens'),
+                ),
+            )
+            reserved = sampling.max_output_tokens or model.max_token or 512
+            trimmed = trim_messages(system, context_messages, model.context_window, reserved)
+            messages = tuple(([system] if system else []) + trimmed)
+
+            now = now_ms()
+            run = Run(
+                organization_id=principal.organization_id,
+                principal_id=principal.user_id,
+                agent_id=resolved.agent_id,
+                agent_revision_id=resolved.revision_id,
+                conversation_id=conversation.id,
+                status='QUEUED',
+                model=model.model,
+                deadline_at=now + self.settings.run_timeout_seconds * 1000,
+                create_time=now,
+                update_time=now,
+            )
+            db.add(run)
+            try:
+                await db.flush()
+            except IntegrityError as exc:
+                raise PlatformError('RUN_CONFLICT', '该会话已有运行中的请求', 409) from exc
+
+            seq = await self.conversations.last_seq(db, conversation.id)
+            for message in new_messages:
+                seq += 1
+                db.add(Message(
+                    organization_id=principal.organization_id,
+                    conversation_id=conversation.id,
+                    agent_id=resolved.agent_id,
+                    user_id=principal.user_id,
+                    chat_id=run.id,
+                    seq=seq,
+                    role=message.role,
+                    message=message.content,
+                    type='text',
+                    create_time=now,
+                ))
+            assistant_seq = seq + 1
+
+            client = self.client_factory()
+            try:
+                adapter = await self.models.adapter(db, model, client)
+            except BaseException:
+                await client.aclose()
+                raise
+            await db.flush()
+            run_id = run.id
+            conversation_id = conversation.id
+
+        context = RunContext(
+            run_id=run_id,
+            principal=principal,
+            agent=resolved,
+            conversation_id=conversation_id,
+            model=model,
+            messages=messages,
+            sampling=sampling,
+            adapter=adapter,
+            client=client,
+        )
+        prepared = PreparedRun(
+            context=context,
+            conversation_id=conversation_id,
+            assistant_seq=assistant_seq,
+            admission_key=f'{principal.organization_id}:{principal.subject_id}',
+        )
+        return RunHandle(self, run_id, prepared)
+
+    @staticmethod
+    def _pick(explicit: Any, configured: Any) -> Any:
+        return explicit if explicit is not None else configured
+
+    async def execute(self, handle: RunHandle) -> None:
+        prepared = handle.prepared
+        try:
+            async with self.admission.slot(prepared.admission_key):
+                await self._drive(handle, prepared)
+        finally:
+            with suppress(BaseException):
+                await prepared.context.client.aclose()
+            handle.queue.put_nowait(None)
+
+    async def _drive(self, handle: RunHandle, prepared: PreparedRun) -> None:
+        started = now_ms()
+        async with self.database.sessions.begin() as db:
+            result = await db.execute(update(Run).where(
+                Run.id == handle.run_id, Run.status.in_(ACTIVE_RUN_STATUSES),
+            ).values(status='RUNNING', started_at=started, update_time=started))
+            if (result.rowcount or 0) == 0:
+                return
+        try:
+            async with asyncio.timeout(self.settings.run_timeout_seconds):
+                await self._stream(handle, prepared)
+        except TimeoutError:
+            handle.emit('timeout', {'code': 'RUN_TIMEOUT', 'message': '运行超时'})
+            await self._finalize(handle, prepared, 'TIMEOUT', 'RUN_TIMEOUT', '运行超时')
+        except RunCancelled:
+            handle.emit('message.stop', {'finish_reason': 'cancelled'})
+            await self._finalize(handle, prepared, 'CANCELLED', 'RUN_CANCELLED', '运行已取消')
+        except PlatformError as exc:
+            event_type = 'timeout' if exc.code == 'MODEL_TIMEOUT' else 'error'
+            handle.emit(event_type, {'code': exc.code, 'message': exc.message})
+            status = 'TIMEOUT' if exc.code == 'MODEL_TIMEOUT' else 'FAILED'
+            await self._finalize(handle, prepared, status, exc.code, exc.message)
+        except Exception:
+            handle.emit('error', {'code': 'COMMON_500', 'message': '系统异常'})
+            await self._finalize(handle, prepared, 'FAILED', 'COMMON_500', '系统异常')
+        else:
+            await self._finalize(handle, prepared, 'COMPLETED')
+
+    async def _stream(self, handle: RunHandle, prepared: PreparedRun) -> None:
+        context = prepared.context
+        handle.emit('log.delta', {'detail': {'conversation_id': prepared.conversation_id}})
+        handle.emit('message.start', {'role': 'assistant', 'model': context.model.model})
+        handle.model_called = True
+        graph = build_graph(self.settings, context, handle.cancel_event)
+        config = {
+            'configurable': {'thread_id': handle.run_id},
+            'recursion_limit': self.settings.graph_recursion_limit,
+        }
+        async for payload in graph.astream(
+            {'run_id': handle.run_id}, config, stream_mode='custom',
+        ):
+            if not isinstance(payload, dict) or payload.get('kind') != 'chunk':
+                continue
+            chunk = payload.get('chunk')
+            if not isinstance(chunk, ModelChunk):
+                continue
+            if chunk.type == 'TEXT' and chunk.text:
+                handle.text += chunk.text
+                handle.emit('message.delta', {'text': chunk.text})
+            elif chunk.type == 'USAGE' and chunk.usage is not None:
+                handle.usage = chunk.usage
+            elif chunk.type == 'FINISH':
+                handle.finish_reason = chunk.finish_reason
+        handle.finish_reason = handle.finish_reason or 'stop'
+        handle.emit('message.completed', {
+            'conversation_id': prepared.conversation_id,
+            'message_id': handle.run_id,
+            'finish_reason': handle.finish_reason,
+            'status': 'completed',
+            'usage': usage_dict(handle.usage),
+        })
+        handle.emit('message.stop', {'finish_reason': handle.finish_reason})
+
+    async def _finalize(
+        self,
+        handle: RunHandle,
+        prepared: PreparedRun,
+        status: str,
+        error_code: str | None = None,
+        error_message: str | None = None,
+    ) -> None:
+        context = prepared.context
+        usage = handle.usage
+        now = now_ms()
+        async with self.database.sessions.begin() as db:
+            result = await db.execute(update(Run).where(
+                Run.id == handle.run_id, Run.status.in_(ACTIVE_RUN_STATUSES),
+            ).values(
+                status=status, error_code=error_code, error_message=error_message,
+                finished_at=now, update_time=now,
+            ))
+            won = (result.rowcount or 0) == 1
+            if won:
+                if status == 'COMPLETED' or handle.text:
+                    db.add(Message(
+                        id=handle.run_id,
+                        organization_id=context.principal.organization_id,
+                        conversation_id=prepared.conversation_id,
+                        agent_id=context.agent.agent_id,
+                        user_id=context.principal.user_id,
+                        chat_id=handle.run_id,
+                        seq=prepared.assistant_seq,
+                        role='assistant',
+                        message=handle.text,
+                        type='text',
+                        model=context.model.model,
+                        input_token=usage.prompt_tokens if usage else None,
+                        output_token=usage.completion_tokens if usage else None,
+                        duration=max(0, now - handle.started_at),
+                        finish_reason=(
+                            handle.finish_reason
+                            or ('stop' if status == 'COMPLETED' else 'error')
+                        ),
+                        create_time=now,
+                    ))
+                await db.execute(update(Conversation).where(
+                    Conversation.id == prepared.conversation_id,
+                ).values(update_time=now))
+            for event in handle.emitted:
+                db.add(RunEventRow(
+                    run_id=handle.run_id,
+                    organization_id=context.principal.organization_id,
+                    principal_id=context.principal.user_id,
+                    agent_id=context.agent.agent_id,
+                    conversation_id=prepared.conversation_id,
+                    chat_id=handle.run_id,
+                    message_id=handle.run_id,
+                    seq=event.seq,
+                    type=event.type,
+                    schema_version=event.schema_version,
+                    payload=json.dumps(chunk_for_event(event), ensure_ascii=False),
+                    create_time=now,
+                ))
+            if handle.model_called:
+                record_model_call(
+                    db,
+                    run_id=handle.run_id,
+                    organization_id=context.principal.organization_id,
+                    provider=context.model.provider,
+                    model=context.model.model,
+                    usage=usage,
+                    latency_ms=max(0, now - handle.started_at),
+                    status='COMPLETED' if status == 'COMPLETED' else 'FAILED',
+                    error_code=error_code,
+                )
+            await db.flush()
+        handle.result = RunResult(
+            run_id=handle.run_id,
+            conversation_id=prepared.conversation_id,
+            message_id=handle.run_id if won else None,
+            status=status,
+            content=handle.text,
+            finish_reason=handle.finish_reason,
+            usage=usage_dict(usage),
+            model=context.model.model,
+            error_code=error_code,
+            error_message=error_message,
+        )
+
+
+async def interrupt_stale_runs(database: Database) -> int:
+    """Mark runs left QUEUED/RUNNING by a previous process as interrupted.
+
+    Tools are never replayed blindly: a run whose process died has an unknown side-effect
+    state, so the only safe transition is to a terminal INTERRUPTED status.
+    """
+    now = now_ms()
+    async with database.sessions.begin() as db:
+        result = await db.execute(update(Run).where(
+            Run.status.in_(ACTIVE_RUN_STATUSES),
+        ).values(
+            status='INTERRUPTED',
+            error_code='RUN_INTERRUPTED',
+            error_message='服务重启，运行已中断',
+            finished_at=now,
+            update_time=now,
+        ))
+        return result.rowcount or 0

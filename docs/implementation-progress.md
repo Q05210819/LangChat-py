@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- 当前任务：T4 / M2 模型与 Agent 修订（代码与自动验证完成，容器联调进行中），下一项 T5 / M2 会话与 LangGraph 标准图
+- 当前任务：T5 / M2 会话、标准图与 SSE（代码与自动验证完成），下一项 T6 / M3 文档、解析、分段及即时权限
 - 上游固定提交：`2a6285a6b8c51d51cdc599771bb667a30bc03f5c`
 - 版本控制：本目录已 `git init`（main），基线已提交，之后每任务一份本地提交；未推送
 
@@ -129,6 +129,41 @@
 
 - 真实模型服务未配置：适配器以受控测试上游验证流式解析，真实供应商调用待配置 `base_url` 与密钥后验证。
 
+## T5 / M2：会话、标准图与 SSE
+
+状态：代码实现与自动验证完成；真实 PostgreSQL/Redis/真实模型服务联调待配置。
+
+### 代码实现
+
+- `app/runtime/types.py`：`RunInput`、`RunContext`、`RunEvent(run_id/seq/type/schema_version/payload)`、`RunResult`、`RunCancelled`；`ModelChunk` 复用 T4 的规范增量。
+- `app/runtime/context.py`：`merge_turns`（历史为前缀时以请求消息为准、只落库增量；否则历史 + 请求消息）与 `trim_messages`（按模型 `context_window` 与预留输出 token 从最旧消息裁剪，系统提示保留）。
+- `app/runtime/admission.py`：进程内 `Admission` 信号量，全局与每主体两级；运行全程持有、`finally` 释放。
+- `app/runtime/graph.py`：真实 LangGraph `StateGraph`（单节点模型调用，后续 T7/T9 接入检索/工具），以 `stream_mode='custom'` 输出规范 `ModelChunk`，递归上限取配置。
+- `app/runtime/service.py`：`RunService.start/execute` 与 `RunHandle`（`events`/`collect`/`cancel`）。`start` 在单个短事务内解析 Agent 修订、校验推理模型类型、解析/创建会话、合并历史、裁剪上下文、写 `aigc_run(QUEUED)` 与用户/assistant 消息占位（`Message.seq` 单调）；`IntegrityError` 映射 `RUN_CONFLICT 409`。执行时条件 UPDATE `QUEUED→RUNNING`，180 秒总超时、模型空闲/工具/工具次数/图递归上限取自 Settings；超时、取消、模型错误、未知异常各自产生终态事件，并以 `WHERE status IN (QUEUED,RUNNING)` 条件更新保证只有一个终态胜出；胜出者写入 assistant 消息（含取消时的部分内容，只一条）、更新会话时间、持久化全部运行事件（payload 为已适配的 OpenAI chunk JSON）并记录 `aigc_model_call`。`interrupt_stale_runs` 把遗留 `QUEUED/RUNNING` 标记为 `INTERRUPTED`，不重放工具。
+- `app/runtime/entities.py`：`aigc_conversation`、`aigc_message`、`aigc_run`、`aigc_run_event`、`aigc_model_call`；`aigc_run` 上 `(conversation_id) WHERE status IN ('QUEUED','RUNNING')` 部分唯一索引作为跨进程会话锁，无状态运行各自建会话因此不冲突。
+- `app/api/sse.py`：`platform_sse` 只做协议转换，输出 `data: <JSON>\n\n` 与 `[DONE]`，不发送 `event:` 名称；`chunk_for_event` 把事件包装为原前端可解析的 `chat.completion.chunk`（日志/工具/RAG/完成嵌套在 `choices[0].delta.event`，文本在 `delta.content`，结束在 `finish_reason`），支持心跳注释。
+- `app/agents/conversations.py`：会话/消息 DTO 与服务；会话私有，缺失或他人会话统一 `CONVERSATION_NOT_FOUND`；`ensure_for_run` 支持前端固定 `conversationId`（构建调试）与无状态自动建会话；事件回读按组织 + 主体过滤。
+- `app/runtime/router.py`：`POST/GET/PUT/DELETE /api/v1/chat/conversations*`、`GET .../messages`、`POST /api/v1/chat/completions`（流式返回 `text/event-stream` 并关闭缓冲；非流式返回平台 envelope 与 camelCase usage）、`GET /api/v1/aigc/message-events`。认证使用短生命周期会话，SSE 生命周期内不持有事务。
+- `app/observability/`：`aigc_model_call` 与 `record_model_call`/`usage_dict`，用量未知保持 null，不按 0 计费。
+- `migrations/versions/0004_runtime.py`：显式 DDL、部分唯一索引（SQLite/PostgreSQL 双 `where`）、`(run_id, seq)` 唯一、外键与索引，可 upgrade/downgrade；`migrations/env.py` 注册运行时与可观测实体。
+- `app/main.py`：lifespan 创建 `app.state.run_service` 并在 schema 就绪时中断遗留运行；挂载运行时路由。
+- 运行依赖新增 `langgraph`（真实标准图）。
+
+### 自动验证
+
+在 `backend/`：
+
+- `uv run pytest -q`：48 passed
+- `uv run ruff check .`：All checks passed
+- `uv run alembic upgrade head`（SQLite）与迁移测试：`0004_runtime` upgrade→downgrade→upgrade 可重复，与 ORM schema 一致，`alembic check` 通过；离线 PostgreSQL DDL 含部分唯一索引与命名约束。
+- 覆盖断言（受控 httpx MockTransport 上游 + aiosqlite）：构建调试固定 `conversationId == agentId`；跨轮历史（system/user/assistant/user）回放；SSE 顺序与 `[DONE]`；事件持久化后按原 OpenAI chunk 回读；同会话并发第二个请求 `RUN_CONFLICT 409`，无状态运行不冲突；模型失败/取消/断开时准入名额释放；取消时仅保留一条部分 assistant 消息；非流式 envelope 的 camelCase usage；`interrupt_stale_runs` 终态。
+- 修正了三处测试自身不一致的断言（登录返回元组、message-events 按增量拼接、准入测试需显式占满全局名额），均为测试缺陷而非放宽实现。
+
+### 待真实联调
+
+- 未在真实 PostgreSQL/Redis 容器上跑运行链路与部分唯一索引；未配置真实模型服务，流式解析以受控测试上游验证。
+- 未在原前端调试页实际输入/停止/历史回读；Nginx 已配置 SSE 不缓冲，待浏览器联调确认。
+
 ## 下一步
 
-T5 / M2：会话、消息与 LangGraph 标准图。先写会话归属/消息持久化/流式事件与准入限制的失败测试，再实现会话与消息实体、标准图、运行入口与平台 SSE 适配；随后 T6。
+T6 / M3：文档、解析、分段及即时权限。先写解析格式与 KB 作用域失败测试，再实现 `ParsedDocument`/`SegmentSnapshot`、文档与分段 CRUD、content_revision 即时退出召回，以及与 Agent 绑定的同一 policy 检查。

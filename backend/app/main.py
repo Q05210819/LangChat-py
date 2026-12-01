@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -18,7 +19,11 @@ from app.files.router import router as files_router
 from app.files.service import FileService
 from app.files.storage import LocalStorage
 from app.models.router import router as models_router
+from app.runtime.router import router as runtime_router
+from app.runtime.service import RunService, interrupt_stale_runs
 from app.settings import Settings
+
+logger = logging.getLogger(__name__)
 
 
 async def check_database(database: Database, timeout: float) -> bool:
@@ -50,6 +55,12 @@ def create_app(settings: Settings) -> FastAPI:
         )
         app.state.database = database
         app.state.redis = redis
+        app.state.run_service = RunService(settings, database)
+        try:
+            await interrupt_stale_runs(database)
+        except Exception:
+            # The schema may not exist yet (fresh test database); migrations own it.
+            logger.warning('stale run interruption skipped: schema not ready')
         try:
             yield
         finally:
@@ -65,6 +76,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(files_router)
     app.include_router(models_router)
     app.include_router(agents_router)
+    app.include_router(runtime_router)
 
     @app.get("/health/live")
     async def live():
