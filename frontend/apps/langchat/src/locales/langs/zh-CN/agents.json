@@ -107,6 +107,11 @@
   },
   "configPanel": {
     "modelInfo": "模型信息配置",
+    "visibility": {
+      "label": "可见范围",
+      "private": "仅自己可见",
+      "org": "组织内共享"
+    },
     "knowledge": {
       "title": "知识库关联",
       "add": "添加知识库",

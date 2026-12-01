@@ -88,6 +88,24 @@ function toggleGroup(name: string) {
           @update:config="formModel.modelConfig = $event"
           @update:model-id="formModel.reasoningModelId = $event"
         />
+        <div
+          class="mt-2 flex items-center justify-between gap-2 border-t border-border/60 pt-2"
+        >
+          <span class="text-xs text-muted-foreground">
+            {{ $t('agents.configPanel.visibility.label') }}
+          </span>
+          <select
+            v-model="formModel.visibility"
+            class="h-7 rounded-md border border-border bg-card px-2 text-xs text-foreground outline-none focus:border-primary"
+          >
+            <option value="PRIVATE">
+              {{ $t('agents.configPanel.visibility.private') }}
+            </option>
+            <option value="ORG">
+              {{ $t('agents.configPanel.visibility.org') }}
+            </option>
+          </select>
+        </div>
       </div>
     </section>
 

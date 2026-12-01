@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request
 from redis.asyncio import Redis
 from sqlalchemy import text
 
+from app.agents.router import router as agents_router
 from app.api.errors import (
     RequestTraceMiddleware,
     fail,
@@ -16,6 +17,7 @@ from app.db import Database
 from app.files.router import router as files_router
 from app.files.service import FileService
 from app.files.storage import LocalStorage
+from app.models.router import router as models_router
 from app.settings import Settings
 
 
@@ -61,6 +63,8 @@ def create_app(settings: Settings) -> FastAPI:
     install_error_handlers(app)
     app.include_router(auth_router)
     app.include_router(files_router)
+    app.include_router(models_router)
+    app.include_router(agents_router)
 
     @app.get("/health/live")
     async def live():

@@ -244,6 +244,7 @@ function buildDefaultModel(source: Partial<AigcAgent> = {}): AgentFormModel {
     modelConfig: parseModelConfig(source.modelConfigJson),
     skillIdsList: parseIdList(source.skillIds),
     status: source.status || 'DRAFT',
+    visibility: source.visibility === 'ORG' ? 'ORG' : 'PRIVATE',
     icon: source.icon || String(meta.icon || ''),
     welcomeMessage:
       source.welcomeMessage ||
@@ -355,6 +356,7 @@ async function handleSave(nextStatus?: 'DISABLED' | 'PUBLISHED') {
       skillIds: stringifyIdList(formModel.value.skillIdsList),
       status: targetStatus,
       systemPrompt: (systemPrompt || '').trim(),
+      visibility: formModel.value.visibility === 'ORG' ? 'ORG' : 'PRIVATE',
       welcomeMessage: (
         formModel.value.welcomeMessage || DEFAULT_WELCOME.value
       ).trim(),

@@ -14,8 +14,11 @@ from sqlalchemy import event, pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
-import app.auth.entities  # noqa: F401  registers ORM tables for autogenerate/check only
+import app.agents.entities  # noqa: F401  registers ORM tables for autogenerate/check only
+import app.auth.entities  # noqa: F401
 import app.files.entities  # noqa: F401
+import app.knowledge.entities  # noqa: F401
+import app.models.entities  # noqa: F401
 from app.db import Base
 from app.settings import Settings
 

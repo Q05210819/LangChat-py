@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- 当前任务：T3 / M1 文件与基础部署（代码与自动验证完成），下一项 T4 / M2 模型与 Agent 修订
+- 当前任务：T4 / M2 模型与 Agent 修订（代码与自动验证完成，容器联调进行中），下一项 T5 / M2 会话与 LangGraph 标准图
 - 上游固定提交：`2a6285a6b8c51d51cdc599771bb667a30bc03f5c`
 - 版本控制：本目录已 `git init`（main），基线已提交，之后每任务一份本地提交；未推送
 
@@ -56,7 +56,7 @@
 
 ## T3 / M1：文件与基础部署
 
-状态：代码实现与自动验证完成；Docker 基础服务真实启动待本机 Docker 引擎/镜像拉取可用后执行。
+状态：代码实现、自动验证与 Docker 基础服务真实启动均已完成。
 
 ### 代码实现
 
@@ -79,11 +79,56 @@
 - 根目录 `docker compose config --quiet`：通过
 - 覆盖断言：A 上传后 B 的详情/内容/列表均不可见；签名地址无平台 token 可预览且为 `inline`；过期/篡改签名 403；删除后行保留 `revoked_at`、内容与签名地址 404；超限上传 413 且不残留临时文件、不写数据库；空文件 400；`../../escape.txt` 仅保留 basename，object key 无路径分隔符；`LocalStorage.path_for` 拒绝 `../outside`、`a/b`、`a\b`、空串、`.`、`..`；未配置签名密钥时上传 500 且不落盘。
 
+### 真实联调（已完成）
+
+- `docker compose up -d --build`：PG16/pgvector、Redis 健康，`migrate` 从空卷执行 `0001→0002→0003` 成功，`init` 初始化管理员与菜单成功，`api` 通过健康检查，Nginx 在 `:8080` 代理 API。
+- 通过 `http://localhost:8080` 使用 `.env` 引导管理员登录成功；上传 `smoke.txt` 后详情、列表与 `/content` 内容一致（经 Nginx 往返）。
+- 未运行 `down -v`，业务卷保留；烟测数据已在同一轮内删除。
+- 首次启动时 Docker Desktop Linux 引擎未运行导致镜像拉取超时，引擎启动后重试成功。
+
 ### 待真实联调
 
-- 首次执行 `docker compose up -d --build` 时 Docker Desktop 的 Linux 引擎未运行；启动引擎后镜像拉取未在观察窗口内完成，未完成“空卷初始化/登录/上传”的容器联调。需在 Docker 引擎就绪、可拉取固定镜像后重试；不运行 `down -v` 删除业务卷。
 - Nginx 静态前端与 TLS 属于后续部署步骤；当前 Nginx 仅代理 API。
+
+## T4 / M2：模型目录、凭据与 Agent 修订
+
+状态：代码实现与自动验证完成；容器联调见下节。
+
+### 代码实现
+
+- `app/models/entities.py`：`aigc_model`（组织/创建者、类型、供应商、模型名、`config_json`、温度/TopP/超时、计费类型与价格、`context_window`）与 `aigc_knowledge`（作用域 PRIVATE/ORG、向量模型、检索参数）。
+- `app/models/service.py`：模型类型 `CHAT|REASONING|EMBEDDINGS`（`EMBEDDING` 别名归一）；`EMBEDDINGS` 必须提供正整数维度（`MODEL_DIMENSION_REQUIRED`）；计费类型只接受 `TOKEN|TIMES`；价格单位统一为 **人民币（CNY）**，`TOKEN` 按每 1,000 tokens 计、`TIMES` 按次计；`context_window` 表示模型输入窗口（供 T5 预算裁剪使用），均写入模块文档。模型密钥以加密 JSON `{"apiKey","secretKey"}` 存入 `credentials` 表，用途 `model:{id}`；DTO 永远返回空字符串；更新时留空保留原密钥、传新值覆盖、删除模型同时删除凭据；解密失败按 `MODEL_CREDENTIAL_UNAVAILABLE` fail closed。
+- `app/models/types.py` + `app/models/adapters.py`：规范化 `ModelRequest`/`ModelChunk(TEXT|TOOL_DELTA|USAGE|FINISH)`、`ModelConfig`、`create_adapter`；OpenAI 兼容适配器处理流式增量、工具调用增量、用量与结束事件，区分超时与传输错误。
+- `app/models/router.py`：`/api/v1/aigc/models` 列表/详情（组织内成员可读，供 Agent 构建选择）；写操作要求 `aigc:model:list` 权限。
+- `app/agents/entities.py`：`aigc_agent`（名称、状态、可见性、系统提示词、推理模型、知识库/技能/MCP ID JSON、模型参数覆盖、欢迎语与建议）与 `aigc_agent_revision`（`agent_id + revision_no` 唯一，保存不可变定义快照，随 Agent 级联删除）。
+- `app/agents/service.py`：状态 `DRAFT|ENABLED|PUBLISHED|DISABLED`（`ARCHIVED→DISABLED` 别名），`PUBLISHED` 原样保留以兼容前端；可运行状态为 `ENABLED|PUBLISHED`，`DRAFT` 仅创建者可解析。资源策略注册 `agent`/`knowledge`：私有 Agent 仅创建者可见/可改，ORG Agent 组织内可读但仍仅创建者可改；Q13 约束：ORG 共享 Agent 只能引用 ORG 共享知识库，引用私有知识库返回 `AGENT_KB_SCOPE`；引用不存在的模型/知识库分别返回 `AGENT_MODEL_NOT_FOUND`/`AGENT_KB_NOT_FOUND`；模型类型必须为 `CHAT|REASONING`。每次创建/更新写入一份 `schema_version=1` 的 camelCase 定义快照；`resolve_agent` 供后续 T5 运行时按 revision 或最新修订解析。
+- `app/agents/router.py`：`/api/v1/aigc/agents` 列表/详情/创建/更新/删除。
+- `migrations/versions/0003_models_agents.py`：显式 DDL、索引、唯一约束与外键（`reasoning_model_id` 删除置空、修订随 Agent 级联），可 upgrade/downgrade；`migrations/env.py` 注册模型/知识库/Agent 实体。
+- 运行依赖调整：`httpx` 从 dev 组移入运行时依赖（适配器在 API 进程内使用）。
+- 前端最小改动（仅 `docs/frontend-changes.md` 允许范围）：`AigcAgent` 增加 `visibility` 字段；构建器保存时提交 `PRIVATE|ORG`；模型配置面板增加可见范围下拉；中英文文案补充。
+
+### 自动验证
+
+在 `backend/`：
+
+- `uv run pytest -q`：36 passed, 1 warning
+- `uv run ruff check .`：All checks passed
+- 覆盖断言：模型类型/计费类型/向量维度校验；密钥加密落库、DTO 脱敏、留空保留与更新覆盖；私有 Agent 他人不可见/不可改、ORG Agent 他人可读不可改；非创建者列表不含私有 Agent；ORG 共享 Agent 引用私有知识库被拒绝；`DRAFT` 不可被非创建者解析、`DISABLED` 不可运行、`PUBLISHED` 保持原值；每次更新新增修订且 `agent_id + revision_no` 唯一；迁移 upgrade→downgrade→upgrade 可重复且与 ORM schema 一致。
+
+### 真实联调（已完成）
+
+- 重建镜像后 `docker compose up -d`：`migrate` 在 PostgreSQL 上应用 `0003_models_agents`（日志 `Running upgrade 0002_files -> 0003_models_agents`），`api` 健康。
+- 新增 `backend/tests/manual/verify_catalog_services.py`，对运行中的 Nginx `:8080` 执行并通过：
+  - 模型创建后 DTO `apiKey`/`secretKey` 均为空；不传密钥的更新保留原凭据；`EMBEDDINGS` 缺少维度返回 `MODEL_DIMENSION_REQUIRED`。
+  - 管理员创建私有/组织共享 Agent，第二个 USER 角色成员列表中看不到私有 Agent，详情 403；组织共享 Agent 可读，但更新/删除均返回 `AUTH_403`。
+  - PostgreSQL 中 `credentials.ciphertext` 不含明文标记，`key_version=v1`。
+  - PostgreSQL 中同一 Agent 三次写入（创建 + 两次更新）得到 `revision_no=1/2/3`、`schema_version=1`，`systemPrompt` 分别为 `v1/v2/v3`；删除 Agent 后修订级联清空。
+- 烟测创建的用户/模型/Agent/文件均已删除，数据库无 `smoke-*` 残留。
+
+### 待真实联调
+
+- 真实模型服务未配置：适配器以受控测试上游验证流式解析，真实供应商调用待配置 `base_url` 与密钥后验证。
 
 ## 下一步
 
-T4 / M2：模型与 Agent 修订，先写模型流式适配与 Agent 可见性/权限测试，再实现模型/Agent 实体、适配器与路由；随后 T5 会话与 LangGraph 标准图。
+T5 / M2：会话、消息与 LangGraph 标准图。先写会话归属/消息持久化/流式事件与准入限制的失败测试，再实现会话与消息实体、标准图、运行入口与平台 SSE 适配；随后 T6。

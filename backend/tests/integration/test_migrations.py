@@ -13,14 +13,20 @@ import pytest
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.engine import URL
 
-import app.auth.entities  # noqa: F401  registers the ORM tables compared below
+import app.agents.entities  # noqa: F401  registers the ORM tables compared below
+import app.auth.entities  # noqa: F401
 import app.files.entities  # noqa: F401
+import app.knowledge.entities  # noqa: F401
+import app.models.entities  # noqa: F401
 from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0002_files'
-ORM_MODULES = ('app.auth.entities', 'app.files.entities')
+HEAD = '0003_models_agents'
+ORM_MODULES = (
+    'app.auth.entities', 'app.files.entities', 'app.models.entities',
+    'app.knowledge.entities', 'app.agents.entities',
+)
 
 pytestmark = pytest.mark.skipif(UV is None, reason='uv is required to run the Alembic CLI')
 
@@ -108,7 +114,9 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
     migrated = schema(database)
     assert migrated == orm_schema(tmp_path / 'orm.db')
     assert set(migrated) == {'organizations', 'users', 'roles', 'menus', 'user_roles',
-                             'role_menus', 'sessions', 'credentials', 'aigc_oss'}
+                             'role_menus', 'sessions', 'credentials', 'aigc_oss',
+                             'aigc_model', 'aigc_knowledge', 'aigc_agent',
+                             'aigc_agent_revision'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -131,6 +139,9 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'REFERENCES users (id) ON DELETE CASCADE',
         'CREATE INDEX ix_sessions_expires_at ON sessions (expires_at)',
         'CREATE INDEX ix_aigc_oss_revoked_at ON aigc_oss (revoked_at)',
+        'CREATE INDEX ix_aigc_agent_visibility ON aigc_agent (visibility)',
+        'REFERENCES aigc_model (id) ON DELETE SET NULL',
+        'CONSTRAINT aigc_agent_revision_agent_id_revision_no_key UNIQUE (agent_id, revision_no)',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout

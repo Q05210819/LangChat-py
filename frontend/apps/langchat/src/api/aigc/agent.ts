@@ -21,6 +21,8 @@ export interface AigcAgent extends BaseEntity {
   status?: string;
   systemPrompt?: string;
   tags?: string;
+  /** PRIVATE 仅创建者可见；ORG 组织内共享。 */
+  visibility?: 'ORG' | 'PRIVATE';
   welcomeMessage?: string;
 }
 

@@ -107,6 +107,11 @@
   },
   "configPanel": {
     "modelInfo": "Model Info Config",
+    "visibility": {
+      "label": "Visibility",
+      "private": "Private",
+      "org": "Shared with organization"
+    },
     "knowledge": {
       "title": "Knowledge Base Relations",
       "add": "Add knowledge base",
