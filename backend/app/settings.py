@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     global_run_limit: int = Field(default=5, gt=0)
     principal_run_limit: int = Field(default=2, gt=0)
     max_file_bytes: int = Field(default=20 * 1024 * 1024, gt=0)
+    file_url_ttl_seconds: int = Field(default=300, gt=0, le=86400)
+    file_signing_secret: SecretStr | None = None
     max_attachments: int = Field(default=6, gt=0)
     skill_archive_max_bytes: int = Field(default=20 * 1024 * 1024, gt=0)
     skill_unpacked_max_bytes: int = Field(default=100 * 1024 * 1024, gt=0)

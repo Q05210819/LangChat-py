@@ -1,0 +1,210 @@
+import hashlib
+import hmac
+import mimetypes
+from collections.abc import AsyncIterator, Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from urllib.parse import quote
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.errors import PlatformError
+from app.auth.entities import now_ms
+from app.auth.policy import ResourceRef, authorize, register_resource
+from app.auth.principal import Principal
+from app.files.entities import StoredFile
+from app.files.schemas import FileDTO
+from app.files.storage import LocalStorage, file_ext, safe_filename
+from app.settings import Settings
+
+register_resource('file', StoredFile)
+
+
+@dataclass(frozen=True)
+class UploadMetadata:
+    purpose: str
+    original_filename: str | None = None
+    media_type: str | None = None
+
+
+@dataclass(frozen=True)
+class FileRef:
+    id: str
+    object_key: str
+    media_type: str
+    size: int
+    sha256: str
+
+
+class FileService:
+    def __init__(self, settings: Settings, storage: LocalStorage):
+        self.settings = settings
+        self.storage = storage
+
+    @staticmethod
+    def now_ms() -> int:
+        return int(datetime.now(UTC).timestamp() * 1000)
+
+    def _signing_key(self) -> bytes | None:
+        secret = self.settings.file_signing_secret
+        if secret is not None:
+            return secret.get_secret_value().encode()
+        master = self.settings.encryption_master_key
+        if master is not None:
+            return hashlib.sha256(
+                b'langchat-file-url:' + master.get_secret_value().encode()
+            ).digest()
+        return None
+
+    def _require_signing_key(self) -> bytes:
+        key = self._signing_key()
+        if key is None:
+            raise PlatformError(
+                'FILE_SIGNING_NOT_CONFIGURED',
+                '文件签名密钥未配置，无法生成受控下载地址',
+                500,
+            )
+        return key
+
+    def signature(self, file_id: str, expires: int) -> str:
+        key = self._require_signing_key()
+        return hmac.new(key, f'{file_id}:{expires}'.encode(), hashlib.sha256).hexdigest()
+
+    def signed_url(self, file_id: str, *, now: int | None = None) -> str:
+        expires = (now if now is not None else self.now_ms()) + (
+            self.settings.file_url_ttl_seconds * 1000
+        )
+        signature = self.signature(file_id, expires)
+        return (
+            f'/api/v1/aigc/oss/{file_id}/content'
+            f'?expires={expires}&signature={signature}'
+        )
+
+    def verify_signature(
+        self, file_id: str, expires: int | None, signature: str | None, *,
+        now: int | None = None,
+    ) -> bool:
+        key = self._signing_key()
+        if key is None or expires is None or not signature:
+            return False
+        current = now if now is not None else self.now_ms()
+        if current > expires:
+            return False
+        expected = hmac.new(key, f'{file_id}:{expires}'.encode(), hashlib.sha256).hexdigest()
+        return hmac.compare_digest(expected, signature)
+
+    def dto(self, row: StoredFile) -> FileDTO:
+        return FileDTO(
+            id=row.id,
+            filename=row.object_key,
+            original_filename=row.original_filename,
+            url=self.signed_url(row.id),
+            path=f'/api/v1/aigc/oss/{row.id}/content',
+            size=row.size,
+            ext=row.ext,
+            content_type=row.media_type,
+            platform=row.platform,
+            create_time=row.create_time,
+            update_time=row.update_time,
+        )
+
+    async def put(
+        self, db: AsyncSession, principal: Principal,
+        upload: AsyncIterator[bytes], metadata: UploadMetadata,
+    ) -> FileRef:
+        if principal.kind != 'USER' or not principal.user_id:
+            raise PlatformError('AUTH_403', '无权限上传文件', 403)
+        # Fail closed before writing bytes when signed URLs cannot be produced.
+        self._require_signing_key()
+
+        original = safe_filename(metadata.original_filename)
+        media_type = (
+            (metadata.media_type or '').split(';', 1)[0].strip()
+            or mimetypes.guess_type(original)[0]
+            or 'application/octet-stream'
+        )[:255]
+        object_key = self.storage.new_object_key(original)
+        size, sha256 = await self.storage.write(
+            object_key, upload, self.settings.max_file_bytes,
+        )
+        row = StoredFile(
+            organization_id=principal.organization_id,
+            owner_id=principal.user_id,
+            creator=principal.user_id,
+            purpose=metadata.purpose[:100],
+            object_key=object_key,
+            original_filename=original,
+            media_type=media_type,
+            size=size,
+            sha256=sha256,
+            ext=file_ext(original),
+            platform='LOCAL',
+        )
+        db.add(row)
+        try:
+            await db.flush()
+        except BaseException:
+            self.storage.delete(object_key)
+            raise
+        return FileRef(
+            id=row.id, object_key=object_key, media_type=media_type, size=size, sha256=sha256,
+        )
+
+    async def list_owned(self, db: AsyncSession, principal: Principal) -> list[StoredFile]:
+        if principal.kind != 'USER' or not principal.user_id:
+            raise PlatformError('AUTH_403', '无权限访问', 403)
+        rows = await db.scalars(select(StoredFile).where(
+            StoredFile.organization_id == principal.organization_id,
+            StoredFile.owner_id == principal.user_id,
+            StoredFile.revoked_at.is_(None),
+        ).order_by(StoredFile.create_time.desc(), StoredFile.id.desc()))
+        return list(rows)
+
+    async def load(
+        self, db: AsyncSession, principal: Principal, file_id: str, *, action: str = 'read',
+    ) -> StoredFile:
+        await authorize(db, principal, action, ResourceRef('file', file_id))
+        row = await db.scalar(select(StoredFile).where(
+            StoredFile.id == file_id,
+            StoredFile.organization_id == principal.organization_id,
+            StoredFile.revoked_at.is_(None),
+        ))
+        if row is None:
+            raise PlatformError('COMMON_404', '文件不存在', 404)
+        return row
+
+    async def load_signed(self, db: AsyncSession, file_id: str) -> StoredFile:
+        row = await db.scalar(select(StoredFile).where(
+            StoredFile.id == file_id,
+            StoredFile.revoked_at.is_(None),
+        ))
+        if row is None:
+            raise PlatformError('COMMON_404', '文件不存在', 404)
+        return row
+
+    def chunks(self, row: StoredFile) -> Iterator[bytes]:
+        if not self.storage.exists(row.object_key):
+            raise PlatformError('COMMON_404', '文件内容不存在', 404)
+        return self.storage.iter_chunks(row.object_key)
+
+    async def open(
+        self, db: AsyncSession, principal: Principal, file_id: str, *, action: str = 'read',
+    ) -> AsyncIterator[bytes]:
+        """Authorized byte stream for document parsing and other server-side consumers."""
+        row = await self.load(db, principal, file_id, action=action)
+        if not self.storage.exists(row.object_key):
+            raise PlatformError('COMMON_404', '文件内容不存在', 404)
+        for chunk in self.storage.iter_chunks(row.object_key):
+            yield chunk
+
+    def disposition(self, row: StoredFile, kind: str = 'inline') -> str:
+        return f"{kind}; filename*=UTF-8''{quote(row.original_filename)}"
+
+    async def revoke(self, db: AsyncSession, principal: Principal, file_id: str) -> bool:
+        row = await self.load(db, principal, file_id, action='delete')
+        row.revoked_at = now_ms()
+        row.updater = principal.user_id
+        await db.flush()
+        self.storage.delete(row.object_key)
+        return True

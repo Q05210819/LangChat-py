@@ -14,12 +14,13 @@ from sqlalchemy import create_engine, inspect
 from sqlalchemy.engine import URL
 
 import app.auth.entities  # noqa: F401  registers the ORM tables compared below
+import app.files.entities  # noqa: F401
 from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0001_auth_initial'
-ORM_MODULES = ('app.auth.entities',)
+HEAD = '0002_files'
+ORM_MODULES = ('app.auth.entities', 'app.files.entities')
 
 pytestmark = pytest.mark.skipif(UV is None, reason='uv is required to run the Alembic CLI')
 
@@ -107,7 +108,7 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
     migrated = schema(database)
     assert migrated == orm_schema(tmp_path / 'orm.db')
     assert set(migrated) == {'organizations', 'users', 'roles', 'menus', 'user_roles',
-                             'role_menus', 'sessions', 'credentials'}
+                             'role_menus', 'sessions', 'credentials', 'aigc_oss'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -129,7 +130,8 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'CONSTRAINT sessions_token_hash_key UNIQUE (token_hash)',
         'REFERENCES users (id) ON DELETE CASCADE',
         'CREATE INDEX ix_sessions_expires_at ON sessions (expires_at)',
-        f"INSERT INTO alembic_version (version_num) VALUES ('{HEAD}')",
+        'CREATE INDEX ix_aigc_oss_revoked_at ON aigc_oss (revoked_at)',
+        f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout
     output = result.stdout + result.stderr
