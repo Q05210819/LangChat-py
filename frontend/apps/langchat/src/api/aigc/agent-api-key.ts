@@ -50,3 +50,10 @@ export function listAgentApiKeyMessagesApi(id: string) {
     `/v1/aigc/agents/api-keys/${id}/messages`,
   );
 }
+
+/** 密钥原文只在列表脱敏展示，复制时通过专用接口按需读取。 */
+export function getAgentApiKeySecretApi(id: string) {
+  return requestClient.get<{ apiKey: string }>(
+    `/v1/aigc/agents/api-keys/${id}/secret`,
+  );
+}

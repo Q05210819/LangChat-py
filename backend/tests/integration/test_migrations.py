@@ -28,7 +28,7 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0009_datasource'
+HEAD = '0010_agent_api_key'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
@@ -131,7 +131,7 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'aigc_docs', 'aigc_segment', 'aigc_job',
                              'aigc_index_generation', 'aigc_segment_vector',
                              'aigc_skill', 'aigc_skill_version', 'aigc_mcp',
-                             'aigc_datasource'}
+                             'aigc_datasource', 'aigc_agent_api_key'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -172,6 +172,12 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'REFERENCES credentials (id) ON DELETE SET NULL',
         'CREATE INDEX ix_aigc_datasource_organization_id '
         'ON aigc_datasource (organization_id)',
+        'CONSTRAINT uq_aigc_agent_api_key_key_hash UNIQUE (key_hash)',
+        'REFERENCES aigc_agent (id) ON DELETE CASCADE',
+        'CREATE INDEX ix_aigc_agent_api_key_agent_id ON aigc_agent_api_key (agent_id)',
+        'CREATE INDEX ix_aigc_conversation_api_key_id '
+        'ON aigc_conversation (api_key_id)',
+        'CREATE INDEX ix_aigc_run_api_key_id ON aigc_run (api_key_id)',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout

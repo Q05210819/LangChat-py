@@ -31,6 +31,7 @@ import {
 import { dialog, message } from '#/adapter/naive';
 import {
   createAgentApiKeyApi,
+  getAgentApiKeySecretApi,
   listAgentApiKeyMessagesApi,
   listAgentApiKeysApi,
   OPENAI_COMPATIBLE_PATH,
@@ -169,6 +170,15 @@ async function handleCopy(text?: string, tip?: string) {
   }
 }
 
+async function handleCopyKey(row: AigcAgentApiKey) {
+  try {
+    const secret = await getAgentApiKeySecretApi(row.id!);
+    await handleCopy(secret?.apiKey, $t('agents.apiKey.keyCopied'));
+  } catch {
+    message.error($t('agents.apiKey.messages.copyFailed'));
+  }
+}
+
 function handleRemove(row: AigcAgentApiKey) {
   dialog.warning({
     closable: false,
@@ -206,6 +216,10 @@ async function openLogs(row: AigcAgentApiKey) {
 function maskKey(key?: string) {
   if (!key) {
     return '--';
+  }
+  // The list endpoint already returns a masked hint; do not mask it twice.
+  if (key.includes('****')) {
+    return key;
   }
   if (key.length <= 12) {
     return key;
@@ -418,7 +432,7 @@ function resolveRoleTone(role?: string) {
                       circle
                       quaternary
                       size="tiny"
-                      @click="handleCopy(row.apiKey, $t('agents.apiKey.keyCopied'))"
+                      @click="handleCopyKey(row)"
                     >
                       <template #icon><Copy class="size-3.5" /></template>
                     </NButton>

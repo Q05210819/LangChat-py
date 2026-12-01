@@ -36,6 +36,9 @@ class Conversation(Identity, Audit, Base):
     )
     title: Mapped[str] = mapped_column(String(255), default='新会话')
     share_id: Mapped[str | None] = mapped_column(String(50), index=True)
+    # Set only for conversations opened through an external API key. Such a conversation
+    # belongs to the key, never to the user who created the key.
+    api_key_id: Mapped[str | None] = mapped_column(String(50), index=True)
 
 
 class Message(Identity, Base):
@@ -92,6 +95,9 @@ class Run(Identity, Base):
     conversation_id: Mapped[str | None] = mapped_column(
         ForeignKey('aigc_conversation.id', ondelete='CASCADE'), index=True,
     )
+    # Denormalized for per-key metering; the principal stays the key's creating user so
+    # message/run foreign keys remain valid.
+    api_key_id: Mapped[str | None] = mapped_column(String(50), index=True)
     status: Mapped[str] = mapped_column(String(20), default='QUEUED', index=True)
     model: Mapped[str | None] = mapped_column(String(200))
     error_code: Mapped[str | None] = mapped_column(String(100))

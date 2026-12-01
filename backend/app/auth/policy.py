@@ -24,11 +24,28 @@ def register_resource(kind: str, model: type[Base]) -> None:
     _resource_models[kind] = model
 
 
+def _granted_ids(principal: Principal, kind: str, action: str) -> list[str]:
+    prefix = f'{kind}:{action}:'
+    return [
+        grant[len(prefix):] for grant in principal.grants
+        if grant.startswith(prefix) and grant[len(prefix):]
+    ]
+
+
 def resource_predicate(model, principal: Principal, action: str, *, kind: str):
-    # API keys receive their explicit domain grants in T11; unknown actions fail closed.
-    if principal.kind != 'USER' or not principal.user_id:
-        return false()
     if action not in {'read', 'use', 'update', 'delete', 'share'}:
+        return false()
+    if principal.kind == 'API_KEY':
+        # Keys are never owners: only the exact resources resolved from the bound agent
+        # revision are reachable, always inside the key's organization.
+        allowed = _granted_ids(principal, kind, action)
+        if not allowed:
+            return false()
+        return and_(
+            model.organization_id == principal.organization_id,
+            model.id.in_(allowed),
+        )
+    if not principal.user_id:
         return false()
     scope = model.owner_id == principal.user_id
     if kind != 'conversation' and action in {'read', 'use'} and hasattr(model, 'visibility'):

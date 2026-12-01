@@ -34,6 +34,34 @@ class Agent(Identity, Audit, Base):
     meta_json: Mapped[str | None] = mapped_column(Text)
 
 
+class AgentApiKey(Identity, Audit, Base):
+    """A bearer credential bound to exactly one agent.
+
+    Only a SHA-256 hash is stored for lookup; the original value is encrypted through the
+    shared ``credentials`` table and can be read back by its creator alone.
+    """
+
+    __tablename__ = 'aigc_agent_api_key'
+    __table_args__ = (
+        UniqueConstraint('key_hash', name='uq_aigc_agent_api_key_key_hash'),
+    )
+
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'), index=True,
+    )
+    agent_id: Mapped[str] = mapped_column(
+        ForeignKey('aigc_agent.id', ondelete='CASCADE'), index=True,
+    )
+    name: Mapped[str] = mapped_column(String(100), default='')
+    remark: Mapped[str | None] = mapped_column(String(500))
+    key_hash: Mapped[str] = mapped_column(String(64))
+    key_hint: Mapped[str] = mapped_column(String(64), default='')
+    credential_id: Mapped[str | None] = mapped_column(
+        ForeignKey('credentials.id', ondelete='SET NULL'), index=True,
+    )
+    status: Mapped[str] = mapped_column(String(20), default='ENABLED', index=True)
+
+
 class AgentRevision(Base):
     """Immutable configuration snapshot. Never update a row; append a new revision."""
 

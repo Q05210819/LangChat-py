@@ -64,6 +64,38 @@ def internal_error() -> JSONResponse:
     return fail("COMMON_500", "系统异常", 500)
 
 
+# External OpenAI-compatible surface (``/v1/...``) never uses the platform envelope:
+# clients of that surface only understand ``{"error": {...}}``.
+
+_OPENAI_ERROR_TYPES = {
+    400: "invalid_request_error",
+    401: "authentication_error",
+    403: "permission_error",
+    404: "invalid_request_error",
+    409: "invalid_request_error",
+    422: "invalid_request_error",
+    429: "rate_limit_error",
+}
+
+
+def is_external_path(path: str) -> bool:
+    return path.startswith("/v1/")
+
+
+def openai_error(
+    status: int, message: str, error_type: str | None = None, code: str | None = None,
+) -> JSONResponse:
+    return JSONResponse(
+        {"error": {
+            "message": message,
+            "type": error_type or _OPENAI_ERROR_TYPES.get(status, "api_error"),
+            "param": None,
+            "code": code,
+        }},
+        status_code=status,
+    )
+
+
 class RequestTraceMiddleware:
     """Pure ASGI middleware preserves context and streaming cancellation semantics."""
 
@@ -94,7 +126,10 @@ class RequestTraceMiddleware:
             logger.error("Unhandled request failure request_id=%r type=%s", request_id, type(exc).__name__)
             if started:
                 raise
-            await internal_error()(scope, receive, traced_send)
+            if is_external_path(scope.get("path", "")):
+                await openai_error(500, "系统异常")(scope, receive, traced_send)
+            else:
+                await internal_error()(scope, receive, traced_send)
         finally:
             request_id_context.reset(token)
 
@@ -102,18 +137,25 @@ class RequestTraceMiddleware:
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(PlatformError)
     async def platform_error_handler(request: Request, exc: PlatformError):
+        if is_external_path(request.url.path):
+            return openai_error(exc.http_status, exc.message, code=exc.code)
         return fail(exc.code, exc.message, exc.http_status)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(request: Request, exc: RequestValidationError):
         errors = exc.errors()
         message = errors[0]["msg"] if errors else "请求参数不合法"
+        if is_external_path(request.url.path):
+            return openai_error(400, message)
         return fail("COMMON_400", message, 400)
 
     @app.exception_handler(HTTPException)
     async def http_error_handler(request: Request, exc: HTTPException):
-        code = f"AUTH_{exc.status_code}" if exc.status_code in (401, 403) else f"COMMON_{exc.status_code}"
-        response = fail(code, str(exc.detail), exc.status_code)
+        if is_external_path(request.url.path):
+            response = openai_error(exc.status_code, str(exc.detail))
+        else:
+            code = f"AUTH_{exc.status_code}" if exc.status_code in (401, 403) else f"COMMON_{exc.status_code}"
+            response = fail(code, str(exc.detail), exc.status_code)
         if exc.headers:
             response.headers.update(exc.headers)
         return response

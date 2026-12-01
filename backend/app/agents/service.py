@@ -322,15 +322,26 @@ async def resolve_agent(
     db: AsyncSession, principal: Principal, agent_id: str, revision_id: str | None = None,
 ) -> ResolvedAgent:
     """Resolve the runnable definition for a caller, enforcing visibility and status."""
-    user_id = _user(principal)
     row = await _scoped(db, principal, agent_id)
     if row is None:
         raise PlatformError('COMMON_404', '智能体不存在', 404)
-    is_owner = row.owner_id == user_id
-    if not is_owner and row.visibility != 'ORG':
-        raise PlatformError('AUTH_403', '无权限访问', 403)
-    if row.status not in RUNNABLE_STATUSES and not (row.status == 'DRAFT' and is_owner):
-        raise PlatformError('AGENT_DISABLED', '智能体未启用', 403)
+    if principal.kind == 'API_KEY':
+        # A key may run only the agent it is bound to, and only while that agent is
+        # runnable. Visibility never widens a key's reach.
+        if f'agent:run:{row.id}' not in principal.grants:
+            raise PlatformError('AUTH_403', '无权限访问', 403)
+        if row.status not in RUNNABLE_STATUSES:
+            raise PlatformError('AGENT_DISABLED', '智能体未启用', 403)
+        is_owner = False
+    else:
+        user_id = _user(principal)
+        is_owner = row.owner_id == user_id
+        if not is_owner and row.visibility != 'ORG':
+            raise PlatformError('AUTH_403', '无权限访问', 403)
+        if row.status not in RUNNABLE_STATUSES and not (
+            row.status == 'DRAFT' and is_owner
+        ):
+            raise PlatformError('AGENT_DISABLED', '智能体未启用', 403)
 
     query = select(AgentRevision).where(AgentRevision.agent_id == row.id)
     if revision_id:

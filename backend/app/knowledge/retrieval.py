@@ -76,7 +76,7 @@ class RetrievalService:
 
     async def retrieve(self, request: RetrievalRequest) -> list[KnowledgeHit]:
         principal = request.principal
-        if principal.kind != 'USER' or not principal.user_id:
+        if principal.kind not in ('USER', 'API_KEY') or not principal.user_id:
             raise PlatformError('AUTH_403', '无权限访问', 403)
         query = (request.query or '').strip()
         if not query:
@@ -117,6 +117,10 @@ class RetrievalService:
                 if row.status == 1:
                     rows.append(row)
             return rows
+        if principal.kind == 'API_KEY':
+            # A key has no ambient scope: only the knowledge bases granted by its bound
+            # revision (passed explicitly) are reachable.
+            return []
         rows = await db.scalars(select(KnowledgeBase).where(
             KnowledgeBase.organization_id == principal.organization_id,
             KnowledgeBase.status == 1,

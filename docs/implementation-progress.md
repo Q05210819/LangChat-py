@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- 当前任务：T10 / M5 自然语言问数与图表（代码与自动验证完成），下一项 T11 / M6 应用 API Key 与对外兼容
+- 当前任务：T11 / M6 应用 API Key 与对外兼容（代码与自动验证完成），下一项 T12 / M6 市场与可观测
 - 上游固定提交：`2a6285a6b8c51d51cdc599771bb667a30bc03f5c`
 - 版本控制：本目录已 `git init`（main），基线已提交，之后每任务一份本地提交；未推送
 
@@ -336,7 +336,37 @@
 - 未配置真实模型服务；受控 httpx 上游只验证工具调用协议、SQL 执行与事件线格式，真实供应商的 SQL 纠错、并行工具调用与长结果表现待配置后确认。计划中的“纠错最多 1 次”当前以“错误回填 + 总工具上限 8 次”实现，没有单独的纠错计数器，联调时按真实模型行为再决定是否收紧。
 - 未在原数据源/问数页面走“建数据源 → 测试连接 → 导入语义 → 选择表 → 对话出表/图”全流程；前端 typecheck/build 仍未在本轮运行。
 
+## T11 / M6：应用 API Key 与对外兼容
+
+状态：代码实现与自动验证完成；真实 SDK/curl 对真实 PostgreSQL/Redis/模型服务的联调待配置。
+
+### 代码实现
+
+- `app/agents/api_keys.py`：`authenticate_agent_key(raw_key) -> Principal` 以 SHA-256 散列查找 `aigc_agent_api_key`，禁用/删除的密钥、创建者账号被禁用或缺失返回 `AUTH_401`；密钥原文用 `CredentialService`（Fernet）加密写入 `credentials`（用途 `agent-api-key:<id>`），列表只返回 `mask_key(raw)` 脱敏提示，专用 `secret()` 才解密原文。`AgentApiKeyService` 的增删改查都经 `agents.load_owned`，非创建者 403；`definition_grants(agent_id, definition)` 由实际运行的不可变修订生成 `agent:run:<id>`、`knowledge:*:<id>` 等显式授权；`bound_agent_id(principal)` 从授权中取回唯一绑定的 Agent。`_stats` 按 `Run.api_key_id` 联表 `ModelCall` 汇总每个 key 的调用次数与输入/输出 token。
+- `app/agents/router.py`：`GET/POST /api/v1/aigc/agents/{agent_id}/api-keys`、`PUT/DELETE /api/v1/aigc/agents/api-keys/{id}`、`GET .../{id}/secret`（返回平台 envelope `data.apiKey` 原文）、`GET .../{id}/messages`。创建响应仅此一次带原文；列表永远脱敏。
+- `app/api/openai.py`：`ChatCompletionRequest` 仅接受核心字段（`model/messages/stream/stream_options/temperature/top_p/max_tokens/max_completion_tokens/user/conversation_id`），`extra='forbid'` 显式拒绝 `tools`、`n` 等未支持字段，`max_tokens` 与 `max_completion_tokens` 同时出现即 400。`to_run_input` 做字段映射；`POST /v1/chat/completions` 用 `Bearer` 密钥认证，路由到密钥绑定的 Agent（`model` 只作为别名回显），流式 `openai_sse` 只投影 `role/content/finish_reason` 与可选 usage chunk，其它内部事件（`log.delta`、`rag.retrieved`、`tool.*`、`message.completed` 的会话/消息 ID）全部丢弃；非流式返回标准 `chat.completion`，失败时以 502 OpenAI 错误对象返回。
+- `app/api/errors.py`：新增 `is_external_path('/v1/')` 与 `openai_error()`；三个异常处理器与 `RequestTraceMiddleware` 对 `/v1/` 路径统一输出 OpenAI `{"error":{message,type,param,code}}`，不泄漏平台 envelope；状态码映射 401→`authentication_error`、403→`permission_error`、429→`rate_limit_error`、其余→`invalid_request_error`/`api_error`。
+- `app/runtime/service.py`：`start` 仅接受 `USER|API_KEY`；API_KEY 主体的 grants 在执行前由 `resolved.definition` 重新生成（不信任请求载荷）；`Run.api_key_id` 记录密钥 ID，准入键沿用组织+主体，因此同一密钥共享一个准入桶。`app/knowledge/retrieval.py`：API_KEY 没有环境作用域，只允许显式授权（`knowledge:read:<id>`）的知识库，否则返回空。
+- `app/main.py`：挂载 `openai_router`。
+- 前端最小改动（记录于 `docs/frontend-changes.md`）：`agent-api-key.ts` 新增 `getAgentApiKeySecretApi`；`agent-api-key-panel.vue` 的复制按钮改为按需调用 secret 接口，`maskKey` 对已含 `****` 的列表值不再二次脱敏。
+
+### 自动验证
+
+在 `backend/`：
+
+- `uv run pytest -q tests/contracts/test_openai_api.py`：7 passed
+- `uv run pytest -q tests/integration/test_api_key_isolation.py`：6 passed
+- `uv run pytest -q`：159 passed，1 warning（技能包 zip 重名，与本任务无关）
+- `uv run ruff check app tests migrations`：All checks passed
+- 覆盖断言：非流式响应为标准 OpenAI 形状（无 `code/data/requestId`、`id` 以 `chatcmpl-` 开头、`model` 回显请求别名、usage 计数正确）；流式只含 role/content/finish 与可选 usage，绝不出现 `log.delta`/`rag.retrieved`/`tool.*`/`message.completed` 的 `conversation_id` 或 trace；`tools`、`n`、缺失 `model`、双 token 上限均返回 OpenAI `invalid_request_error`；`Authorization` 缺失/错误为 `authentication_error`；`model` 别名路由到上游系统提示对应的 Agent。密钥管理：列表脱敏、非创建者 403、secret 仅创建者可读、禁用/删除生效、删除后 404。禁用密钥/禁用账号 401、禁用 Agent 403 `permission_error`。同一密钥两个并发无状态请求各自建会话、各自 usage（callCount 2、input 16/output 9）、无交叉历史；显式 `conversation_id` 不能读取他人会话（404），创建者可续聊，用户创建的会话密钥不可访问。完整 messages 上下文按 `system/user/assistant/user` 顺序转发；统计与消息日志按 `api_key_id` 归集。
+
+### 待真实联调
+
+- 未用真实兼容 SDK（openai-python）或 curl 对运行中的 PostgreSQL/Redis/真实模型服务验证流式与非流式；当前以 `httpx` ASGI + 受控上游覆盖协议形状与隔离语义。
+- “复制出的密钥确实可用”与“日志中无密钥明文”在当前环境以自动化断言（secret 接口往返、`credentials` 只存密文、请求日志不含原文）验证，尚无生产日志落盘检查，待部署环境确认。
+- 未在原前端 API Key 面板验证“创建 → 复制 → 调 OpenAI 接口”全流程；前端 typecheck/build 仍未在本轮运行。
+
 ## 下一步
 
-T11 / M6：应用 API Key 与对外兼容。先测完整 messages 上下文保留、同 key 并发无状态隔离与显式会话越权；再实现密钥散列查询 + 加密原文、专用 secret 读取接口、Bearer key 的流式/非流式入口与 OpenAI 兼容错误对象，并验证对外 SSE 不泄露平台日志、RAG 正文与内部工具结果。
+T12 / M6：Agent 市场与可观测（隐私）。计划新增 `app/agents/market.py`、`app/observability/{service,router}.py` 与 `tests/integration/test_monitor_privacy.py`，先写失败测试验证监控数据不泄漏会话正文/密钥/工具结果，再实现市场发布与监控聚合接口。
 

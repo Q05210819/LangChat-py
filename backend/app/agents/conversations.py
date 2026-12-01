@@ -136,6 +136,7 @@ class ConversationService:
         row = await db.scalar(select(Conversation).where(
             Conversation.id == conversation_id,
             Conversation.organization_id == principal.organization_id,
+            Conversation.api_key_id.is_(None),
         ))
         if row is None or row.owner_id != user_id:
             raise PlatformError('CONVERSATION_NOT_FOUND', '会话不存在', 404)
@@ -167,6 +168,7 @@ class ConversationService:
         query = select(Conversation).where(
             Conversation.organization_id == principal.organization_id,
             Conversation.owner_id == user_id,
+            Conversation.api_key_id.is_(None),
         )
         if agent_id:
             query = query.where(Conversation.agent_id == agent_id)
@@ -248,13 +250,29 @@ class ConversationService:
         conversation_id: str | None,
         first_message: str,
     ) -> Conversation:
-        """Resolve the run's conversation, creating it with the caller-provided id."""
-        user_id = _user(principal)
+        """Resolve the run's conversation, creating it with the caller-provided id.
+
+        A conversation opened through an API key belongs to that key: a user (even the key
+        creator) cannot read or resume it, and a key cannot touch user conversations.
+        """
+        if principal.kind == 'API_KEY' and principal.user_id:
+            owner_id = principal.user_id
+            api_key_id: str | None = principal.subject_id
+            default_title = (first_message or '').strip()[:50] or 'API Key 会话'
+        else:
+            owner_id = _user(principal)
+            api_key_id = None
+            default_title = 'Agent 构建调试'
+
         if conversation_id:
             existing = await db.get(Conversation, conversation_id)
             if existing is not None:
-                if (existing.organization_id != principal.organization_id
-                        or existing.owner_id != user_id):
+                if existing.organization_id != principal.organization_id:
+                    raise PlatformError('CONVERSATION_NOT_FOUND', '会话不存在', 404)
+                if api_key_id is not None:
+                    if existing.api_key_id != api_key_id:
+                        raise PlatformError('CONVERSATION_NOT_FOUND', '会话不存在', 404)
+                elif existing.api_key_id is not None or existing.owner_id != owner_id:
                     raise PlatformError('CONVERSATION_NOT_FOUND', '会话不存在', 404)
                 if existing.agent_id != agent_id:
                     raise PlatformError(
@@ -264,9 +282,10 @@ class ConversationService:
             row = Conversation(
                 id=conversation_id,
                 organization_id=principal.organization_id,
-                owner_id=user_id,
+                owner_id=owner_id,
                 agent_id=agent_id,
-                title='Agent 构建调试',
+                title=default_title,
+                api_key_id=api_key_id,
                 creator=principal.subject_id,
                 updater=principal.subject_id,
             )
@@ -274,12 +293,12 @@ class ConversationService:
             await db.flush()
             return row
 
-        title = (first_message or '').strip()[:50] or '新会话'
         row = Conversation(
             organization_id=principal.organization_id,
-            owner_id=user_id,
+            owner_id=owner_id,
             agent_id=agent_id,
-            title=title,
+            title=(first_message or '').strip()[:50] or '新会话',
+            api_key_id=api_key_id,
             creator=principal.subject_id,
             updater=principal.subject_id,
         )

@@ -17,6 +17,7 @@ from app.api.errors import (
     install_error_handlers,
     ok,
 )
+from app.api.openai import router as openai_router
 from app.auth.router import router as auth_router
 from app.db import Database
 from app.files.router import router as files_router
@@ -95,6 +96,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(models_router)
     app.include_router(agents_router)
     app.include_router(runtime_router)
+    app.include_router(openai_router)
     app.include_router(skills_router)
     app.include_router(mcp_router)
     app.include_router(knowledge_aigc_router)

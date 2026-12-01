@@ -17,6 +17,7 @@ import httpx
 from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 
+from app.agents.api_keys import definition_grants
 from app.agents.conversations import ConversationService
 from app.agents.service import resolve_agent
 from app.api.errors import PlatformError
@@ -154,7 +155,7 @@ class RunService:
         return self.settings.run_timeout_seconds + 5
 
     async def start(self, principal: Principal, run_input: RunInput) -> RunHandle:
-        if principal.kind != 'USER' or not principal.user_id:
+        if principal.kind not in ('USER', 'API_KEY') or not principal.user_id:
             raise PlatformError('AUTH_403', '无权限访问', 403)
         incoming = [
             ModelMessage(role=message.role, content=message.content)
@@ -168,6 +169,13 @@ class RunService:
             resolved = await resolve_agent(
                 db, principal, run_input.agent_id, run_input.revision_id,
             )
+            if principal.kind == 'API_KEY':
+                # Grants come from the immutable revision that will actually run, never
+                # from the request payload.
+                principal = replace(
+                    principal,
+                    grants=definition_grants(resolved.agent_id, resolved.definition),
+                )
             # Re-check every bound knowledge base at run time with the same policy entry
             # point as agents. An ORG->PRIVATE flip therefore blocks new runs immediately,
             # before any model call or retrieval happens.
@@ -239,6 +247,7 @@ class RunService:
                 agent_id=resolved.agent_id,
                 agent_revision_id=resolved.revision_id,
                 conversation_id=conversation.id,
+                api_key_id=principal.subject_id if principal.kind == 'API_KEY' else None,
                 status='QUEUED',
                 model=model.model,
                 deadline_at=now + self.settings.run_timeout_seconds * 1000,
