@@ -25,6 +25,7 @@ from app.models.router import router as models_router
 from app.runtime.router import router as runtime_router
 from app.runtime.service import RunService, interrupt_stale_runs
 from app.settings import Settings
+from app.skills.router import router as skills_router
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +60,7 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.database = database
         app.state.redis = redis
         app.state.run_service = RunService(settings, database)
+        app.state.skill_service = app.state.run_service.skills
         app.state.job_dispatcher = JobDispatcher(settings, database)
         try:
             await interrupt_stale_runs(database)
@@ -82,6 +84,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(models_router)
     app.include_router(agents_router)
     app.include_router(runtime_router)
+    app.include_router(skills_router)
     app.include_router(knowledge_aigc_router)
     app.include_router(knowledge_core_router)
 

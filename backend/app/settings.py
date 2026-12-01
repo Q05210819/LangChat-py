@@ -45,3 +45,10 @@ class Settings(BaseSettings):
     skill_archive_max_bytes: int = Field(default=20 * 1024 * 1024, gt=0)
     skill_unpacked_max_bytes: int = Field(default=100 * 1024 * 1024, gt=0)
     skill_max_files: int = Field(default=1000, gt=0)
+    skill_workspace_root: Path | None = None
+    tool_result_max_chars: int = Field(default=200_000, gt=0)
+
+    @property
+    def skill_root(self) -> Path:
+        """Directory holding immutable skill version snapshots."""
+        return self.skill_workspace_root or self.file_root / 'skills'

@@ -41,6 +41,8 @@ from app.runtime.entities import (
 from app.runtime.graph import build_graph
 from app.runtime.types import RunCancelled, RunEvent, RunInput, RunResult
 from app.settings import Settings
+from app.skills.service import SkillService
+from app.tools.skills import build_skill_registry
 
 
 @dataclass
@@ -131,6 +133,7 @@ class RunService:
         self.database = database
         self.models = ModelService(settings)
         self.conversations = ConversationService(settings)
+        self.skills = SkillService(settings, database)
         self.admission = Admission(
             settings.global_run_limit, settings.principal_run_limit,
         )
@@ -181,6 +184,15 @@ class RunService:
             model = await self.models.load(db, principal, model_id)
             if model.type not in ('CHAT', 'REASONING'):
                 raise PlatformError('AGENT_MODEL_TYPE', '推理模型必须是对话或推理模型', 400)
+
+            # Skills are resolved to immutable versions before the model is called. A
+            # skill revoked or disabled after this point is still re-checked by the tool
+            # executor itself, which authorizes on every document read.
+            skill_ids = list(resolved.definition.get('skillIds') or [])
+            pairs = (
+                await self.skills.for_run(db, principal, skill_ids) if skill_ids else []
+            )
+            registry = build_skill_registry(principal, self.skills, pairs) if pairs else None
 
             first = next(
                 (item.content for item in incoming if item.role == 'user'),
@@ -268,6 +280,8 @@ class RunService:
             client=client,
             knowledge_ids=knowledge_ids,
             retrieval=self.retrieval,
+            tool_specs=tuple(registry.specs()) if registry is not None else (),
+            tools=registry,
         )
         prepared = PreparedRun(
             context=context,
@@ -340,6 +354,11 @@ class RunService:
                     'status': 'completed',
                     'type': 'rag',
                 })
+                continue
+            if payload.get('kind') == 'tool':
+                event = payload.get('event')
+                if event in ('tool.before', 'tool.executed'):
+                    handle.emit(event, payload.get('payload') or {})
                 continue
             if payload.get('kind') != 'chunk':
                 continue

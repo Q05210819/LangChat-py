@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- 当前任务：T7 / M3 索引任务、向量化与检索（代码与自动验证完成），下一项 T8 / M4 Skill 包与文档工具
+- 当前任务：T8 / M4 Skill 包与文档工具（代码与自动验证完成），下一项 T9 / M4 MCP 网络与可信 STDIO
 - 上游固定提交：`2a6285a6b8c51d51cdc599771bb667a30bc03f5c`
 - 版本控制：本目录已 `git init`（main），基线已提交，之后每任务一份本地提交；未推送
 
@@ -233,6 +233,42 @@
 - 未配置真实 embeddings/chat 模型服务；受控上游验证了协议与链路，真实供应商的维度、限流与超时行为待配置后确认。
 - 未在原前端页面走“上传 → 索引 → 提问 → 引用”全流程；前端 typecheck/build 仍未在本轮运行。
 
+## T8 / M4：Skill 包与文档工具
+
+状态：代码实现与自动验证完成；真实模型服务、真实 Skill 包与前端 Skill 页联调待配置。
+
+### 代码实现
+
+- `app/tools/types.py`：`ToolCall(id, name, arguments)`、`ToolResult(call_id, status, content, truncated)`（`failed` 为派生属性）、`ToolExecutor = (dict) -> Awaitable[str]`、`ToolDefinition(spec, executor)`；工具失败返回给模型而不是中断运行。
+- `app/tools/registry.py`：`ToolRegistry` 只允许显式注册的工具；先解析 JSON 对象、再用 `jsonschema` 按声明的 JSON Schema 校验参数，之后才进入执行器；超时、`PlatformError`、结果截断（`tool_result_max_chars`）都转换为结构化失败/截断结果，未知工具与非法参数有固定中文错误。
+- `app/skills/entities.py` + `migrations/versions/0007_skills.py`：`aigc_skill`（名称/标题/描述/版本/入口文件/许可证/标签/启停/可见性/当前版本/文件数/包大小/来源）与 `aigc_skill_version`（每技能单调递增的 `version_no`、不可变 `workspace_path`、入口、元数据快照、来源/文件数/包大小）；显式 DDL、索引、外键与 `(skill_id, version_no)` 唯一约束，upgrade/downgrade 可重复且与 ORM schema 一致。
+- `app/skills/package.py`：zip/文件夹包读取。拒绝 `../`、绝对路径、盘符路径、符号链接、重复条目与 `SKILL.md` 不在根（或唯一顶层目录）的包；按声明大小与实际解压字节双重校验 `skill_unpacked_max_bytes`，另校验 `skill_archive_max_bytes` 与 `skill_max_files`；包内路径错误统一为 `SKILL_PACKAGE_INVALID`，API/工具路径错误为 `SKILL_PATH_INVALID`。YAML frontmatter 解析 `name`（必填）与 title/description/version/license/tags。
+- `app/skills/service.py`：安装包/文件夹到版本工作区；每次编辑把完整文件集复制成**新版本**并写新 `aigc_skill_version`，旧版本目录只读不改；`read_skill_document(principal, version_id, path)` 供工具按不可变版本读取，返回入口正文时去掉 frontmatter；文件树/读/写/下载/启停/删除；PRIVATE 仅所有者可读写，ORG 可被组织成员读取/使用但只有所有者可写。
+- `app/skills/router.py`（计划中写的是 `app/tools/router.py`，实际放在技能模块内）：`/api/v1/aigc/skills` 上传包、上传目录、列表/详情/更新/删除、文件树、单文件读/写、zip 下载；上传与目录读取都按字节上限流式计数，超限返回 `SKILL_PACKAGE_TOO_LARGE`。
+- `app/tools/skills.py`：把技能版本注册为工具。工具名由技能 `name` 规范化（小写、非法字符转 `-`、重复名加 `-2` 后缀）；参数 schema 只接受可选 `path`；执行器校验 `path` 类型后按不可变版本读取文档，脚本永不执行。
+- `app/runtime/graph.py`：标准图加入工具循环 `model → (tool_calls?) → tool → model`。模型节点累积 `TOOL_DELTA` 并按 index 组装 OpenAI 形状 `tool_calls`；工具节点受 `max_tool_calls` 限制（超限 `TOOL_LIMIT_EXCEEDED`），逐次发出 `tool.before`（`status=running`）与 `tool.executed`（`status=completed|failed`、`failed`、`result`、同一 `request_id`），并把 `role=tool` 消息回填给模型；工具失败不终止运行。
+- `app/runtime/service.py` / `app/runtime/context.py` / `app/api/sse.py`：`RunService` 解析 Agent 定义的 `skillIds`，按运行者权限取技能版本并构建工具注册表注入 `RunContext`；自定义流把 `{'kind':'tool'}` 载荷映射为 `choices[0].delta.event` 的 `tool.before`/`tool.executed`，沿用既有 SSE 适配器。
+- `app/agents/service.py`：创建/更新智能体时校验 `skillIds`：不存在 → `AGENT_SKILL_NOT_FOUND`，无 `use` 权限 → 403，ORG 可见智能体引用私有技能 → `AGENT_SKILL_SCOPE`。
+- `app/settings.py`：新增 `skill_workspace_root`（默认 `file_root/skills`）、`skill_archive_max_bytes=20MiB`、`skill_unpacked_max_bytes=100MiB`、`skill_max_files=1000`、`tool_timeout_seconds=30`、`max_tool_calls=8`、`tool_result_max_chars`。
+- `pyproject.toml`/`uv.lock`：新增 `jsonschema` 依赖用于工具参数校验。
+
+### 自动验证
+
+在 `backend/`：
+
+- `uv run pytest -q`：77 passed
+- `uv run ruff check app tests migrations`：All checks passed
+- `uv run pytest -q tests/integration/test_skill_packages.py`：7 passed
+- `uv run pytest -q tests/integration/test_migrations.py`：2 passed（`0007_skills` upgrade→downgrade→upgrade、`alembic check`、ORM schema 一致）
+- 覆盖断言：zip 根目录/唯一顶层目录安装、元数据与标签、文件树完整路径、单文件读/写与 zip 下载；`../`、绝对路径、盘符、符号链接、缺少根 `SKILL.md` 均被拒；压缩包大小、解压总量、文件数三种上限分别触发对应错误码；私有技能对他人读/写/删均 403，改为 ORG 后他人可读但仍不可写；编辑生成新不可变版本且旧版本内容保持；工具注册表参数校验/超时/未知工具/读取入口与引用；端到端受控上游两轮对话中，模型首轮调用 `demo-skill` 读取 `references/guide.md`，SSE 恰好一对 `tool.before`/`tool.executed`（`request_id` 一致、结果含引用内容），工具结果回填为 `role=tool` 后模型继续输出回答。
+
+### 待真实联调
+
+- 未配置真实模型服务；受控 httpx 上游只验证了工具调用协议与事件线格式，真实供应商的并行工具调用、参数流式分片与错误码待配置后确认。
+- 未用真实业务 Skill 包（含多级目录/大文件/非 UTF-8 文档）做安装与编辑回归；当前以构造 zip/文件夹覆盖安全与边界。
+- 未在原前端 Skill 页面走“上传 → 浏览 → 编辑 → 启停 → 对话调用”全流程；前端 typecheck/build 仍未在本轮运行。
+- 技能工具当前只有“读取文档”能力；计划中的 `file_refs` 未加入 `ToolResult`，因为前端 SSE 契约目前只消费 `tool.before`/`tool.executed` 的名称、参数、状态与文本结果，后续引入附件引用时再扩展。
+
 ## 下一步
 
-T8 / M4：Skill 包与文档工具。按执行计划先补 ToolCall/ToolResult/ToolExecutor 的失败测试，再实现 Skill 包加载、文档工具与运行期工具循环（复用 T5 `RunContext` 与 T7 检索结果），并保持权限与状态校验不被绕过。
+T9 / M4：MCP 网络与可信 STDIO。复用 T8 的 `ToolCall`/`ToolResult`/`ToolDefinition` 与 `RunContext`，先写受控 MCP 服务器的发现/调用/鉴权失败/超时/停用与凭据隔离测试，再实现 Streamable HTTP 与可选远端 STDIO Engine（未配置返回 `MCP_STDIO_NOT_CONFIGURED`），并接入工具循环与总工具上限。

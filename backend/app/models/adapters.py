@@ -117,6 +117,8 @@ class OpenAICompatibleAdapter:
             body['name'] = message.name
         if message.tool_call_id:
             body['tool_call_id'] = message.tool_call_id
+        if message.tool_calls:
+            body['tool_calls'] = list(message.tool_calls)
         return body
 
     async def _raise_for_status(self, response: httpx.Response) -> None:

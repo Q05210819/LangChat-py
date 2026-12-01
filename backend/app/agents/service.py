@@ -21,6 +21,7 @@ from app.knowledge.entities import KnowledgeBase
 from app.models.entities import Model
 from app.models.service import ModelService
 from app.settings import Settings
+from app.skills.entities import Skill
 
 register_resource('agent', Agent)
 register_resource('knowledge', KnowledgeBase)
@@ -221,6 +222,20 @@ class AgentService:
             if visibility == 'ORG' and knowledge.visibility != 'ORG':
                 raise PlatformError(
                     'AGENT_KB_SCOPE', '组织可见的智能体只能引用组织共享知识库', 400,
+                )
+
+        raw_skills = values.get('skill_ids', current.skill_ids if current else '[]')
+        for skill_id in _array(raw_skills):
+            skill = await db.scalar(select(Skill).where(
+                Skill.id == skill_id,
+                Skill.organization_id == principal.organization_id,
+            ))
+            if skill is None:
+                raise PlatformError('AGENT_SKILL_NOT_FOUND', '技能不存在', 400)
+            await authorize(db, principal, 'use', ResourceRef('skill', skill_id))
+            if visibility == 'ORG' and skill.visibility != 'ORG':
+                raise PlatformError(
+                    'AGENT_SKILL_SCOPE', '组织可见的智能体只能引用组织共享技能', 400,
                 )
 
     def _definition(self, row: Agent) -> dict:

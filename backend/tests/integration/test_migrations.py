@@ -21,15 +21,16 @@ import app.knowledge.entities  # noqa: F401
 import app.models.entities  # noqa: F401
 import app.observability.entities  # noqa: F401
 import app.runtime.entities  # noqa: F401
+import app.skills.entities  # noqa: F401
 from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0006_jobs_vectors'
+HEAD = '0007_skills'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
-    'app.runtime.entities', 'app.observability.entities',
+    'app.runtime.entities', 'app.observability.entities', 'app.skills.entities',
 )
 
 pytestmark = pytest.mark.skipif(UV is None, reason='uv is required to run the Alembic CLI')
@@ -125,7 +126,8 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'aigc_agent_revision', 'aigc_conversation', 'aigc_message',
                              'aigc_run', 'aigc_run_event', 'aigc_model_call',
                              'aigc_docs', 'aigc_segment', 'aigc_job',
-                             'aigc_index_generation', 'aigc_segment_vector'}
+                             'aigc_index_generation', 'aigc_segment_vector',
+                             'aigc_skill', 'aigc_skill_version'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')

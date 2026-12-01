@@ -8,7 +8,8 @@ import httpx
 from app.agents.service import ResolvedAgent
 from app.auth.principal import Principal
 from app.models.entities import Model
-from app.models.types import ModelMessage, SamplingParams
+from app.models.types import ModelMessage, SamplingParams, ToolSpec
+from app.tools.registry import ToolRegistry
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,8 @@ class RunContext:
     client: httpx.AsyncClient
     knowledge_ids: tuple[str, ...] = ()
     retrieval: object | None = None
+    tool_specs: tuple[ToolSpec, ...] = ()
+    tools: ToolRegistry | None = None
 
 
 def _same(left: ModelMessage, right: ModelMessage) -> bool:

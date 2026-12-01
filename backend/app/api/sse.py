@@ -36,7 +36,7 @@ def chunk_for_event(event: RunEvent) -> dict[str, Any]:
         choice['delta'] = {'content': payload.get('text', '')}
     elif event.type == 'message.stop':
         choice['finish_reason'] = payload.get('finish_reason') or 'stop'
-    elif event.type in ('tool.before', 'tool.after', 'tool.error'):
+    elif event.type in ('tool.before', 'tool.executed', 'tool.after', 'tool.error'):
         choice['delta'] = {'event': {'name': event.type, 'type': 'tool', **payload}}
     elif event.type.startswith('rag.'):
         choice['delta'] = {'event': {'name': event.type, 'type': 'rag', **payload}}

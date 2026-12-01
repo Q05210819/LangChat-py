@@ -13,6 +13,9 @@ class ModelMessage:
     content: str = ''
     name: str | None = None
     tool_call_id: str | None = None
+    # Assistant tool-call turns use the OpenAI wire shape:
+    # ``{'id', 'type': 'function', 'function': {'name', 'arguments'}}``.
+    tool_calls: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
