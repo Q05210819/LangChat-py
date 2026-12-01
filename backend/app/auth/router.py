@@ -1,0 +1,273 @@
+import asyncio
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.errors import PlatformError, ok
+from app.auth import service
+from app.auth.entities import Menu, Role, RoleMenu, Session, User, UserRole, now_ms
+from app.auth.menus import access_routes, menu_tree
+from app.auth.policy import require_permission
+from app.auth.schemas import (
+    LoginInput,
+    MenuDTO,
+    MenuInput,
+    RoleDTO,
+    RoleInput,
+    RoleMenuInput,
+    UserDTO,
+    UserInput,
+    UserRoleInput,
+)
+
+router = APIRouter(prefix='/api/v1/auth', tags=['identity'])
+
+
+async def transaction(request: Request):
+    try:
+        async with request.app.state.database.sessions.begin() as db:
+            yield db
+    except IntegrityError as exc:
+        raise PlatformError('COMMON_400', '数据重复或关联约束不满足') from exc
+
+
+DB = Annotated[AsyncSession, Depends(transaction, scope='function')]
+
+
+async def current_identity(request: Request, db: DB):
+    return await service.authenticate(db, request.headers.get('Authorization'), request.app.state.settings)
+
+
+Current = Annotated[service.Identity, Depends(current_identity)]
+
+
+@router.post('/login')
+async def login(body: LoginInput, request: Request, db: DB):
+    return ok(await service.login(
+        db, request.app.state.settings, body.username, body.password.get_secret_value(),
+    ))
+
+
+@router.get('/me')
+async def me(current: Current):
+    return ok(current.profile)
+
+
+@router.post('/logout')
+async def logout(current: Current):
+    current.session.revoked_at = now_ms()
+    return ok(True)
+
+
+@router.get('/access-routes')
+async def routes(current: Current):
+    return ok(access_routes(current.menus))
+
+
+@router.get('/menus/tree')
+async def menus_tree(db: DB, current: Current, keyword: str | None = None, type: str | None = None):
+    require_permission(current.principal, 'langchat:menu:list')
+    menus = list(await db.scalars(select(Menu).where(
+        Menu.organization_id == current.principal.organization_id,
+    )))
+    return ok(menu_tree(menus, keyword=keyword, type_filter=type))
+
+
+async def scoped(db: AsyncSession, current: service.Identity, model, entity_id: str):
+    entity = await db.scalar(select(model).where(
+        model.id == entity_id, model.organization_id == current.principal.organization_id,
+    ))
+    if entity is None:
+        raise PlatformError('COMMON_404', '记录不存在', 404)
+    return entity
+
+
+def bad(message: str):
+    raise PlatformError('COMMON_400', message)
+
+
+async def validate_menu(db: AsyncSession, current: service.Identity, entity: Menu, values: dict):
+    parent_id = values.get('parent_id', entity.parent_id)
+    visited = {entity.id}
+    while parent_id:
+        if parent_id in visited:
+            bad('菜单不能形成循环')
+        visited.add(parent_id)
+        parent = await scoped(db, current, Menu, parent_id)
+        parent_id = parent.parent_id
+    path = values.get('path', entity.path)
+    external = values.get('is_ext', entity.is_ext)
+    if path and external and not path.lower().startswith(('https://', 'http://')):
+        bad('外部链接只允许 HTTP(S)')
+    if path and not external and (not path.startswith('/') or path.startswith('//')):
+        bad('内部路径必须以单个 / 开头')
+
+
+async def apply_values(db: AsyncSession, current: service.Identity, entity, body, *, creating: bool):
+    values = body.model_dump(exclude_unset=True, by_alias=False)
+    required = {User: ['username'], Role: ['name', 'code'], Menu: ['name']}[type(entity)]
+    for field in required:
+        if (creating and not values.get(field)) or (field in values and values[field] is None):
+            bad(f'{field} 不能为空')
+    nonnullable = {'status', 'type', 'order_no', 'is_disabled', 'is_ext', 'is_keepalive', 'is_show'}
+    if any(values.get(field) is None for field in nonnullable & values.keys()):
+        bad('必填字段不能为 null')
+    if isinstance(entity, User):
+        password = values.pop('password', None)
+        plaintext = password.get_secret_value() if password else None
+        if creating and not plaintext:
+            bad('新建用户必须提供密码')
+        if not creating and entity.id == 'user_admin':
+            if values.get('status', 1) != 1 or values.get('username', entity.username) != entity.username:
+                bad('不能禁用或重命名引导管理员')
+        if plaintext:
+            entity.password_hash = await asyncio.to_thread(service.hash_password, plaintext)
+            if not creating:
+                await db.execute(update(Session).where(Session.user_id == entity.id).values(revoked_at=now_ms()))
+        if values.get('status') == 0 and not creating:
+            await db.execute(update(Session).where(Session.user_id == entity.id).values(revoked_at=now_ms()))
+    if isinstance(entity, Role):
+        if not creating and entity.builtin:
+            bad('内置角色不可编辑')
+        if creating and values.get('code') in {'ADMIN', 'USER', 'OPS', 'ANALYST'}:
+            bad('内置角色代码不可复用')
+    if isinstance(entity, Menu):
+        if values.get('parent_id') == '':
+            values['parent_id'] = None
+        await validate_menu(db, current, entity, values)
+    for key, value in values.items():
+        setattr(entity, key, value)
+    entity.updater = current.principal.subject_id
+    await db.flush()
+
+
+def register_crud(path: str, model, input_type, dto_type, permission: str):
+    # Three concrete auth entities share the frontend's identical CRUD contract.
+    async def list_items(db: DB, current: Current):
+        require_permission(current.principal, permission)
+        order = [model.order_no, model.name] if model is Menu else [model.create_time.desc(), model.id]
+        entities = await db.scalars(select(model).where(
+            model.organization_id == current.principal.organization_id,
+        ).order_by(*order))
+        return ok([dto_type.model_validate(entity) for entity in entities])
+
+    async def detail(entity_id: str, db: DB, current: Current):
+        require_permission(current.principal, permission)
+        return ok(dto_type.model_validate(await scoped(db, current, model, entity_id)))
+
+    async def create(body: input_type, db: DB, current: Current):
+        require_permission(current.principal, permission)
+        entity = model(organization_id=current.principal.organization_id,
+                       creator=current.principal.subject_id)
+        db.add(entity)
+        # Do not autoflush a partial new entity while validating foreign keys.
+        with db.no_autoflush:
+            await apply_values(db, current, entity, body, creating=True)
+        return ok(True)
+
+    async def edit(entity_id: str, body: input_type, db: DB, current: Current):
+        require_permission(current.principal, permission)
+        entity = await scoped(db, current, model, entity_id)
+        await apply_values(db, current, entity, body, creating=False)
+        return ok(True)
+
+    async def remove(entity_id: str, db: DB, current: Current):
+        require_permission(current.principal, permission)
+        entity = await scoped(db, current, model, entity_id)
+        if (model is Role and entity.builtin) or (model is User and entity.id == 'user_admin'):
+            bad('内置角色或引导管理员不可删除')
+        if model is Menu:
+            if await db.scalar(select(Menu.id).where(Menu.parent_id == entity.id).limit(1)):
+                bad('请先删除子菜单')
+            await db.execute(delete(RoleMenu).where(RoleMenu.menu_id == entity.id))
+        await db.delete(entity)
+        await db.flush()
+        return ok(True)
+
+    for method, suffix, endpoint in [
+        ('GET', '', list_items), ('GET', '/{entity_id}', detail), ('POST', '', create),
+        ('PUT', '/{entity_id}', edit), ('DELETE', '/{entity_id}', remove),
+    ]:
+        router.add_api_route(f'/{path}{suffix}', endpoint, methods=[method],
+                             name=f'{path}_{endpoint.__name__}')
+
+
+register_crud('users', User, UserInput, UserDTO, 'langchat:user:list')
+register_crud('roles', Role, RoleInput, RoleDTO, 'langchat:role:list')
+register_crud('menus', Menu, MenuInput, MenuDTO, 'langchat:menu:list')
+
+
+@router.get('/user-roles')
+async def user_roles(db: DB, current: Current):
+    require_permission(current.principal, 'langchat:user:list')
+    rows = (await db.execute(select(UserRole).join(User, User.id == UserRole.user_id)
+                            .join(Role, Role.id == UserRole.role_id).where(
+        User.organization_id == current.principal.organization_id,
+        Role.organization_id == current.principal.organization_id,
+    ))).scalars()
+    return ok([{'userId': row.user_id, 'roleId': row.role_id} for row in rows])
+
+
+async def change_user_role(body: UserRoleInput, db: DB, current: Current, *, remove: bool):
+    require_permission(current.principal, 'langchat:user:list')
+    await scoped(db, current, User, body.user_id)
+    await scoped(db, current, Role, body.role_id)
+    relation = await db.get(UserRole, (body.user_id, body.role_id))
+    if remove:
+        if body.user_id == 'user_admin' and body.role_id == 'role_admin':
+            bad('不可撤销引导管理员的内置角色')
+        if relation:
+            await db.delete(relation)
+    elif relation is None:
+        db.add(UserRole(user_id=body.user_id, role_id=body.role_id))
+    await db.flush()
+    return ok(True)
+
+
+@router.post('/user-roles')
+async def grant_role(body: UserRoleInput, db: DB, current: Current):
+    return await change_user_role(body, db, current, remove=False)
+
+
+@router.delete('/user-roles')
+async def revoke_role(body: UserRoleInput, db: DB, current: Current):
+    return await change_user_role(body, db, current, remove=True)
+
+
+@router.get('/role-menus')
+async def role_menus(db: DB, current: Current):
+    require_permission(current.principal, 'langchat:role:list')
+    rows = (await db.execute(select(RoleMenu).join(Role, Role.id == RoleMenu.role_id)
+                            .join(Menu, Menu.id == RoleMenu.menu_id).where(
+        Role.organization_id == current.principal.organization_id,
+        Menu.organization_id == current.principal.organization_id,
+    ))).scalars()
+    return ok([{'roleId': row.role_id, 'menuId': row.menu_id} for row in rows])
+
+
+async def change_role_menu(body: RoleMenuInput, db: DB, current: Current, *, remove: bool):
+    require_permission(current.principal, 'langchat:role:list')
+    role = await scoped(db, current, Role, body.role_id)
+    await scoped(db, current, Menu, body.menu_id)
+    if role.id == 'role_admin':
+        bad('内置管理员的全部权限不可编辑')
+    relation = await db.get(RoleMenu, (body.role_id, body.menu_id))
+    if remove and relation:
+        await db.delete(relation)
+    elif not remove and relation is None:
+        db.add(RoleMenu(role_id=body.role_id, menu_id=body.menu_id))
+    await db.flush()
+    return ok(True)
+
+
+@router.post('/role-menus')
+async def grant_menu(body: RoleMenuInput, db: DB, current: Current):
+    return await change_role_menu(body, db, current, remove=False)
+
+
+@router.delete('/role-menus')
+async def revoke_menu(body: RoleMenuInput, db: DB, current: Current):
+    return await change_role_menu(body, db, current, remove=True)

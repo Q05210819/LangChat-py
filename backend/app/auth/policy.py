@@ -1,0 +1,55 @@
+from dataclasses import dataclass
+
+from sqlalchemy import and_, false, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.errors import PlatformError
+from app.auth.principal import Principal
+from app.db import Base
+
+
+@dataclass(frozen=True)
+class ResourceRef:
+    kind: str
+    id: str
+
+
+_resource_models: dict[str, type[Base]] = {}
+
+
+def register_resource(kind: str, model: type[Base]) -> None:
+    """Domains register their actual entity; no duplicate ACL state is stored."""
+    if kind in _resource_models and _resource_models[kind] is not model:
+        raise ValueError(f'Resource kind already registered: {kind}')
+    _resource_models[kind] = model
+
+
+def resource_predicate(model, principal: Principal, action: str, *, kind: str):
+    # API keys receive their explicit domain grants in T11; unknown actions fail closed.
+    if principal.kind != 'USER' or not principal.user_id:
+        return false()
+    if action not in {'read', 'use', 'update', 'delete', 'share'}:
+        return false()
+    scope = model.owner_id == principal.user_id
+    if kind != 'conversation' and action in {'read', 'use'} and hasattr(model, 'visibility'):
+        scope = or_(scope, model.visibility == 'ORG')
+    return and_(model.organization_id == principal.organization_id, scope)
+
+
+async def authorize(
+    db: AsyncSession, principal: Principal, action: str, resource: ResourceRef,
+) -> None:
+    model = _resource_models.get(resource.kind)
+    if model is not None:
+        allowed = await db.scalar(select(model.id).where(
+            model.id == resource.id,
+            resource_predicate(model, principal, action, kind=resource.kind),
+        ))
+        if allowed is not None:
+            return
+    raise PlatformError('AUTH_403', '无权限访问', 403)
+
+
+def require_permission(principal: Principal, permission: str) -> None:
+    if principal.kind != 'USER' or permission not in principal.permissions:
+        raise PlatformError('AUTH_403', '无权限访问', 403)

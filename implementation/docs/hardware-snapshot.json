@@ -1,0 +1,64 @@
+{
+  "capturedAtUtc": "2026-11-30T08:00:03.5838708Z",
+  "cpu": [
+    {
+      "Name": "13th Gen Intel(R) Core(TM) i7-13620H",
+      "NumberOfCores": 10,
+      "NumberOfLogicalProcessors": 16
+    }
+  ],
+  "memory": {
+    "totalGiB": 15.8
+  },
+  "os": {
+    "Caption": "Microsoft Windows 11 家庭中文版",
+    "Version": "10.0.26200",
+    "freeMemoryGiB": 4.3
+  },
+  "gpu": [
+    {
+      "name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+      "totalMiB": "6141",
+      "usedMiB": "2083",
+      "freeMiB": "3838"
+    }
+  ],
+  "docker": {
+    "cpus": 16,
+    "memoryBytes": 8216829952,
+    "os": "Docker Desktop",
+    "arch": "x86_64"
+  },
+  "runningContainerCount": 0,
+  "disks": [
+    {
+      "DeviceID": "C:",
+      "sizeGiB": 413.94,
+      "freeGiB": 147.06
+    },
+    {
+      "DeviceID": "D:",
+      "sizeGiB": 537.71,
+      "freeGiB": 113.58
+    },
+    {
+      "DeviceID": "E:",
+      "sizeGiB": 465.75,
+      "freeGiB": 36.32
+    }
+  ],
+  "physicalDisks": [
+    {
+      "FriendlyName": "WD Blue SN580 500GB",
+      "MediaType": "SSD",
+      "BusType": "NVMe",
+      "sizeGiB": 465.76
+    },
+    {
+      "FriendlyName": "UMIS RPEYJ1T24MKN2QWY",
+      "MediaType": "SSD",
+      "BusType": "NVMe",
+      "sizeGiB": 953.87
+    }
+  ]
+}

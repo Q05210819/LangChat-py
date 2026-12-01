@@ -1,0 +1,137 @@
+"""Run the real Alembic CLI (`uv run alembic`) against throwaway databases.
+
+Subprocesses get a scrubbed environment (no inherited LANGCHAT_* values) and run from a temp
+directory so no developer .env is read; only placeholder credentials are used.
+"""
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.engine import URL
+
+import app.auth.entities  # noqa: F401  registers the ORM tables compared below
+from app.db import Base
+
+BACKEND = Path(__file__).resolve().parents[2]
+UV = shutil.which('uv')
+HEAD = '0001_auth_initial'
+ORM_MODULES = ('app.auth.entities',)
+
+pytestmark = pytest.mark.skipif(UV is None, reason='uv is required to run the Alembic CLI')
+
+
+def alembic(cwd: Path, database_url: str, *args: str) -> subprocess.CompletedProcess[str]:
+    env = {key: value for key, value in os.environ.items() if not key.startswith('LANGCHAT_')}
+    env['LANGCHAT_DATABASE_URL'] = database_url
+    result = subprocess.run(
+        [UV, 'run', '--project', str(BACKEND), 'alembic', '-c', str(BACKEND / 'alembic.ini'),
+         *args],
+        cwd=cwd, env=env, capture_output=True, text=True, encoding='utf-8', errors='replace',
+        timeout=180,
+    )
+    assert result.returncode == 0, f'alembic {" ".join(args)} failed:\n{result.stderr}'
+    return result
+
+
+def sqlite_url(path: Path, driver: str = 'sqlite+aiosqlite') -> URL:
+    return URL.create(driver, database=path.as_posix())
+
+
+def schema(path: Path) -> dict:
+    engine = create_engine(sqlite_url(path, 'sqlite'))
+    try:
+        inspector = inspect(engine)
+        return {
+            table: {
+                'columns': [(c['name'], str(c['type']), c['nullable'])
+                            for c in inspector.get_columns(table)],
+                'primary_key': inspector.get_pk_constraint(table)['constrained_columns'],
+                'foreign_keys': sorted(
+                    (tuple(fk['constrained_columns']), fk['referred_table'],
+                     tuple(fk['referred_columns']), fk['options'].get('ondelete'))
+                    for fk in inspector.get_foreign_keys(table)
+                ),
+                'indexes': sorted((ix['name'], tuple(ix['column_names']), bool(ix['unique']))
+                                  for ix in inspector.get_indexes(table)),
+                'unique': sorted(tuple(uc['column_names'])
+                                 for uc in inspector.get_unique_constraints(table)),
+            }
+            for table in inspector.get_table_names()
+            if table != 'alembic_version'
+        }
+    finally:
+        engine.dispose()
+
+
+def orm_schema(path: Path) -> dict:
+    # Other tests register extra tables on Base; compare only the modules migrated so far.
+    tables = [m.local_table for m in Base.registry.mappers if m.class_.__module__ in ORM_MODULES]
+    engine = create_engine(sqlite_url(path, 'sqlite'))
+    try:
+        Base.metadata.create_all(engine, tables=tables)
+    finally:
+        engine.dispose()
+    return schema(path)
+
+
+def version_rows(path: Path) -> list[tuple[str]]:
+    engine = create_engine(sqlite_url(path, 'sqlite'))
+    try:
+        with engine.connect() as connection:
+            return [tuple(row) for row in connection.exec_driver_sql(
+                'SELECT version_num FROM alembic_version'
+            )]
+    finally:
+        engine.dispose()
+
+
+def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
+    # A literal '%' in the path proves the URL bypasses ConfigParser interpolation.
+    database = tmp_path / 'pct%41dir' / 'langchat.db'
+    database.parent.mkdir()
+    url = sqlite_url(database).render_as_string()
+
+    first = alembic(tmp_path, url, 'upgrade', 'head')
+    assert f'-> {HEAD}' in first.stderr
+    assert database.exists()
+    assert version_rows(database) == [(HEAD,)]
+
+    again = alembic(tmp_path, url, 'upgrade', 'head')
+    assert 'Running upgrade' not in again.stderr
+    assert version_rows(database) == [(HEAD,)]
+
+    migrated = schema(database)
+    assert migrated == orm_schema(tmp_path / 'orm.db')
+    assert set(migrated) == {'organizations', 'users', 'roles', 'menus', 'user_roles',
+                             'role_menus', 'sessions', 'credentials'}
+    alembic(tmp_path, url, 'check')
+
+    alembic(tmp_path, url, 'downgrade', 'base')
+    assert schema(database) == {}
+    assert version_rows(database) == []
+
+    alembic(tmp_path, url, 'upgrade', 'head')
+    assert schema(database) == migrated
+
+
+def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_path):
+    placeholder = 'placeholder%25pw%40x'
+    url = f'postgresql+psycopg://migration_test:{placeholder}@127.0.0.1:1/langchat_test'
+
+    result = alembic(tmp_path, url, 'upgrade', 'head', '--sql')
+
+    for ddl in (
+        'CONSTRAINT users_organization_id_username_key UNIQUE (organization_id, username)',
+        'CONSTRAINT sessions_token_hash_key UNIQUE (token_hash)',
+        'REFERENCES users (id) ON DELETE CASCADE',
+        'CREATE INDEX ix_sessions_expires_at ON sessions (expires_at)',
+        f"INSERT INTO alembic_version (version_num) VALUES ('{HEAD}')",
+    ):
+        assert ddl in result.stdout
+    output = result.stdout + result.stderr
+    for fragment in (placeholder, 'placeholder%pw@x', 'placeholder'):
+        assert fragment not in output

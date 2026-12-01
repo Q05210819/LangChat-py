@@ -1,0 +1,77 @@
+import asyncio
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from redis.asyncio import Redis
+from sqlalchemy import text
+
+from app.api.errors import (
+    RequestTraceMiddleware,
+    fail,
+    install_error_handlers,
+    ok,
+)
+from app.auth.router import router as auth_router
+from app.db import Database
+from app.settings import Settings
+
+
+async def check_database(database: Database, timeout: float) -> bool:
+    try:
+        async with asyncio.timeout(timeout):
+            async with database.engine.connect() as connection:
+                await connection.execute(text("SELECT 1"))
+        return True
+    except Exception:
+        return False
+
+
+async def check_redis(redis: Redis, timeout: float) -> bool:
+    try:
+        async with asyncio.timeout(timeout):
+            return bool(await redis.ping())
+    except Exception:
+        return False
+
+
+def create_app(settings: Settings) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        database = Database(settings)
+        redis = Redis.from_url(
+            settings.redis_url,
+            socket_connect_timeout=settings.health_timeout_seconds,
+            socket_timeout=settings.health_timeout_seconds,
+        )
+        app.state.database = database
+        app.state.redis = redis
+        try:
+            yield
+        finally:
+            await redis.aclose()
+            await database.close()
+
+    app = FastAPI(title="LangChat Python", version="0.1.0", lifespan=lifespan)
+    app.state.settings = settings
+    app.add_middleware(RequestTraceMiddleware)
+    install_error_handlers(app)
+    app.include_router(auth_router)
+
+    @app.get("/health/live")
+    async def live():
+        return ok({"status": "live"})
+
+    @app.get("/health/ready")
+    async def ready(request: Request):
+        database_ready, redis_ready = await asyncio.gather(
+            check_database(request.app.state.database, settings.health_timeout_seconds),
+            check_redis(request.app.state.redis, settings.health_timeout_seconds),
+        )
+        if not (database_ready and redis_ready):
+            return fail("SERVICE_NOT_READY", "数据库或 Redis 尚未就绪", 503)
+        return ok({"status": "ready", "database": "up", "redis": "up"})
+
+    return app
+
+
+app = create_app(Settings())

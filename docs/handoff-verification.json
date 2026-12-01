@@ -1,0 +1,54 @@
+{
+  "checkedAtUtc": "2026-11-30T08:44:53.674953+00:00",
+  "scope": "Design handoff documents only; no product implementation or runtime tests",
+  "upstreamCommit": "2a6285a6b8c51d51cdc599771bb667a30bc03f5c",
+  "markdownFiles": 12,
+  "localLinksChecked": 159,
+  "controllerSourcesChecked": 30,
+  "staticRouteEntriesChecked": 128,
+  "implementationTasks": [
+    "T1",
+    "T2",
+    "T3",
+    "T4",
+    "T5",
+    "T6",
+    "T7",
+    "T8",
+    "T9",
+    "T10",
+    "T11",
+    "T12",
+    "T13",
+    "T14"
+  ],
+  "milestones": [
+    "M0",
+    "M1",
+    "M2",
+    "M3",
+    "M4",
+    "M5",
+    "M6",
+    "M7",
+    "M8"
+  ],
+  "checks": [
+    "local links exist",
+    "balanced fenced code blocks",
+    "UTF-8 text readable",
+    "route/hardware JSON parse",
+    "route source files and line bounds",
+    "fixed upstream HEAD",
+    "Q1-Q13 recorded",
+    "T1-T14 and M0-M8 sequence",
+    "no obsolete pending Q12/Q13 status"
+  ],
+  "errors": [],
+  "notVerified": [
+    "Java or Vue product execution",
+    "Python product implementation",
+    "real model/MCP/database integration",
+    "performance or capacity"
+  ]
+}

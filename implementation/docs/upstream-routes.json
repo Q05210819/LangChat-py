@@ -1,0 +1,777 @@
+{
+  "commit": "2a6285a6b8c51d51cdc599771bb667a30bc03f5c",
+  "kind": "static-controller-mapping-index",
+  "note": "静态映射索引，不是经过运行验证的 OpenAPI，也未展开请求和响应 schema；前端另有接口缺口。",
+  "controllerCount": 30,
+  "routeCount": 128,
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/agents",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcAgentController.java",
+      "line": 35
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/aigc/agents",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcAgentController.java",
+      "line": 53
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/aigc/agents/api-keys/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcAgentApiKeyController.java",
+      "line": 85
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/aigc/agents/api-keys/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcAgentApiKeyController.java",
+      "line": 71
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/agents/api-keys/{id}/messages",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcAgentApiKeyController.java",
+      "line": 94
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/agents/{agentId}/api-keys",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcAgentApiKeyController.java",
+      "line": 38
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/aigc/agents/{agentId}/api-keys",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcAgentApiKeyController.java",
+      "line": 49
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/aigc/agents/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcAgentController.java",
+      "line": 72
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/agents/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcAgentController.java",
+      "line": 45
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/aigc/agents/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcAgentController.java",
+      "line": 62
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/conversations",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcConversationController.java",
+      "line": 33
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/aigc/conversations",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcConversationController.java",
+      "line": 46
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/aigc/conversations/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcConversationController.java",
+      "line": 59
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/conversations/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcConversationController.java",
+      "line": 41
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/aigc/conversations/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcConversationController.java",
+      "line": 52
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/docs",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcDocsController.java",
+      "line": 52
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/aigc/docs",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcDocsController.java",
+      "line": 115
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/aigc/docs/upload",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcDocsController.java",
+      "line": 68
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/aigc/docs/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcDocsController.java",
+      "line": 128
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/docs/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcDocsController.java",
+      "line": 60
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/aigc/docs/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcDocsController.java",
+      "line": 121
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/knowledges",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcKnowledgeController.java",
+      "line": 32
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/aigc/knowledges",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcKnowledgeController.java",
+      "line": 42
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/aigc/knowledges/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcKnowledgeController.java",
+      "line": 55
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/knowledges/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcKnowledgeController.java",
+      "line": 37
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/aigc/knowledges/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcKnowledgeController.java",
+      "line": 48
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/logs",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcLogController.java",
+      "line": 32
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/aigc/logs",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcLogController.java",
+      "line": 42
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/aigc/logs/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcLogController.java",
+      "line": 55
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/logs/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcLogController.java",
+      "line": 37
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/aigc/logs/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcLogController.java",
+      "line": 48
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/mcp",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcMcpController.java",
+      "line": 35
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/aigc/mcp",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcMcpController.java",
+      "line": 45
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/aigc/mcp/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcMcpController.java",
+      "line": 61
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/mcp/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcMcpController.java",
+      "line": 40
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/aigc/mcp/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcMcpController.java",
+      "line": 51
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/message-events",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcMessageEventController.java",
+      "line": 28
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/messages",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcMessageController.java",
+      "line": 33
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/aigc/messages",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcMessageController.java",
+      "line": 46
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/aigc/messages/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcMessageController.java",
+      "line": 59
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/messages/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcMessageController.java",
+      "line": 41
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/aigc/messages/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcMessageController.java",
+      "line": 52
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/models",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcModelController.java",
+      "line": 36
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/aigc/models",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcModelController.java",
+      "line": 46
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/aigc/models/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcModelController.java",
+      "line": 61
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/models/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcModelController.java",
+      "line": 41
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/aigc/models/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcModelController.java",
+      "line": 53
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/oss",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcOssController.java",
+      "line": 46
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/aigc/oss",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcOssController.java",
+      "line": 84
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/aigc/oss/upload",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcOssController.java",
+      "line": 59
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/aigc/oss/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcOssController.java",
+      "line": 97
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/oss/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcOssController.java",
+      "line": 51
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/aigc/oss/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcOssController.java",
+      "line": 90
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/segments",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcSegmentController.java",
+      "line": 33
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/aigc/segments",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcSegmentController.java",
+      "line": 46
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/aigc/segments/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcSegmentController.java",
+      "line": 59
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/segments/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcSegmentController.java",
+      "line": 41
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/aigc/segments/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcSegmentController.java",
+      "line": 52
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/skills",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcSkillController.java",
+      "line": 52
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/aigc/skills/upload/folder",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcSkillController.java",
+      "line": 105
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/aigc/skills/upload/package",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcSkillController.java",
+      "line": 91
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/aigc/skills/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcSkillController.java",
+      "line": 81
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/skills/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcSkillController.java",
+      "line": 62
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/aigc/skills/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcSkillController.java",
+      "line": 70
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/skills/{id}/download",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcSkillController.java",
+      "line": 167
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/skills/{id}/file",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcSkillController.java",
+      "line": 142
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/aigc/skills/{id}/file",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcSkillController.java",
+      "line": 152
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/skills/{id}/files",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcSkillController.java",
+      "line": 134
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/vector-stores",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcVectorStoreController.java",
+      "line": 35
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/aigc/vector-stores",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcVectorStoreController.java",
+      "line": 45
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/aigc/vector-stores/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcVectorStoreController.java",
+      "line": 60
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/aigc/vector-stores/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcVectorStoreController.java",
+      "line": 40
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/aigc/vector-stores/{id}",
+      "source": "langchat-aigc/langchat-aigc-api/src/main/java/cn/langchat/aigc/api/controller/AigcVectorStoreController.java",
+      "line": 52
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/access-routes",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AuthController.java",
+      "line": 54
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AuthController.java",
+      "line": 34
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/logout",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AuthController.java",
+      "line": 39
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/me",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AuthController.java",
+      "line": 45
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/menus",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcMenuController.java",
+      "line": 34
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/menus",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcMenuController.java",
+      "line": 55
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/menus/tree",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcMenuController.java",
+      "line": 42
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/auth/menus/{id}",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcMenuController.java",
+      "line": 68
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/menus/{id}",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcMenuController.java",
+      "line": 50
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/auth/menus/{id}",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcMenuController.java",
+      "line": 61
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/auth/role-menus",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcRoleMenuController.java",
+      "line": 41
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/role-menus",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcRoleMenuController.java",
+      "line": 30
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/role-menus",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcRoleMenuController.java",
+      "line": 35
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/roles",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcRoleController.java",
+      "line": 32
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/roles",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcRoleController.java",
+      "line": 42
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/auth/roles/{id}",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcRoleController.java",
+      "line": 55
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/roles/{id}",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcRoleController.java",
+      "line": 37
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/auth/roles/{id}",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcRoleController.java",
+      "line": 48
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/auth/user-roles",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcUserRoleController.java",
+      "line": 41
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/user-roles",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcUserRoleController.java",
+      "line": 30
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/user-roles",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcUserRoleController.java",
+      "line": 35
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/users",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcUserController.java",
+      "line": 32
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/users",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcUserController.java",
+      "line": 42
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/auth/users/{id}",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcUserController.java",
+      "line": 55
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/users/{id}",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcUserController.java",
+      "line": 37
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/auth/users/{id}",
+      "source": "langchat-auth/src/main/java/cn/langchat/auth/controller/AigcUserController.java",
+      "line": 48
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/chat/completions",
+      "source": "langchat-core/src/main/java/cn/langchat/core/chat/controller/ChatController.java",
+      "line": 91
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/chat/conversations",
+      "source": "langchat-core/src/main/java/cn/langchat/core/chat/controller/ChatController.java",
+      "line": 49
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/chat/conversations/{conversationId}/messages",
+      "source": "langchat-core/src/main/java/cn/langchat/core/chat/controller/ChatController.java",
+      "line": 68
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/core/agents/{agentId}/chat/stream",
+      "source": "langchat-core/src/main/java/cn/langchat/core/chat/controller/AgentChatController.java",
+      "line": 33
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/core/data-analysis/catalog",
+      "source": "langchat-core/src/main/java/cn/langchat/core/chat/controller/DataAnalysisController.java",
+      "line": 28
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/core/data-analysis/chat/stream",
+      "source": "langchat-core/src/main/java/cn/langchat/core/chat/controller/DataAnalysisController.java",
+      "line": 33
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/core/knowledges/{knowledgeId}/index",
+      "source": "langchat-core/src/main/java/cn/langchat/core/chat/controller/KnowledgeIndexController.java",
+      "line": 38
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/core/knowledges/{knowledgeId}/index-status",
+      "source": "langchat-core/src/main/java/cn/langchat/core/chat/controller/KnowledgeIndexController.java",
+      "line": 68
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/core/knowledges/{knowledgeId}/parse-preview",
+      "source": "langchat-core/src/main/java/cn/langchat/core/chat/controller/KnowledgeIndexController.java",
+      "line": 53
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/core/knowledges/{knowledgeId}/segments",
+      "source": "langchat-core/src/main/java/cn/langchat/core/chat/controller/KnowledgeSegmentController.java",
+      "line": 100
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/core/knowledges/{knowledgeId}/segments",
+      "source": "langchat-core/src/main/java/cn/langchat/core/chat/controller/KnowledgeSegmentController.java",
+      "line": 39
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/core/knowledges/{knowledgeId}/segments/{segmentId}",
+      "source": "langchat-core/src/main/java/cn/langchat/core/chat/controller/KnowledgeSegmentController.java",
+      "line": 88
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/core/knowledges/{knowledgeId}/segments/{segmentId}",
+      "source": "langchat-core/src/main/java/cn/langchat/core/chat/controller/KnowledgeSegmentController.java",
+      "line": 50
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/core/knowledges/{knowledgeId}/segments/{segmentId}/enabled",
+      "source": "langchat-core/src/main/java/cn/langchat/core/chat/controller/KnowledgeSegmentController.java",
+      "line": 63
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/core/knowledges/{knowledgeId}/segments/{segmentId}/reindex",
+      "source": "langchat-core/src/main/java/cn/langchat/core/chat/controller/KnowledgeSegmentController.java",
+      "line": 76
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/datasources",
+      "source": "langchat-datasource/src/main/java/cn/langchat/datasource/controller/AigcDatasourceController.java",
+      "line": 37
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/datasources",
+      "source": "langchat-datasource/src/main/java/cn/langchat/datasource/controller/AigcDatasourceController.java",
+      "line": 49
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/datasources/test",
+      "source": "langchat-datasource/src/main/java/cn/langchat/datasource/controller/AigcDatasourceController.java",
+      "line": 68
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/datasources/{id}",
+      "source": "langchat-datasource/src/main/java/cn/langchat/datasource/controller/AigcDatasourceController.java",
+      "line": 60
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/datasources/{id}",
+      "source": "langchat-datasource/src/main/java/cn/langchat/datasource/controller/AigcDatasourceController.java",
+      "line": 44
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/datasources/{id}",
+      "source": "langchat-datasource/src/main/java/cn/langchat/datasource/controller/AigcDatasourceController.java",
+      "line": 54
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/datasources/{id}/introspect",
+      "source": "langchat-datasource/src/main/java/cn/langchat/datasource/controller/AigcDatasourceController.java",
+      "line": 76
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/datasources/{id}/structure",
+      "source": "langchat-datasource/src/main/java/cn/langchat/datasource/controller/AigcDatasourceController.java",
+      "line": 84
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/datasources/{id}/structure",
+      "source": "langchat-datasource/src/main/java/cn/langchat/datasource/controller/AigcDatasourceController.java",
+      "line": 94
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/explore/overview",
+      "source": "langchat-server/src/main/java/cn/langchat/server/controller/ExploreController.java",
+      "line": 29
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/image/generate",
+      "source": "langchat-core/src/main/java/cn/langchat/core/image/controller/ImageController.java",
+      "line": 35
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/image/recognition",
+      "source": "langchat-core/src/main/java/cn/langchat/core/image/controller/ImageController.java",
+      "line": 51
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/monitor/model-calls/overview",
+      "source": "langchat-monitor/src/main/java/cn/langchat/monitor/controller/ModelCallMonitorController.java",
+      "line": 32
+    },
+    {
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "source": "langchat-core/src/main/java/cn/langchat/core/chat/controller/OpenAiAgentChatController.java",
+      "line": 56
+    }
+  ]
+}
