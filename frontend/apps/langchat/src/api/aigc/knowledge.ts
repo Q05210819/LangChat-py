@@ -14,6 +14,7 @@ export interface AigcKnowledge extends BaseEntity {
   tags?: string;
   vectorModelId?: string;
   vectorStoreId?: string;
+  visibility?: string;
 }
 
 export const knowledgeApi = createCrudApi<AigcKnowledge>('/v1/aigc/knowledges');

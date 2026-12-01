@@ -22,6 +22,7 @@ from app.agents.service import resolve_agent
 from app.api.errors import PlatformError
 from app.api.sse import chunk_for_event
 from app.auth.entities import now_ms
+from app.auth.policy import ResourceRef, authorize
 from app.auth.principal import Principal
 from app.db import Database
 from app.models.service import ModelService
@@ -153,6 +154,20 @@ class RunService:
             resolved = await resolve_agent(
                 db, principal, run_input.agent_id, run_input.revision_id,
             )
+            # Re-check every bound knowledge base at run time with the same policy entry
+            # point as agents. An ORG->PRIVATE flip therefore blocks new runs immediately,
+            # before any model call or retrieval happens.
+            for knowledge_id in resolved.definition.get('knowledgeIds') or []:
+                try:
+                    await authorize(
+                        db, principal, 'use', ResourceRef('knowledge', knowledge_id),
+                    )
+                except PlatformError as exc:
+                    if exc.http_status == 403:
+                        raise PlatformError(
+                            'AGENT_KB_DENIED', '无权使用智能体绑定的知识库', 403,
+                        ) from exc
+                    raise
             model_id = resolved.definition.get('reasoningModelId')
             if not model_id:
                 raise PlatformError('AGENT_MODEL_NOT_CONFIGURED', '智能体未配置推理模型', 400)

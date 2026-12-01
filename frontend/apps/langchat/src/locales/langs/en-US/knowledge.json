@@ -38,6 +38,9 @@
     "vectorModel": "Vector Model",
     "maxResults": "Recall Count",
     "minScore": "Minimum Score",
+    "visibility": "Visibility",
+    "visibilityPrivate": "Private",
+    "visibilityOrg": "Shared with organization",
     "description": "Description",
     "descriptionPlaceholder": "Enter knowledge base description"
   },

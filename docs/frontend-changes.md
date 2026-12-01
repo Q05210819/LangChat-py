@@ -2,7 +2,9 @@
 
 更新时间：2026-12-01
 
-当前没有业务代码变更。`frontend/` 是固定上游提交 `2a6285a6b8c51d51cdc599771bb667a30bc03f5c` 的完整 `langchat-ui` workspace 副本，仅保留上游原有文件及许可证材料。
+`frontend/` 是固定上游提交 `2a6285a6b8c51d51cdc599771bb667a30bc03f5c` 的完整 `langchat-ui` workspace 副本。已落地的最小变更：
+
+- T6 知识库可见性：`src/api/aigc/knowledge.ts` 的 `AigcKnowledge` 增加 `visibility` 字段；`src/views/knowledges/edit.vue` 增加可见范围 Select（PRIVATE/ORG，默认 PRIVATE）；`src/locales/langs/{zh-CN,en-US}/knowledge.json` 增加对应文案。原因是后端把 PRIVATE/ORG 作为知识库访问策略的唯一来源，前端创建/编辑时必须能表达该字段。
 
 后续允许的最小变更：
 

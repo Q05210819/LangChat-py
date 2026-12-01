@@ -24,7 +24,7 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0004_runtime'
+HEAD = '0005_knowledge'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.agents.entities', 'app.runtime.entities',
@@ -57,8 +57,10 @@ def schema(path: Path) -> dict:
         inspector = inspect(engine)
         return {
             table: {
-                'columns': [(c['name'], str(c['type']), c['nullable'])
-                            for c in inspector.get_columns(table)],
+                # Column order is not part of the schema contract: SQLite batch ALTER
+                # appends columns, so compare the same (name, type, nullable) triples sorted.
+                'columns': sorted((c['name'], str(c['type']), c['nullable'])
+                                  for c in inspector.get_columns(table)),
                 'primary_key': inspector.get_pk_constraint(table)['constrained_columns'],
                 'foreign_keys': sorted(
                     (tuple(fk['constrained_columns']), fk['referred_table'],
@@ -120,7 +122,8 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'role_menus', 'sessions', 'credentials', 'aigc_oss',
                              'aigc_model', 'aigc_knowledge', 'aigc_agent',
                              'aigc_agent_revision', 'aigc_conversation', 'aigc_message',
-                             'aigc_run', 'aigc_run_event', 'aigc_model_call'}
+                             'aigc_run', 'aigc_run_event', 'aigc_model_call',
+                             'aigc_docs', 'aigc_segment'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -149,6 +152,10 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'CREATE UNIQUE INDEX uq_aigc_run_active_conversation ON aigc_run (conversation_id) '
         "WHERE status IN ('QUEUED', 'RUNNING')",
         'CONSTRAINT aigc_run_event_run_id_seq_key UNIQUE (run_id, seq)',
+        'CREATE INDEX ix_aigc_docs_knowledge_id ON aigc_docs (knowledge_id)',
+        'CREATE INDEX ix_aigc_segment_document_id ON aigc_segment (document_id)',
+        'REFERENCES aigc_knowledge (id) ON DELETE CASCADE',
+        'REFERENCES aigc_docs (id) ON DELETE CASCADE',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout

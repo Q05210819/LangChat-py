@@ -18,6 +18,8 @@ from app.db import Database
 from app.files.router import router as files_router
 from app.files.service import FileService
 from app.files.storage import LocalStorage
+from app.knowledge.router import aigc_router as knowledge_aigc_router
+from app.knowledge.router import core_router as knowledge_core_router
 from app.models.router import router as models_router
 from app.runtime.router import router as runtime_router
 from app.runtime.service import RunService, interrupt_stale_runs
@@ -77,6 +79,8 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(models_router)
     app.include_router(agents_router)
     app.include_router(runtime_router)
+    app.include_router(knowledge_aigc_router)
+    app.include_router(knowledge_core_router)
 
     @app.get("/health/live")
     async def live():

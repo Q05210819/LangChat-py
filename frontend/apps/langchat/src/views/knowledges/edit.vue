@@ -95,6 +95,23 @@ const formSchema = computed<VbenFormSchema[]>(() => [
   {
     component: 'Select',
     componentProps: {
+      options: [
+        {
+          label: $t('knowledge.form.visibilityPrivate'),
+          value: 'PRIVATE',
+        },
+        {
+          label: $t('knowledge.form.visibilityOrg'),
+          value: 'ORG',
+        },
+      ],
+    },
+    fieldName: 'visibility',
+    label: $t('knowledge.form.visibility'),
+  },
+  {
+    component: 'Select',
+    componentProps: {
       clearable: true,
       filterable: true,
       multiple: true,
@@ -203,6 +220,7 @@ watch(
         coverUrl: '',
         maxResults: 5,
         minScore: 0.5,
+        visibility: 'PRIVATE',
         ...(props.modelValue ?? {}),
         tags: parseTagList(props.modelValue?.tags),
       },

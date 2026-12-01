@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- 当前任务：T5 / M2 会话、标准图与 SSE（代码与自动验证完成），下一项 T6 / M3 文档、解析、分段及即时权限
+- 当前任务：T6 / M3 文档、解析、分段及即时权限（代码与自动验证完成），下一项 T7 / M3 索引任务、向量化与检索
 - 上游固定提交：`2a6285a6b8c51d51cdc599771bb667a30bc03f5c`
 - 版本控制：本目录已 `git init`（main），基线已提交，之后每任务一份本地提交；未推送
 
@@ -164,6 +164,38 @@
 - 未在真实 PostgreSQL/Redis 容器上跑运行链路与部分唯一索引；未配置真实模型服务，流式解析以受控测试上游验证。
 - 未在原前端调试页实际输入/停止/历史回读；Nginx 已配置 SSE 不缓冲，待浏览器联调确认。
 
+## T6 / M3：文档、解析、分段及即时权限
+
+状态：代码实现与自动验证完成；真实 PostgreSQL/Redis、向量化与浏览器联调待配置。
+
+### 代码实现
+
+- `app/knowledge/parsers.py`：内置解析器。TXT/MD/CSV 使用标准库；DOCX/XLSX/PPTX 用 `zipfile` + `ElementTree` 读取 OOXML；PDF 用 `pypdf`。每个块携带 `{'line'|'row'|'page'|'paragraph'|'sheet'+'row'|'slide'}` 来源。不支持格式返回 `DOC_PARSE_UNSUPPORTED`，损坏/加密文件返回 `DOC_PARSE_FAILED`，无文本（含扫描版 PDF）返回 `DOC_NO_TEXT`，不会产生“空但已索引”的文档。
+- `app/knowledge/segments.py`：`TEXT` 滑动窗口、`MARKDOWN` 按标题分节、`QA` 按问答对；`SegmentSnapshot` 固定 `content_revision=1`，重叠被限制在 `[0, chunk_size-1]`。
+- `app/knowledge/entities.py` + `migrations/versions/0005_knowledge.py`：`aigc_knowledge` 增加 `cover_url/tags/vector_store_id/vector_model_id/max_results/min_score`；新增 `aigc_docs`（文档与索引状态）与 `aigc_segment`（正文、位置、启用、`content_revision`、`index_hash`、来源）。外键按知识库/文档级联删除，显式命名约束与索引，upgrade/downgrade 可重复。
+- `app/knowledge/service.py`：知识库、文档、分段 CRUD 全部经过 `authorize(ResourceRef('knowledge', id))`；列表用同一策略条件。上传文档走 `FileService.put`（purpose `KNOWLEDGE`）。索引接口同步完成真实解析与分段并落库，随后把文档标为 `pending`、`indexing_status=0`；解析失败标记 `failed` + `embed_error` 并计入 `failedCount`，不抛 500。编辑分段正文会 `content_revision+1`、清空 `index_hash`/`status` 并把文档重置为 `pending`；禁用分段、禁用/删除文档立即生效。
+- `app/knowledge/router.py`：`/api/v1/aigc/knowledges|docs` 与 `/api/v1/core/knowledges/{id}/index|parse-preview|index-status|segments...`，multipart 字段使用前端实际的 `knowledgeId`/`ingestionConfig` 命名；`createCrudApi` 的详情/删除不强制携带 `knowledgeId`，服务端按文档归属反查并再次鉴权。
+- `app/runtime/service.py`：`RunService.start` 在解析 Agent 后、检查模型配置前，对 `knowledgeIds` 逐个执行 `authorize('use')`；ORG→PRIVATE 变更后新运行立即返回 `AGENT_KB_DENIED 403`，创建者不受影响。
+- 前端最小改动（已记录于 `docs/frontend-changes.md`）：`AigcKnowledge.visibility`、知识库编辑抽屉的可见范围 Select、zh-CN/en-US 文案。
+- 运行依赖新增 `pypdf`。
+
+### 自动验证
+
+在 `backend/`：
+
+- `uv run pytest -q`：59 passed
+- `uv run ruff check .`：All checks passed
+- `uv run pytest -q tests/knowledge tests/integration/test_knowledge_scope.py`：11 passed
+- 解析单测使用真实生成的最小 PDF/DOCX/XLSX/PPTX/CSV/MD/TXT 字节：验证 parser 名称、块文本、来源定位、三种分段策略、损坏压缩包、未知扩展名、空文件与无文本 PDF 的错误码。
+- 集成测试（aiosqlite + httpx ASGI）：私有 KB 对他人列表不可见、详情/修改/删除/上传/预览/分段/索引均 403；ORG KB 他人可读不可写；ORG→PRIVATE 后他人新运行 `AGENT_KB_DENIED`、创建者仍可运行；上传→索引产生真实分段，`pending` 状态诚实上报；直接写入旧 `index_hash` 后编辑分段得到 `contentRevision=2`、`indexHash=None`、`status=0`、文档回到 `pending`；禁用/删除文档后分段不可见；parse-preview 返回 parser 名称与分块；损坏 PDF 索引 `failedCount=1`、`embedStatus='failed'`、无分段残留。
+- 迁移测试：`0005_knowledge` upgrade→downgrade→upgrade 与 ORM schema 一致，`alembic check` 通过；离线 PostgreSQL DDL 含 `aigc_docs`/`aigc_segment` 的命名外键、级联与索引。列比较改为按 `(name, type, nullable)` 排序，因为 SQLite batch ALTER 追加列且列顺序不属于 schema 契约。
+
+### 待真实联调
+
+- 未在真实 PostgreSQL 16 + pgvector 上执行 `0005_knowledge`；SQLite 迁移测试不能替代真实数据库约束验证。
+- 向量化与召回属于 T7：当前 `index` 只做解析/分段并如实标记 `pending`，不会伪造向量或 `completed`。
+- 未在原前端页面上传/预览/编辑分段；前端 typecheck/build 尚未在本轮运行。
+
 ## 下一步
 
-T6 / M3：文档、解析、分段及即时权限。先写解析格式与 KB 作用域失败测试，再实现 `ParsedDocument`/`SegmentSnapshot`、文档与分段 CRUD、content_revision 即时退出召回，以及与 Agent 绑定的同一 policy 检查。
+T7 / M3：索引任务、向量化与检索。先写索引恢复与检索作用域失败测试，再实现 `jobs` 租约、`app/knowledge/indexing|retrieval|pgvector`、`RetrievalRequest`/`KnowledgeHit`，并保证检索复用同一 principal/可见性策略。
