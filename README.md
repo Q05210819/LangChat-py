@@ -2,7 +2,7 @@
 
 LangChat 的 Python 后端实现，按 `docs/` 中的设计决策与执行计划落地。目标是在保留原前端契约的前提下，提供可部署的模块化单体：身份与权限、模型/Agent、会话与流式运行、知识库与检索、技能与 MCP 工具、数据源问数、对外 OpenAI 兼容 API、Agent 市场与调用监控。
 
-当前状态与逐任务证据见 [`docs/implementation-progress.md`](docs/implementation-progress.md)；外部连接的三栏状态见 [`docs/integration-matrix.md`](docs/integration-matrix.md)。**本仓库尚未完成一期最终验收**：真实模型、Milvus/S3/Docling、浏览器 E2E 与容量/恢复演练仍待配置，详见“当前限制”。
+当前状态与逐任务证据见 [`docs/implementation-progress.md`](docs/implementation-progress.md)；外部连接的三栏状态见 [`docs/integration-matrix.md`](docs/integration-matrix.md)。**一期本地验收已完成（2026-12-02）**：容量、20k 分段、恢复演练、Playwright E2E 与 MinIO/Milvus/Docling/MySQL/Oracle 联调均有真实结果；真实模型供应商、SQL Server 与 LibreOffice 仍待配置，详见“当前限制”。
 
 ## 技术栈与目录
 
@@ -133,10 +133,12 @@ pnpm --filter @vben/web-naive build
 
 ## 当前限制
 
-- 未在真实 PostgreSQL/Redis 上完成容量、恢复与浏览器 E2E；相关报告见 [`docs/capacity-report.md`](docs/capacity-report.md) 与 [`docs/restore-report.md`](docs/restore-report.md)（当前为待测状态）。
-- 未接真实模型、Milvus、S3、Docling、LibreOffice 与额外数据库；以受控上游契约测试验证，真实联调条件已列在集成矩阵。
-- 前端 typecheck 与 production build 已通过；Playwright E2E 尚未创建/运行（无运行中的真实后端）。
-- 一期最终验收需在补齐上述证据后才能宣称通过。
+- 容量、恢复与浏览器 E2E 已在真实 PostgreSQL/Redis 栈上完成，数字与限制见 [`docs/capacity-report.md`](docs/capacity-report.md) 与 [`docs/restore-report.md`](docs/restore-report.md)。测量使用受控 OpenAI 兼容 stub，**不是真实模型**；真实供应商 Key 仍待配置。
+- MinIO、Milvus、Docling、MySQL、Oracle 已完成真实联调（5 passed）；SQL Server 缺 `aioodbc`/ODBC Driver 18、LibreOffice 缺 `soffice`，均明确跳过，不计通过。
+- 单 Agent API Key 的 principal 并发上限为 2，3/5 路压测实际只有 2 路并行；更高并发需多把 Key/多个主体。
+- 监控聚合在 10 万行下冷查询 8.52 s、热查询中位数 2.32 s，属已知性能缺口；pgvector 当前无 ANN 索引，检索为精确扫描。
+- 前端 typecheck、production build 与 Playwright E2E（11 passed）已通过；S3 预览、Docling 进度、Milvus 检索等外部服务页面未做浏览器验证。
+- 一期本地验收已完成；生产部署仍需补真实模型联调、SQL Server/LibreOffice（如需要）与监控查询优化。
 
 ## 故障处理
 

@@ -98,8 +98,10 @@ async def _select_one(url: str) -> None:
     from sqlalchemy.pool import NullPool
 
     engine = create_async_engine(url, poolclass=NullPool)
+    # Oracle has no FROM-less SELECT; ``dual`` is its one-row dummy table.
+    query = 'SELECT 1 FROM dual' if url.startswith('oracle') else 'SELECT 1'
     try:
         async with engine.connect() as connection:
-            assert (await connection.execute(text('SELECT 1'))).scalar_one() == 1
+            assert (await connection.execute(text(query))).scalar_one() == 1
     finally:
         await engine.dispose()

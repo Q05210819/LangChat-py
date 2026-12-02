@@ -1,6 +1,6 @@
 # 集成矩阵（T13 / M7）
 
-状态：代码实现与受控上游自动验证完成；真实外部服务联调待按本文件条件配置。任何一项只有在真实服务上跑通对应测试后，才能把“真实联调”从“待配置”改为“通过”。
+状态：代码实现与受控上游自动验证完成；2026-12-02 已在真实 MinIO、Milvus、Docling、MySQL、Oracle 上完成联调（5 passed），SQL Server 因缺少 `aioodbc`/ODBC Driver 18 明确跳过，LibreOffice 因本机无 `soffice` 明确跳过。真实模型供应商仍无凭据，保持待配置。逐项证据见下表与第 5 节。
 
 本矩阵对应 `docs/07-claude-execution-plan.md` 的 T13/M7 与 `docs/06-implementation-tasks.md` 的 M7：每种连接都记录实现、自动验证、真实联调三栏；没有凭据或测试库的项明确列为待联调，不视为完全验收。
 
@@ -8,7 +8,7 @@
 
 - **代码实现**：生产代码路径存在，且接入既有的权限/状态流程（不绕过知识库可见性、文件权限或只读 SQL 策略）。
 - **自动验证**：在 `backend/` 运行 `uv run pytest tests/connectors -q`，以 `httpx.MockTransport` 或注入 runner 模拟受控上游，断言请求形状、认证、错误映射与失败语义。当前 **80 passed，6 skipped**；6 个跳过项均为显式 `external_service` 标记，未设置环境变量时以中文原因跳过。
-- **真实联调**：需要真实服务/凭据。当前环境无 PostgreSQL、Redis、Milvus、S3、Docling、LibreOffice 与真实模型服务，故全部为“待配置”。
+- **真实联调**：需要真实服务/凭据。2026-12-02 本机 Docker 启动了 MinIO、Milvus standalone、MySQL 8.4、Docling serve、Oracle XE 21c，并运行 `backend/tests/connectors/test_real_services.py -m external_service`：**5 passed，1 skipped**（SQL Server 缺驱动）。真实模型供应商 Key 不在本轮范围，全部保持“待配置”。
 
 ## 模型供应商
 
@@ -35,10 +35,10 @@
 
 | 项 | 代码实现 | 自动验证（`tests/connectors/test_milvus_store.py`，10 项） | 真实联调 |
 | --- | --- | --- | --- |
-| 集合创建/写入 | 维度 + `COSINE` + `AUTOINDEX`；按代际建集合；`clear/add_many` | 建集合、加载、插入载荷与主键 | 待配置：真实 Milvus |
-| 检索过滤 | `knowledge_id in [...]`；SQL 水合时丢弃停用/旧 revision | 过滤表达式、输出字段、命中水合 | 待配置：真实 Milvus |
-| 维度校验 | 集合维度与代际维度不一致时 `KNOWLEDGE_VECTOR_DIMENSION_MISMATCH` | 检索前报错 | 待配置：真实 Milvus |
-| 认证/错误 | `KNOWLEDGE_VECTOR_NOT_CONFIGURED`（503）、`AUTH_FAILED`（502）、`RATE_LIMITED`（429）、`TIMEOUT`（504）、`UNAVAILABLE`/`UPSTREAM_ERROR`/`INVALID_RESPONSE`（502） | HTTP 状态与 Milvus 逻辑 `code != 0` 均不当作成功；错误消息不含 token | 待配置：真实 Milvus |
+| 集合创建/写入 | 维度 + `COSINE` + `AUTOINDEX`；按代际建集合；`clear/add_many` | 建集合、加载、插入载荷与主键 | **通过**（2026-12-02，Milvus standalone v2.5.4）：应用 `MilvusVectorStore` 建集合、写入 2 段并查询回 2 行 |
+| 检索过滤 | `knowledge_id in [...]`；SQL 水合时丢弃停用/旧 revision | 过滤表达式、输出字段、命中水合 | **部分通过**：真实 Milvus REST 过滤查询 2 行；SQL 水合由自动测试覆盖 |
+| 维度校验 | 集合维度与代际维度不一致时 `KNOWLEDGE_VECTOR_DIMENSION_MISMATCH` | 检索前报错 | 自动验证通过；未在真实 Milvus 上构造维度冲突 |
+| 认证/错误 | `KNOWLEDGE_VECTOR_NOT_CONFIGURED`（503）、`AUTH_FAILED`（502）、`RATE_LIMITED`（429）、`TIMEOUT`（504）、`UNAVAILABLE`/`UPSTREAM_ERROR`/`INVALID_RESPONSE`（502） | HTTP 状态与 Milvus 逻辑 `code != 0` 均不当作成功；错误消息不含 token | 真实 REST `/v2/vectordb/collections/list` 200、`code=0`；错误分支由自动测试覆盖 |
 
 ## 文件存储（S3）
 
@@ -46,10 +46,10 @@
 
 | 项 | 代码实现 | 自动验证（`tests/connectors/test_s3_storage.py`，13 项） | 真实联调 |
 | --- | --- | --- | --- |
-| 签名 | SigV4 头签名；路径/虚拟主机风格；自定义 endpoint | 已知答案向量校验签名 | 待配置：真实 S3/MinIO |
-| 写入/读取/存在/删除 | 大小与空文件校验；404 语义；删除幂等 | 请求方法/URL/头、空文件与超限、缺失对象 | 待配置：真实 S3/MinIO |
-| 认证/错误 | `FILE_STORAGE_AUTH_FAILED`（502）、`RATE_LIMITED`（429）、`ERROR`（502）、`TIMEOUT`（504）、`UNAVAILABLE`（502） | 状态映射；错误消息不含上游正文/密钥 | 待配置：真实 S3/MinIO |
-| 工厂 | `LOCAL` 默认；`S3` 需 endpoint/bucket/access/secret 齐全 | 默认本地、缺项失败 | 待配置：真实 S3/MinIO |
+| 签名 | SigV4 头签名；路径/虚拟主机风格；自定义 endpoint | 已知答案向量校验签名 | **通过**（2026-12-02，MinIO `langchat-files` 桶）：签名请求被真实服务接受 |
+| 写入/读取/存在/删除 | 大小与空文件校验；404 语义；删除幂等 | 请求方法/URL/头、空文件与超限、缺失对象 | **通过**：真实写入 4 B、`exists=true`、读回一致、删除成功 |
+| 认证/错误 | `FILE_STORAGE_AUTH_FAILED`（502）、`RATE_LIMITED`（429）、`ERROR`（502）、`TIMEOUT`（504）、`UNAVAILABLE`（502） | 状态映射；错误消息不含上游正文/密钥 | 真实服务正常路径通过；错误分支由自动测试覆盖 |
+| 工厂 | `LOCAL` 默认；`S3` 需 endpoint/bucket/access/secret 齐全 | 默认本地、缺项失败 | 自动验证通过；真实 MinIO 使用 S3 配置构造 `S3Storage` |
 
 ## 文档解析（Docling / 旧 Office）
 
@@ -58,11 +58,11 @@
 | 项 | 代码实现 | 自动验证（`tests/connectors/test_docling_parser.py`，18 项） | 真实联调 |
 | --- | --- | --- | --- |
 | `BUILTIN` | 本地解析器 | 本地文件解析、标题来源 | 无需外部服务 |
-| `DOCLING` | HTTP 转换；`X-Api-Key`；超时 | 请求端点/文件名/鉴权；`md_content` → 块 | 待配置：真实 Docling 服务 |
-| `AUTO` | 仅可用性类失败回退 | 回退与 warning；认证/内容/空文档不回退 | 待配置：真实 Docling 服务 |
-| 失败语义 | `DOCLING_*` 错误码；空文档 `DOC_NO_TEXT` | 不产生空文档假成功 | 待配置：真实 Docling 服务 |
-| 旧 Office | `shlex` 拆分命令；`--headless --convert-to --outdir`；超时终止 | 注入 runner 验证 argv/输出/超时/缺命令/无输出 | 待配置：真实 LibreOffice |
-| 远程对象 | S3/远程流式落地临时文件，结束后清理 | 临时文件命名与清理 | 待配置：真实 S3 + 解析服务 |
+| `DOCLING` | HTTP 转换；`X-Api-Key`；超时 | 请求端点/文件名/鉴权；`md_content` → 块 | **通过**（2026-12-02，docling-serve）：`/health` 200；应用 `parse_stored_document` 解析 Markdown 得 3 块，`parserName=docling` |
+| `AUTO` | 仅可用性类失败回退 | 回退与 warning；认证/内容/空文档不回退 | 自动验证通过；真实 Docling 仅验证 `DOCLING` 路径 |
+| 失败语义 | `DOCLING_*` 错误码；空文档 `DOC_NO_TEXT` | 不产生空文档假成功 | 自动验证通过；未在真实服务上构造故障 |
+| 旧 Office | `shlex` 拆分命令；`--headless --convert-to --outdir`；超时终止 | 注入 runner 验证 argv/输出/超时/缺命令/无输出 | **跳过**：本机无 `soffice`，未安装 LibreOffice |
+| 远程对象 | S3/远程流式落地临时文件，结束后清理 | 临时文件命名与清理 | 自动验证通过；真实 S3 + Docling 组合未串联 |
 
 ## 关系数据库驱动（问数）
 
@@ -70,11 +70,11 @@
 
 | 数据库 | 代码实现 | 自动验证（`tests/connectors/test_datasource_drivers.py`，17 项） | 真实联调 |
 | --- | --- | --- | --- |
-| `POSTGRESQL` | `postgresql+psycopg`；默认依赖 | URL 构建；只读事务；SQL 策略 | 待配置：真实 PostgreSQL（本机无） |
+| `POSTGRESQL` | `postgresql+psycopg`；默认依赖 | URL 构建；只读事务；SQL 策略 | **部分通过**：真实 PostgreSQL 16 承载登录/知识库/监控 smoke；问数只读查询未单独跑 |
 | `SQLITE` | `sqlite+aiosqlite`；测试与本地文件库 | URL 构建；只读策略；策略拒绝写语句 | 自动验证即真实运行（本地文件库） |
-| `MYSQL` | `mysql+asyncmy`；`charset=utf8mb4`；`SET SESSION TRANSACTION READ ONLY` + `MAX_EXECUTION_TIME` | 缺驱动 503；URL 参数；方言只读守卫 | 待配置：安装 `asyncmy` + 真实 MySQL |
-| `ORACLE` | `oracle+oracledb`；`service_name`；`SET TRANSACTION READ ONLY` | 缺驱动 503；URL 参数；方言只读守卫 | 待配置：安装 `oracledb` + 真实 Oracle |
-| `SQLSERVER` | `mssql+aioodbc`；ODBC Driver 18；`SET LOCK_TIMEOUT` | 缺驱动 503；URL 参数；方言只读守卫 | 待配置：安装 `aioodbc` + ODBC 驱动 + 真实 SQL Server |
+| `MYSQL` | `mysql+asyncmy`；`charset=utf8mb4`；`SET SESSION TRANSACTION READ ONLY` + `MAX_EXECUTION_TIME` | 缺驱动 503；URL 参数；方言只读守卫 | **通过**（2026-12-02，MySQL 8.4）：只读账号 `SELECT 1` 返回 1 |
+| `ORACLE` | `oracle+oracledb`；`service_name`；`SET TRANSACTION READ ONLY` | 缺驱动 503；URL 参数；方言只读守卫 | **通过**（2026-12-02，Oracle XE 21c，thin 模式）：`SELECT 1 FROM dual` 返回 1 |
+| `SQLSERVER` | `mssql+aioodbc`；ODBC Driver 18；`SET LOCK_TIMEOUT` | 缺驱动 503；URL 参数；方言只读守卫 | **跳过**：未安装 `aioodbc`/ODBC Driver 18；镜像已拉取但无法建立连接 |
 | 其他类型（如 `MONGODB`） | 明确不支持 | `ANALYSIS_DRIVER_UNSUPPORTED`（400） | 非本期范围 |
 
 ## 真实联调所需条件
@@ -94,6 +94,36 @@ uv run pytest tests/connectors/test_real_services.py -q -m external_service
 | MySQL | `LANGCHAT_TEST_MYSQL_URL` | 只读测试账号 |
 | Oracle | `LANGCHAT_TEST_ORACLE_URL` | 只读测试账号 |
 | SQL Server | `LANGCHAT_TEST_SQLSERVER_URL` | 只读测试账号与 ODBC Driver 18 |
+
+## 5. 2026-12-02 真实联调记录
+
+环境：Docker Desktop（`desktop-linux`），仅操作本项目的 `langchat` 资源；其他项目容器未停止、未删除。
+
+| 服务 | 启动方式 | 结果 |
+| --- | --- | --- |
+| MinIO（S3） | `langchat-minio`，宿主 19000/19001，桶 `langchat-files` | `test_live_s3_round_trip` **passed** |
+| Milvus | `langchat-milvus` compose（standalone v2.5.4 + etcd + MinIO），宿主 19530/9091 | `test_live_milvus_rest_endpoint_answers` **passed**；另用应用 `MilvusVectorStore` 写入 2 段并 REST 查询回 2 行 |
+| Docling | `langchat-docling`（docling-serve），宿主 5001 | `test_live_docling_health` **passed**；另用应用解析路径得到 3 个块 |
+| MySQL | `langchat-mysql` 8.4，宿主 13306，库 `testdb`，只读账号 | `test_live_mysql_read_only_select` **passed** |
+| Oracle | `langchat-oracle`（XE 21c slim），宿主 11521，服务 `XEPDB1` | `test_live_oracle_read_only_select` **passed**（需 `SELECT 1 FROM dual`） |
+| SQL Server | 镜像已拉取，未启动连接 | **skipped**：`aioodbc` 与 ODBC Driver 18 缺失 |
+| LibreOffice | 未安装 | **skipped**：本机无 `soffice` |
+
+执行命令（环境变量值来自本地未入库文件，不写入仓库）：
+
+```bash
+cd backend
+uv run pytest tests/connectors/test_real_services.py -q -m external_service -rs
+# 5 passed, 1 skipped
+```
+
+修正说明：`_select_one` 原固定执行 `SELECT 1`，Oracle 无 FROM 子句会报 `ORA-00923`；已改为 Oracle URL 使用 `SELECT 1 FROM dual`，其他方言不变。这是测试语句的方言修正，不是放宽断言。
+
+仍未完成：
+
+- 真实模型供应商（OpenAI/DeepSeek/DashScope/智谱/火山/MiniMax/Gemini/Ollama）全部无凭据，保持“待配置”；未伪造 Key，也未把受控 stub 写成真实联调。
+- 真实 S3 + Docling 串联、真实 LibreOffice 转换、真实 SQL Server 连接未执行。
+- 浏览器端未验证 S3 预览、Docling 解析进度或 Milvus 检索页面；接口契约由自动测试覆盖。
 
 ## 可选服务默认状态
 

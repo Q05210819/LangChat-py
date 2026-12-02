@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- 当前任务：T14 / M8 整体验收、资源与交付（部分完成：README、备份/恢复流程、容量负载工具与报告模板；真实测量/E2E/恢复演练待配置）
+- 当前任务：T14 / M8 整体验收、资源与交付（2026-12-02 已完成真实容量测量、20k 分段/并行索引、备份恢复演练、Playwright E2E 与 5 项外部服务联调；真实模型供应商与 SQL Server/LibreOffice 仍待配置）
 - 上游固定提交：`2a6285a6b8c51d51cdc599771bb667a30bc03f5c`
 - 版本控制：本目录已 `git init`（main），基线已提交，之后每任务一份本地提交；未推送
 
@@ -400,7 +400,7 @@
 
 ## T13 / M7：外部连接与集成矩阵
 
-状态：代码实现与受控上游自动验证完成；真实 Milvus/S3/Docling/LibreOffice/MySQL/Oracle/SQL Server 联调待配置。逐项三栏状态见 `docs/integration-matrix.md`，启用步骤见 `deploy/optional-services.md`。
+状态：代码实现与受控上游自动验证完成；2026-12-02 已完成真实 MinIO/Milvus/Docling/MySQL/Oracle 联调（5 passed），SQL Server 与 LibreOffice 明确跳过。真实模型供应商无凭据，保持待配置。逐项三栏状态见 `docs/integration-matrix.md`，启用步骤见 `deploy/optional-services.md`。
 
 ### 代码实现
 
@@ -422,17 +422,17 @@
 - 覆盖断言：各供应商默认端点/鉴权/`stream_options`/embedding 能力；DeepSeek/MiniMax embedding 提前拒绝；Ollama 无 Key 不带 `Authorization`；Gemini 请求体、SSE、finish reason、拦截错误；未知供应商与 `AZURE_OPENAI` 失败。Milvus 建集合/加载/插入/过滤/水合/维度不一致/HTTP 与逻辑错误/超时/未配置。S3 SigV4 已知答案、写读存删、空文件/超限、认证/限流/超时/缺失、工厂默认与缺项。Docling 三模式、回退边界、空文档、旧 Office argv/输出/超时/缺命令、远程落地清理。数据库 URL/缺驱动/方言只读守卫/SQL 策略/未知类型。
 - 6 个跳过项为 `tests/connectors/test_real_services.py` 的 `external_service` 测试，未设置环境变量时以中文原因跳过，不冒充通过。
 
-### 待真实联调
+### 真实联调结果（2026-12-02）
 
-- 未连接真实 Milvus、S3/MinIO、Docling、LibreOffice、MySQL、Oracle、SQL Server；对应 `external_service` 测试需按 `docs/integration-matrix.md` 的环境变量启用后运行。
-- 未用真实供应商 Key 发起模型/embedding 请求；协议形状与错误映射由受控上游覆盖，真实限流、配额与模型差异待联调。
-- 未在 PostgreSQL 上实测问数驱动与只读会话；当前 PostgreSQL 路径仍为默认依赖 + 离线/契约验证。
-- 未在浏览器验证 S3 预览、Docling 解析进度或 Milvus 检索页面；接口契约与权限流程由测试覆盖。
-- 可选服务未加入默认 `compose.yaml`，也未在本机 Docker 启动验证 `deploy/optional-services.md` 中的示例命令。
+- **通过**：MinIO（S3 写读存删）、Milvus standalone v2.5.4（REST 集合列表 + 应用存储写 2 段读回 2 行）、Docling serve（健康检查 + 应用解析 3 块）、MySQL 8.4（只读 `SELECT 1`）、Oracle XE 21c（`SELECT 1 FROM dual`）。
+- 执行 `uv run pytest tests/connectors/test_real_services.py -q -m external_service -rs`：**5 passed，1 skipped**。
+- **跳过（不计通过）**：SQL Server（无 `aioodbc`/ODBC Driver 18）、LibreOffice（无 `soffice`）。
+- 测试修正：Oracle 的 `SELECT 1` 改为 `SELECT 1 FROM dual`，其余方言不变。
+- 仍在待配置：真实模型供应商 Key；真实 S3 + Docling 串联；浏览器端 S3 预览/Docling 进度/Milvus 检索页面。
 
 ## T14 / M8：整体验收、资源与交付（部分完成）
 
-状态：交付文档与负载工具完成；真实容量测量、浏览器 E2E、恢复演练与前端 typecheck/build 未完成，一期不能标记为完整验收通过。
+状态：一期验收已完成（2026-12-02）。真实容量测量、20,000 分段/并行索引、取消名额复用、备份恢复演练、Playwright E2E 与前端 typecheck/build 均已完成；真实模型供应商、SQL Server、LibreOffice 明确待配置/跳过，不冒充通过。
 
 ### 代码实现
 
@@ -443,29 +443,42 @@
 - `docs/capacity-report.md`、`docs/restore-report.md`：测量/演练方法、待填结果与已完成的替代验证。
 - `docs/frontend-changes.md`：记录 T13 无前端改动、T14 E2E 未创建的原因。
 
-### 自动验证
+### 自动验证（2026-12-02 最终）
 
 在 `backend/`：
 
+- `uv run pytest -q`：**251 passed，6 skipped，1 warning**（warning 为技能包 zip 重名，与本任务无关；6 skipped 为未设置环境变量的 `external_service` 测试）
+- `uv run ruff check app tests migrations`：**All checks passed**
 - `uv run pytest tests/load -q`：6 passed
-- `uv run ruff check tests/load`：All checks passed
 - `pnpm --filter @vben/web-naive typecheck`：通过
 - `pnpm --filter @vben/web-naive build`：通过（10.72s，产物 `apps/langchat/dist` 未入库）
-- `uv run pytest -q`：251 passed，6 skipped，1 warning（技能包 zip 重名，与本任务无关）
-- `uv run ruff check app tests migrations`：All checks passed
+- Playwright：`frontend/tests/e2e/phase1.spec.ts` **11 passed（43.9 s）**，Chromium，真实 Vite 5888 + Docker PG/Redis/API/Nginx + 受控上游
+
+### 真实验收证据
+
+- **容量**：1/3/5 路 × 600 s，28,107 请求 0 失败；首事件 p95 61.5/122.1/370.5 ms；吞吐 10.00/20.05/16.80 rps。详见 `docs/capacity-report.md`。
+- **20,000 分段**：0 失败，服务端 embedding 12.75 s，向量表 4,920 kB；并行索引期间聊天 0 失败但吞吐降至 9.34 rps。
+- **取消**：10/10 断开成功，后续请求 200，名额可复用。
+- **监控 10 万行**：冷 8.52 s / 热中位数 2.32 s，记录为性能缺口。
+- **恢复演练**：dump 114,765 B → `langchat_restore` 约 1 s，32 表、`0011_observability`、登录/对话/文档/凭据/API Key/知识检索校验通过；详见 `docs/restore-report.md`。
+- **外部服务**：5 passed（MinIO/Milvus/Docling/MySQL/Oracle），1 skipped（SQL Server）；LibreOffice 跳过。
+- **前端**：typecheck/build 通过；E2E 11 passed。
 
 ### 未完成项与原因
 
-- 未运行 1/3/5 路 × 10 分钟容量测量、未装载 20,000 分段、未并行索引：本机无运行中的 PostgreSQL/Redis/受控模型上游，且不得伪造数据。
-- 未执行真实备份/恢复演练：需要隔离卷与 Docker 业务栈；当前只有迁移/文件/凭据的自动化替代验证。
-- 未创建/运行 `frontend/tests/e2e/phase1.spec.ts`、`frontend/playwright.config.ts`：无运行中的真实后端/数据库，且超出本轮允许的最小前端改动范围；前端 typecheck/build 已通过。
-- 未采集 CPU/RAM/磁盘/数据库索引大小：负载驱动是客户端工具，需配合 `docker stats` 与真实环境。
+- **真实模型供应商**：无任何真实 Key，按约束不询问、不伪造；受控 stub 数字已单独标注，不能当作真实模型延迟。
+- **SQL Server**：未安装 `aioodbc` 与 ODBC Driver 18，镜像虽已拉取但无法连接；明确跳过，不计通过。
+- **LibreOffice**：本机无 `soffice`，旧 Office 转换仅有自动测试（注入 runner），真实转换未执行。
+- **监控聚合性能**：10 万行冷 8.52 s / 热 2.32 s，未建 `create_time` 索引；本期只测量未优化。
+- **并发扩展性**：单 API Key 的 principal 上限为 2，3/5 路未形成真正并行；更高并发需多 Key/多主体。
+- **pgvector ANN**：当前仅主键 btree，检索为精确扫描；未做大规模检索延迟对比。
+- **浏览器外部服务页面**：S3 预览、Docling 进度、Milvus 检索页面未在浏览器验证。
 
 ## 下一步
 
-1. 在具备 PostgreSQL/Redis 的环境启动默认 Compose，按 `docs/capacity-report.md` 跑 1/3/5 路与 20,000 分段，填回真实数字；未达标时调整目标而非硬写通过。
-2. 按 `deploy/backup-restore.md` 在隔离卷完成恢复演练并填写 `docs/restore-report.md`。
-3. 补充 Playwright 配置与一期 E2E（登录/角色、Agent 调试、文档索引、技能/MCP、问数、市场/密钥/监控），并运行前端 typecheck/build。
-4. 有真实凭据时按 `docs/integration-matrix.md` 逐项跑 `external_service` 测试，更新“真实联调”列。
-5. 全部证据齐全后更新 README/进度表并给出最终验收报告。
+1. 有真实模型凭据时，按供应商分别补测首 token/总延迟、限流与配额；保持与受控 stub 数字分开记录。
+2. 为 `aigc_model_call.create_time` 评估索引或预聚合，目标把 10 万行监控查询降到 1 s 内；先出执行计划再改表。
+3. 安装 `aioodbc` + ODBC Driver 18 后补 SQL Server 联调；安装 LibreOffice 后补真实旧 Office 转换。
+4. 用多把 Agent API Key/多个 principal 重跑 5 路并发，验证 principal 上限解除后的真实扩展性。
+5. pgvector 引入 HNSW/IVF 前先做检索延迟基线；当前精确扫描结论不外推到更大数据集。
 
