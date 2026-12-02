@@ -58,9 +58,16 @@ async def authorize(
 ) -> None:
     model = _resource_models.get(resource.kind)
     if model is not None:
+        # Local import breaks the policy <-> data_scope module cycle (data_scope imports
+        # ``resource_predicate`` from here at import time). Point checks use the same
+        # scope-aware predicate as list/get so department scope is not bypassed on a
+        # single-resource check; widening stays limited to read/use inside
+        # ``visible_predicate``.
+        from app.auth.data_scope import visible_predicate
+
         allowed = await db.scalar(select(model.id).where(
             model.id == resource.id,
-            resource_predicate(model, principal, action, kind=resource.kind),
+            await visible_predicate(db, model, principal, action, kind=resource.kind),
         ))
         if allowed is not None:
             return

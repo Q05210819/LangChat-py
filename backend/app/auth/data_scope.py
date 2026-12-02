@@ -12,6 +12,12 @@ inside the caller's organization). M1 adds *widening* scope grants on top of tha
 * ``CUSTOM`` reads an explicit typed filter (``departmentIds`` or ``ids``); anything else
   fails closed.
 
+Scope widening only applies to the ``read``/``use`` actions, mirroring how phase-1 base
+already withholds ORG visibility from ``update``/``delete``/``share``. Write actions stay
+owner-only even when a department grant exists, so a ``DEPT`` grant can never become a write
+escalation. Resources whose model has no ``department_id`` column (e.g. ``Skill``) fail
+closed for department-based scopes instead of raising.
+
 Because grants are additive (base OR scope), a grant can only widen the phase-1 base; it can
 never hide a resource the base already exposes. Multiple grants combine as an intersection
 (AND) of their widening predicates: a user-level grant and the union of the caller's role
@@ -82,6 +88,8 @@ def _custom_predicate(model, raw: str | None):
     if not isinstance(parsed, dict):
         return false()
     if isinstance(parsed.get('departmentIds'), list):
+        if not hasattr(model, 'department_id'):
+            return false()
         values = [str(item) for item in parsed['departmentIds'] if item]
         return model.department_id.in_(values) if values else false()
     if isinstance(parsed.get('ids'), list):
@@ -97,8 +105,12 @@ def _grant_predicate(
     if scope_type in {'ALL', 'SELF'}:
         return None  # no widening beyond the phase-1 base predicate
     if scope_type == 'DEPT':
+        if not hasattr(model, 'department_id'):
+            return false()  # model cannot participate in department scope -> fail closed
         return model.department_id.in_(sorted(dept_all)) if dept_all else false()
     if scope_type == 'DEPT_AND_SUB':
+        if not hasattr(model, 'department_id'):
+            return false()
         return model.department_id.in_(sorted(dept_sub)) if dept_sub else false()
     if scope_type == 'CUSTOM':
         return _custom_predicate(model, grant.custom_scope_json)
@@ -156,8 +168,15 @@ async def _scope_predicate(db: AsyncSession, model, principal: Principal, *, kin
 
 async def visible_predicate(db: AsyncSession, model, principal: Principal, action: str, *,
                             kind: str):
-    """Base resource predicate OR any department/custom scope widening for this kind."""
+    """Base resource predicate OR department/custom widening for ``read``/``use``.
+
+    Scope widening is intentionally limited to read/use: write actions (``update``,
+    ``delete``, ``share``) never widen beyond the phase-1 owner clause, so a data-scope
+    grant cannot be leveraged into an edit/delete escalation.
+    """
     base = resource_predicate(model, principal, action, kind=kind)
+    if action not in {'read', 'use'}:
+        return base
     if principal.kind != 'USER' or not principal.user_id:
         return base
     scope = await _scope_predicate(db, model, principal, kind=kind)
