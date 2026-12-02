@@ -8,19 +8,21 @@ appended on every successful create/update; existing rows are never mutated.
 import json
 from dataclasses import dataclass
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.entities import Agent, AgentRevision
+from app.agents.entities import Agent, AgentRevision, APP_TYPES
 from app.agents.schemas import AgentDTO, AgentInput
 from app.api.errors import PlatformError
-from app.auth.entities import now_ms
+from app.auth.data_scope import visible_predicate
+from app.auth.entities import UserDepartment, now_ms
 from app.auth.policy import ResourceRef, authorize, register_resource
 from app.auth.principal import Principal
 from app.knowledge.entities import KnowledgeBase
 from app.mcp.entities import McpServer
 from app.models.entities import Model
 from app.models.service import ModelService
+from app.prompts.entities import PromptTemplate, PromptTemplateRevision
 from app.settings import Settings
 from app.skills.entities import Skill
 
@@ -97,6 +99,13 @@ def _user(principal: Principal) -> str:
     return principal.user_id
 
 
+async def _primary_department(db: AsyncSession, user_id: str) -> str | None:
+    return await db.scalar(select(UserDepartment.department_id).where(
+        UserDepartment.user_id == user_id,
+        UserDepartment.is_primary.is_(True),
+    ))
+
+
 async def _scoped(db: AsyncSession, principal: Principal, agent_id: str) -> Agent | None:
     return await db.scalar(select(Agent).where(
         Agent.id == agent_id,
@@ -117,6 +126,8 @@ class AgentService:
             avatar=row.avatar,
             status=row.status,
             visibility=row.visibility,
+            app_type=row.app_type or 'CHAT',
+            workflow_revision_id=row.workflow_revision_id,
             system_prompt=row.system_prompt or '',
             reasoning_model_id=row.reasoning_model_id,
             knowledge_ids=row.knowledge_ids or '[]',
@@ -135,11 +146,15 @@ class AgentService:
         )
 
     async def load_visible(self, db: AsyncSession, principal: Principal, agent_id: str) -> Agent:
-        user_id = _user(principal)
-        row = await _scoped(db, principal, agent_id)
+        _user(principal)
+        row = await db.scalar(select(Agent).where(
+            Agent.id == agent_id,
+            Agent.organization_id == principal.organization_id,
+            await visible_predicate(db, Agent, principal, 'read', kind='agent'),
+        ))
         if row is None:
-            raise PlatformError('COMMON_404', '智能体不存在', 404)
-        if row.owner_id != user_id and row.visibility != 'ORG':
+            if await _scoped(db, principal, agent_id) is None:
+                raise PlatformError('COMMON_404', '智能体不存在', 404)
             raise PlatformError('AUTH_403', '无权限访问', 403)
         return row
 
@@ -153,10 +168,10 @@ class AgentService:
         return row
 
     async def list(self, db: AsyncSession, principal: Principal) -> list[Agent]:
-        user_id = _user(principal)
+        _user(principal)
         rows = await db.scalars(select(Agent).where(
             Agent.organization_id == principal.organization_id,
-            or_(Agent.owner_id == user_id, Agent.visibility == 'ORG'),
+            await visible_predicate(db, Agent, principal, 'read', kind='agent'),
         ).order_by(Agent.create_time.desc(), Agent.id))
         return list(rows)
 
@@ -189,6 +204,16 @@ class AgentService:
             if visibility not in VISIBILITIES:
                 raise PlatformError('COMMON_400', f'未知可见范围 {visibility}', 400)
             values['visibility'] = visibility
+        # ``template_revision_id`` is transient; it is consumed by create() and never set
+        # as an Agent column.
+        values.pop('template_revision_id', None)
+        if 'app_type' in values and values['app_type'] is not None:
+            app_type = str(values['app_type'] or '').strip().upper()
+            if app_type not in APP_TYPES:
+                raise PlatformError('COMMON_400', f'未知应用类型 {app_type}', 400)
+            values['app_type'] = app_type
+        elif current is None:
+            values.setdefault('app_type', 'CHAT')
         return values
 
     async def _check_references(
@@ -249,7 +274,9 @@ class AgentService:
                 raise PlatformError('AGENT_MCP_NOT_FOUND', 'MCP 服务不存在', 400)
 
     def _definition(self, row: Agent) -> dict:
-        return {
+        definition = {
+            'appType': row.app_type or 'CHAT',
+            'workflowRevisionId': row.workflow_revision_id,
             'agentName': row.agent_name,
             'description': row.description,
             'avatar': row.avatar,
@@ -265,6 +292,10 @@ class AgentService:
             'tags': row.tags,
             'meta': _object(row.meta_json),
         }
+        template = getattr(row, '_template_meta', None)
+        if template:
+            definition['template'] = template
+        return definition
 
     async def _snapshot(self, db: AsyncSession, principal: Principal, row: Agent) -> AgentRevision:
         last = await db.scalar(select(func.max(AgentRevision.revision_no)).where(
@@ -287,21 +318,56 @@ class AgentService:
     ) -> Agent:
         owner_id = _user(principal)
         values = self._validated(body, None)
+        if values.get('app_type', 'CHAT') != 'CHAT':
+            # M1 ships the CHAT app type only. WORKFLOW/AGENTIC require a workflow revision
+            # and are deferred to M2; never leave an empty shell behind.
+            raise PlatformError(
+                'WORKFLOW_REVISION_REQUIRED',
+                '工作流/智能体型应用需要工作流版本，M1 暂不支持',
+                400,
+            )
         await self._check_references(db, principal, values, None)
-        row = Agent(organization_id=principal.organization_id, owner_id=owner_id,
-                    creator=principal.subject_id, updater=principal.subject_id)
+        row = Agent(
+            organization_id=principal.organization_id, owner_id=owner_id,
+            department_id=await _primary_department(db, owner_id),
+            creator=principal.subject_id, updater=principal.subject_id,
+        )
         for key, value in values.items():
             setattr(row, key, value)
+        if body.template_revision_id:
+            row._template_meta = await self._template_meta(db, principal, body.template_revision_id)
         db.add(row)
         await db.flush()
         await self._snapshot(db, principal, row)
         return row
+
+    async def _template_meta(
+        self, db: AsyncSession, principal: Principal, revision_id: str,
+    ) -> dict:
+        revision = await db.get(PromptTemplateRevision, revision_id)
+        if revision is None:
+            raise PlatformError('PROMPT_TEMPLATE_NOT_FOUND', '提示词版本不存在', 400)
+        template = await db.get(PromptTemplate, revision.template_id)
+        if template is None or template.organization_id != principal.organization_id:
+            raise PlatformError('PROMPT_TEMPLATE_NOT_FOUND', '提示词模板不存在', 400)
+        return {
+            'id': template.id,
+            'revisionId': revision.id,
+            'revisionNo': revision.revision_no,
+            'promptContent': revision.content,
+        }
 
     async def update(
         self, db: AsyncSession, principal: Principal, agent_id: str, body: AgentInput,
     ) -> Agent:
         row = await self.load_owned(db, principal, agent_id)
         values = self._validated(body, row)
+        if values.get('app_type', row.app_type or 'CHAT') != 'CHAT':
+            raise PlatformError(
+                'WORKFLOW_REVISION_REQUIRED',
+                '工作流/智能体型应用需要工作流版本，M1 暂不支持',
+                400,
+            )
         await self._check_references(db, principal, values, row)
         for key, value in values.items():
             setattr(row, key, value)
@@ -355,6 +421,8 @@ async def resolve_agent(
         definition = json.loads(revision.definition)
     except json.JSONDecodeError as exc:
         raise PlatformError('AGENT_DEFINITION_INVALID', '智能体版本数据损坏', 500) from exc
+    # Revisions written before the app-type field existed are CHAT applications.
+    definition.setdefault('appType', 'CHAT')
     return ResolvedAgent(
         revision_id=revision.id,
         agent_id=row.id,

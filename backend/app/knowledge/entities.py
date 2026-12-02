@@ -28,6 +28,7 @@ class KnowledgeBase(Identity, Audit, Base):
         ForeignKey('organizations.id'), index=True,
     )
     owner_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    department_id: Mapped[str | None] = mapped_column(String(50), index=True)
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str | None] = mapped_column(Text)
     cover_url: Mapped[str | None] = mapped_column(String(500))

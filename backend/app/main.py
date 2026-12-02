@@ -19,6 +19,8 @@ from app.api.errors import (
     ok,
 )
 from app.api.openai import router as openai_router
+from app.auth.departments import ext_router as department_ext_router
+from app.auth.departments import router as departments_router
 from app.auth.router import router as auth_router
 from app.db import Database
 from app.files.factory import create_storage
@@ -32,6 +34,7 @@ from app.mcp.service import McpService
 from app.models.router import router as models_router
 from app.observability.router import explore_router
 from app.observability.router import router as monitor_router
+from app.prompts.router import router as prompts_router
 from app.runtime.router import router as runtime_router
 from app.runtime.service import RunService, interrupt_stale_runs
 from app.settings import Settings
@@ -95,6 +98,8 @@ def create_app(settings: Settings) -> FastAPI:
     app.add_middleware(RequestTraceMiddleware)
     install_error_handlers(app)
     app.include_router(auth_router)
+    app.include_router(department_ext_router)
+    app.include_router(departments_router)
     app.include_router(files_router)
     app.include_router(models_router)
     app.include_router(agents_router)
@@ -107,6 +112,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(datasources_router)
     app.include_router(analysis_router)
     app.include_router(market_router)
+    app.include_router(prompts_router)
     app.include_router(monitor_router)
     app.include_router(explore_router)
 

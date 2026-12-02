@@ -1,24 +1,49 @@
 from uuid import uuid4
 
-from sqlalchemy import BigInteger, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.auth.entities import Audit, Identity, now_ms
 from app.db import Base
 
+APP_TYPES = ('CHAT', 'WORKFLOW', 'AGENTIC')
+
 
 class Agent(Identity, Audit, Base):
     __tablename__ = 'aigc_agent'
+    __table_args__ = (
+        CheckConstraint(
+            "app_type IN ('CHAT', 'WORKFLOW', 'AGENTIC')",
+            name='aigc_agent_app_type_check',
+        ),
+    )
 
     organization_id: Mapped[str] = mapped_column(
         ForeignKey('organizations.id'), index=True,
     )
     owner_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    department_id: Mapped[str | None] = mapped_column(String(50), index=True)
     agent_name: Mapped[str] = mapped_column(String(255))
     description: Mapped[str | None] = mapped_column(String(500))
     avatar: Mapped[str | None] = mapped_column(String(500))
     status: Mapped[str] = mapped_column(String(20), default='DRAFT')
     visibility: Mapped[str] = mapped_column(String(20), default='PRIVATE', index=True)
+    # Query projection of the current revision's appType. The source of truth for any given
+    # run/publish remains ``AgentRevision.definition['appType']``; editing it appends a
+    # revision and updates this projection, never rewrites history.
+    app_type: Mapped[str] = mapped_column(
+        String(20), default='CHAT', server_default='CHAT',
+    )
+    workflow_revision_id: Mapped[str | None] = mapped_column(String(50))
     system_prompt: Mapped[str] = mapped_column(Text, default='')
     reasoning_model_id: Mapped[str | None] = mapped_column(
         ForeignKey('aigc_model.id', ondelete='SET NULL'),

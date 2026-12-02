@@ -31,6 +31,7 @@ _ROLE_DATA = (
 _MENU_DATA = (
     ("menu_ai", "智能应用", None, "/ai", "langchat:ai:view", "CATALOG", 10, "lucide:layout-grid", "BasicLayout", False),
     ("menu_agents", "Agent管理", "menu_ai", "/agents", "aigc:agent:list", "MENU", 11, "lucide:bot-message-square", "/views/agents/index.vue", False),
+    ("menu_prompts", "提示词管理", "menu_ai", "/prompts", "aigc:prompt:list", "MENU", 15, "lucide:message-square-text", "/views/prompts/index.vue", False),
     ("menu_knowledges", "知识库", "menu_ai", "/knowledges", "aigc:knowledge:list", "MENU", 12, "lucide:library-big", "/views/knowledges/index.vue", False),
     ("menu_data_analysis", "智能问数", "menu_ai", "/data-analysis", "aigc:data-analysis:use", "MENU", 13, "lucide:chart-no-axes-combined", "/views/data-analysis/index.vue", False),
     ("menu_studio", "图片创作", None, "/studio", "aigc:studio:view", "CATALOG", 15, "lucide:sparkles", "BasicLayout", True),
@@ -51,7 +52,10 @@ _MENU_DATA = (
 )
 
 _ROLE_MENUS = {
-    "role_user": ("menu_ai", "menu_agents", "menu_knowledges", "menu_data_analysis"),
+    "role_user": (
+        "menu_ai", "menu_agents", "menu_prompts", "menu_knowledges",
+        "menu_data_analysis",
+    ),
     "role_ops": (
         "menu_model",
         "menu_models",

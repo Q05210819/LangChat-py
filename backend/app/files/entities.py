@@ -12,6 +12,7 @@ class StoredFile(Identity, Audit, Base):
 
     organization_id: Mapped[str] = mapped_column(ForeignKey('organizations.id'), index=True)
     owner_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    department_id: Mapped[str | None] = mapped_column(String(50), index=True)
     purpose: Mapped[str] = mapped_column(String(100))
     object_key: Mapped[str] = mapped_column(String(255), unique=True)
     original_filename: Mapped[str] = mapped_column(String(255))

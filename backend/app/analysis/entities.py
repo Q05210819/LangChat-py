@@ -19,6 +19,10 @@ class Datasource(Identity, Audit, Base):
     organization_id: Mapped[str] = mapped_column(
         ForeignKey('organizations.id'), index=True,
     )
+    # Added in 0012: datasources did not previously carry an owner. Backfilled from
+    # ``creator``; rows that cannot be mapped stay NULL and are not org-wide readable.
+    owner_id: Mapped[str | None] = mapped_column(ForeignKey('users.id'), index=True)
+    department_id: Mapped[str | None] = mapped_column(String(50), index=True)
     name: Mapped[str] = mapped_column(String(200))
     db_type: Mapped[str] = mapped_column(String(20))
     host: Mapped[str] = mapped_column(String(255), default='')
