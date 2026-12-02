@@ -11,6 +11,7 @@
   "dynamic": {
     "ai": "智能应用",
     "agents": "Agent 管理",
+    "prompts": "提示词管理",
     "knowledges": "知识库",
     "data_analysis": "智能问数",
     "studio": "图片创作",

@@ -8,6 +8,9 @@ import { createCrudApi } from './_shared';
 export interface AigcAgent extends BaseEntity {
   agentName?: string;
   avatar?: string;
+  /** CHAT 对话应用；WORKFLOW/AGENTIC 需要工作流版本（M1 暂不支持创建）。 */
+  appType?: 'AGENTIC' | 'CHAT' | 'WORKFLOW';
+  workflowRevisionId?: string;
   defaultSuggestions?: string;
   description?: string;
   enableAutoSuggestion?: boolean;

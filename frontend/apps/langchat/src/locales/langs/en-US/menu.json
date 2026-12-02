@@ -11,6 +11,7 @@
   "dynamic": {
     "ai": "AI Applications",
     "agents": "Agent Management",
+    "prompts": "Prompt Templates",
     "knowledges": "Knowledge Bases",
     "data_analysis": "Data Analysis",
     "studio": "Image Studio",
