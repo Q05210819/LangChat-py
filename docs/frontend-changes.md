@@ -1,6 +1,6 @@
 # 前端变更记录
 
-更新时间：2026-12-01
+更新时间：2026-12-02
 
 `frontend/` 是固定上游提交 `2a6285a6b8c51d51cdc599771bb667a30bc03f5c` 的完整 `langchat-ui` workspace 副本。已落地的最小变更：
 
@@ -11,5 +11,11 @@
 
 - Agent/知识库私有与组织共享控件：对应 T4/T6，原因是一期资源可见性规则需要前端表达。
 - 必要的 Python 接口路径或运行地址兼容修正：仅在真实契约验证发现时记录具体文件和原因。
+
+## T13 / M7 与 T14 / M8 状态
+
+- T13（Milvus/S3/Docling/旧 Office/额外数据库驱动）只改后端与部署文档，未新增前端改动；现有页面通过原有接口消费，无需字段调整。
+- T14 要求的 `frontend/tests/e2e/phase1.spec.ts` 与 `frontend/playwright.config.ts` **尚未创建**：本机没有运行中的后端/PostgreSQL/Redis，无法真实执行 E2E；且本轮所有者限定只做 `docs/frontend-changes.md` 明确允许的最小前端改动。待具备运行环境后补充，不使用静态 mock 冒充验收。
+- 2026-12-02 已运行 `pnpm --filter @vben/web-naive typecheck` 与 `pnpm --filter @vben/web-naive build`，均通过（build 产物在 `apps/langchat/dist`，未纳入版本控制）。E2E 仍待运行。
 
 本文件不把尚未实现的前端改动标记为完成。

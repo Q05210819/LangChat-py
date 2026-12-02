@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- 当前任务：T13 / M7 外部连接与集成矩阵（代码与自动验证完成），下一项 T14 / M8 整体验收、资源与交付
+- 当前任务：T14 / M8 整体验收、资源与交付（部分完成：README、备份/恢复流程、容量负载工具与报告模板；真实测量/E2E/恢复演练待配置）
 - 上游固定提交：`2a6285a6b8c51d51cdc599771bb667a30bc03f5c`
 - 版本控制：本目录已 `git init`（main），基线已提交，之后每任务一份本地提交；未推送
 
@@ -430,7 +430,42 @@
 - 未在浏览器验证 S3 预览、Docling 解析进度或 Milvus 检索页面；接口契约与权限流程由测试覆盖。
 - 可选服务未加入默认 `compose.yaml`，也未在本机 Docker 启动验证 `deploy/optional-services.md` 中的示例命令。
 
+## T14 / M8：整体验收、资源与交付（部分完成）
+
+状态：交付文档与负载工具完成；真实容量测量、浏览器 E2E、恢复演练与前端 typecheck/build 未完成，一期不能标记为完整验收通过。
+
+### 代码实现
+
+- `backend/tests/load/scenarios.py`：OpenAI 兼容入口的受控负载驱动，支持 1/3/5 路并发、指定时长、1 秒采样，输出请求数、成功率、错误码、总延迟与 TTFT 的 p50/p95/p99/max 及逐秒快照；后端不可达或鉴权失败按错误记录，不伪造成功。
+- `backend/tests/load/test_scenarios.py`：以 `httpx.MockTransport` 验证分位数、汇总、请求形状、SSE TTFT 识别、OpenAI 错误码映射与多 worker 采集（6 passed）。
+- `README.md`：依赖、Compose/本地启动、关键配置、模型与权限、扩展连接、测试命令、备份恢复、前端许可与当前限制、故障处理。
+- `deploy/backup-restore.md`：数据库/文件卷/主密钥的备份与隔离恢复步骤、验证清单与风险。
+- `docs/capacity-report.md`、`docs/restore-report.md`：测量/演练方法、待填结果与已完成的替代验证。
+- `docs/frontend-changes.md`：记录 T13 无前端改动、T14 E2E 未创建的原因。
+
+### 自动验证
+
+在 `backend/`：
+
+- `uv run pytest tests/load -q`：6 passed
+- `uv run ruff check tests/load`：All checks passed
+- `pnpm --filter @vben/web-naive typecheck`：通过
+- `pnpm --filter @vben/web-naive build`：通过（10.72s，产物 `apps/langchat/dist` 未入库）
+- `uv run pytest -q`：251 passed，6 skipped，1 warning（技能包 zip 重名，与本任务无关）
+- `uv run ruff check app tests migrations`：All checks passed
+
+### 未完成项与原因
+
+- 未运行 1/3/5 路 × 10 分钟容量测量、未装载 20,000 分段、未并行索引：本机无运行中的 PostgreSQL/Redis/受控模型上游，且不得伪造数据。
+- 未执行真实备份/恢复演练：需要隔离卷与 Docker 业务栈；当前只有迁移/文件/凭据的自动化替代验证。
+- 未创建/运行 `frontend/tests/e2e/phase1.spec.ts`、`frontend/playwright.config.ts`：无运行中的真实后端/数据库，且超出本轮允许的最小前端改动范围；前端 typecheck/build 已通过。
+- 未采集 CPU/RAM/磁盘/数据库索引大小：负载驱动是客户端工具，需配合 `docker stats` 与真实环境。
+
 ## 下一步
 
-T14 / M8：整体验收、资源与交付。按 `docs/06-implementation-tasks.md` 补齐关键页面 E2E、受控负载与 20,000 分段索引、worker/Redis/API 恢复演练、备份恢复、README 与最终报告；外部服务仍无凭据时在矩阵中保持“待联调”，不得标记为完全验收通过。
+1. 在具备 PostgreSQL/Redis 的环境启动默认 Compose，按 `docs/capacity-report.md` 跑 1/3/5 路与 20,000 分段，填回真实数字；未达标时调整目标而非硬写通过。
+2. 按 `deploy/backup-restore.md` 在隔离卷完成恢复演练并填写 `docs/restore-report.md`。
+3. 补充 Playwright 配置与一期 E2E（登录/角色、Agent 调试、文档索引、技能/MCP、问数、市场/密钥/监控），并运行前端 typecheck/build。
+4. 有真实凭据时按 `docs/integration-matrix.md` 逐项跑 `external_service` 测试，更新“真实联调”列。
+5. 全部证据齐全后更新 README/进度表并给出最终验收报告。
 
