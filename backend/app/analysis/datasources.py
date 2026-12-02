@@ -1,9 +1,9 @@
 """Datasource CRUD, connection testing, introspection and the semantic catalog.
 
 Passwords live only in the encrypted ``credentials`` table (purpose ``datasource:<id>``) and
-are never returned by the API. Execution support is deliberately narrow: PostgreSQL is the
-phase-one production driver; MySQL, Oracle and SQL Server are accepted as configuration but
-report ``ANALYSIS_DRIVER_UNSUPPORTED`` when a connection is attempted.
+are never returned by the API. PostgreSQL, MySQL, Oracle, SQL Server and SQLite are accepted;
+an unsupported type (for example MongoDB) fails closed with
+``ANALYSIS_DRIVER_UNSUPPORTED`` rather than being silently downgraded.
 """
 
 from __future__ import annotations
@@ -43,7 +43,9 @@ _ROW_FIELDS = (
 def _normalize_db_type(value: str | None) -> str:
     db_type = (value or '').strip().upper()
     if db_type not in DATASOURCE_TYPES:
-        raise PlatformError('COMMON_400', f'不支持的数据源类型：{value or ""}', 400)
+        raise PlatformError(
+            'ANALYSIS_DRIVER_UNSUPPORTED', f'暂不支持的数据源类型：{value or ""}', 400,
+        )
     return db_type
 
 

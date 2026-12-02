@@ -23,7 +23,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.analysis.drivers import ConnectionSpec, build_url, ensure_supported
+from app.analysis.drivers import (
+    ConnectionSpec,
+    build_url,
+    ensure_driver_installed,
+    ensure_supported,
+)
 from app.analysis.sql_policy import validate_readonly_sql
 from app.api.errors import PlatformError
 from app.settings import Settings
@@ -107,7 +112,8 @@ class SqlExecutor:
         self.engine_factory = engine_factory or self._default_engine
 
     def _default_engine(self, spec: ConnectionSpec) -> AsyncEngine:
-        ensure_supported(spec.db_type)
+        db_type = ensure_supported(spec.db_type)
+        ensure_driver_installed(db_type)
         url = build_url(spec, connect_timeout=self.settings.analysis_connect_timeout_seconds)
         return create_async_engine(url, poolclass=NullPool)
 
@@ -150,10 +156,23 @@ class SqlExecutor:
 
     async def _readonly(self, connection, spec: ConnectionSpec) -> None:
         db_type = (spec.db_type or '').upper()
+        millis = int(self.settings.analysis_query_timeout_seconds * 1000)
         if db_type == 'POSTGRESQL':
             await connection.execute(sa.text('SET TRANSACTION READ ONLY'))
-            millis = int(self.settings.analysis_query_timeout_seconds * 1000)
             await connection.execute(sa.text(f'SET LOCAL statement_timeout = {millis}'))
+        elif db_type == 'MYSQL':
+            # MySQL has no per-statement read-only mode for all statements; the session
+            # read-only flag plus the AST policy keep writes out.
+            await connection.execute(sa.text('SET SESSION TRANSACTION READ ONLY'))
+            await connection.execute(sa.text(f'SET SESSION MAX_EXECUTION_TIME = {millis}'))
+        elif db_type == 'ORACLE':
+            await connection.execute(sa.text('SET TRANSACTION READ ONLY'))
+            # Oracle has no session-level statement timeout; the client-side asyncio
+            # timeout in execute() is the bound for a runaway query.
+        elif db_type == 'SQLSERVER':
+            # SQL Server has no read-only transaction mode; the AST policy is the primary
+            # guard and a read-only login is recommended in deploy/optional-services.md.
+            await connection.execute(sa.text(f'SET LOCK_TIMEOUT {millis}'))
         elif db_type == 'SQLITE':
             await connection.execute(sa.text('PRAGMA query_only = ON'))
 

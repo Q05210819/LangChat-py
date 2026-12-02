@@ -1,10 +1,10 @@
 # LangChat Python 实施进度
 
-更新时间：2026-12-01
+更新时间：2026-12-02
 
 ## 当前状态
 
-- 当前任务：T12 / M6 Agent 市场与可观测隐私（代码与自动验证完成），下一项 T13 / M7 外部连接与集成矩阵
+- 当前任务：T13 / M7 外部连接与集成矩阵（代码与自动验证完成），下一项 T14 / M8 整体验收、资源与交付
 - 上游固定提交：`2a6285a6b8c51d51cdc599771bb667a30bc03f5c`
 - 版本控制：本目录已 `git init`（main），基线已提交，之后每任务一份本地提交；未推送
 
@@ -398,7 +398,39 @@
 - 未接真实模型服务，Token 与延迟为受控上游数据；计费金额仅验证 TOKEN 场景与未知 usage 语义，TIMES 计价有单元级实现但未纳入本任务集成断言。
 - 未验证跨时区部署下“本地日”趋势分桶；当前以服务进程本地时区切日，待部署配置确认。
 
+## T13 / M7：外部连接与集成矩阵
+
+状态：代码实现与受控上游自动验证完成；真实 Milvus/S3/Docling/LibreOffice/MySQL/Oracle/SQL Server 联调待配置。逐项三栏状态见 `docs/integration-matrix.md`，启用步骤见 `deploy/optional-services.md`。
+
+### 代码实现
+
+- `app/models/adapters.py`：显式 `ProviderProfile` 矩阵（OpenAI/OPENAI_COMPATIBLE/DeepSeek/DashScope/智谱/火山/MiniMax/Ollama/Gemini），各自声明默认端点、协议、embedding 能力、是否支持流式 usage 与是否需要 API Key。未知供应商 `MODEL_PROVIDER_UNSUPPORTED`（400），`OPENAI_COMPATIBLE` 缺 `base_url` 为 `MODEL_CONFIG_INVALID`（400），绝不回退到其他供应商。DeepSeek/MiniMax 在发请求前拒绝 embedding；Ollama 不要求 Key 且不自动拉模型；Gemini 实现原生 `v1beta`（`contents/parts`、`x-goog-api-key`、SSE、`batchEmbedContents`、内容拦截 `MODEL_CONTENT_BLOCKED`）。
+- `app/knowledge/milvus.py` + `app/knowledge/vectorstore.py`：Milvus REST v2 向量存储（无 SDK），按索引代际建集合（维度 + COSINE + AUTOINDEX），检索按 `knowledge_id` 过滤后回 SQL 校验启用状态与 `content_revision`；`LANGCHAT_VECTOR_BACKEND=PGVECTOR|MILVUS`，未知值失败。
+- `app/files/s3.py` + `app/files/factory.py`：标准库 SigV4 签名、路径/虚拟主机风格、写入/分块读取/存在/删除与错误映射；`LANGCHAT_FILE_STORAGE=LOCAL|S3`，S3 配置不完整时 `FILE_STORAGE_NOT_CONFIGURED`（503），不回退本地卷。`LocalStorage` 增加 `platform='LOCAL'`，文件记录按实际后端写入平台字段。
+- `app/knowledge/docling.py`：`BUILTIN|DOCLING|AUTO` 解析；Docling HTTP `/v1/convert/file`、`X-Api-Key`、`md_content` 分块；`AUTO` 仅在未配置/不可达/超时时回退并写 `DOCLING_FALLBACK:` warning，认证/限流/格式/空文档不回退；远程对象按原文件名落地临时目录；旧版 `.doc/.xls/.ppt` 经 LibreOffice 命令转换，未配置为 `DOC_CONVERTER_UNAVAILABLE`（503）。
+- `app/analysis/{drivers,executor,datasources}.py`：`POSTGRESQL/MYSQL/ORACLE/SQLSERVER/SQLITE` 的 URL 构建与方言只读守卫；MySQL/Oracle/SQL Server 驱动按需安装，缺失时 `ANALYSIS_DRIVER_UNAVAILABLE`（503），未知类型 `ANALYSIS_DRIVER_UNSUPPORTED`（400）。
+- `app/settings.py`、`backend/pyproject.toml`（新增 `external_service` 标记）、根与 backend `.env.example`（新增全部可选连接配置，默认全部注释/本地）。
+- 文档：`docs/integration-matrix.md`（逐项实现/自动验证/真实联调）、`deploy/optional-services.md`（Milvus/S3/Docling/LibreOffice/驱动启用步骤与待联调条件）。
+
+### 自动验证
+
+在 `backend/`：
+
+- `uv run pytest tests/connectors -q`：80 passed，6 skipped
+- `uv run pytest -q`：245 passed，6 skipped，1 warning（技能包 zip 重名，与本任务无关）
+- `uv run ruff check app tests migrations`：All checks passed
+- 覆盖断言：各供应商默认端点/鉴权/`stream_options`/embedding 能力；DeepSeek/MiniMax embedding 提前拒绝；Ollama 无 Key 不带 `Authorization`；Gemini 请求体、SSE、finish reason、拦截错误；未知供应商与 `AZURE_OPENAI` 失败。Milvus 建集合/加载/插入/过滤/水合/维度不一致/HTTP 与逻辑错误/超时/未配置。S3 SigV4 已知答案、写读存删、空文件/超限、认证/限流/超时/缺失、工厂默认与缺项。Docling 三模式、回退边界、空文档、旧 Office argv/输出/超时/缺命令、远程落地清理。数据库 URL/缺驱动/方言只读守卫/SQL 策略/未知类型。
+- 6 个跳过项为 `tests/connectors/test_real_services.py` 的 `external_service` 测试，未设置环境变量时以中文原因跳过，不冒充通过。
+
+### 待真实联调
+
+- 未连接真实 Milvus、S3/MinIO、Docling、LibreOffice、MySQL、Oracle、SQL Server；对应 `external_service` 测试需按 `docs/integration-matrix.md` 的环境变量启用后运行。
+- 未用真实供应商 Key 发起模型/embedding 请求；协议形状与错误映射由受控上游覆盖，真实限流、配额与模型差异待联调。
+- 未在 PostgreSQL 上实测问数驱动与只读会话；当前 PostgreSQL 路径仍为默认依赖 + 离线/契约验证。
+- 未在浏览器验证 S3 预览、Docling 解析进度或 Milvus 检索页面；接口契约与权限流程由测试覆盖。
+- 可选服务未加入默认 `compose.yaml`，也未在本机 Docker 启动验证 `deploy/optional-services.md` 中的示例命令。
+
 ## 下一步
 
-T13 / M7：外部连接与集成矩阵。按 `docs/06-implementation-tasks.md` 推进知识库 Milvus、文件 S3、Docling 解析等可选连接器，输出 `docs/integration-matrix.md` 与 `deploy/optional-services.md`，并保持“需要外部服务的能力记为待联调、不伪造通过”的约束。
+T14 / M8：整体验收、资源与交付。按 `docs/06-implementation-tasks.md` 补齐关键页面 E2E、受控负载与 20,000 分段索引、worker/Redis/API 恢复演练、备份恢复、README 与最终报告；外部服务仍无凭据时在矩阵中保持“待联调”，不得标记为完全验收通过。
 

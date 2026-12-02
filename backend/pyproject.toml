@@ -36,6 +36,9 @@ testpaths = ["tests"]
 pythonpath = ["."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "external_service: requires a real external service; skipped with a reason when its test environment variables are unset",
+]
 
 [tool.ruff]
 target-version = "py312"

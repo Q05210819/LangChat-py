@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -45,6 +46,25 @@ class Settings(BaseSettings):
     jobs_inline_worker: bool = True
     celery_enabled: bool = False
     index_embed_batch_size: int = Field(default=16, gt=0, le=256)
+    vector_backend: Literal['PGVECTOR', 'MILVUS'] = 'PGVECTOR'
+    milvus_uri: str = ''
+    milvus_token: SecretStr | None = None
+    milvus_timeout_seconds: float = Field(default=10, gt=0, le=120)
+    file_storage: Literal['LOCAL', 'S3'] = 'LOCAL'
+    s3_endpoint: str = ''
+    s3_region: str = 'us-east-1'
+    s3_bucket: str = ''
+    s3_access_key: SecretStr | None = None
+    s3_secret_key: SecretStr | None = None
+    s3_prefix: str = ''
+    s3_force_path_style: bool = True
+    s3_timeout_seconds: float = Field(default=30, gt=0, le=300)
+    document_parser: Literal['BUILTIN', 'DOCLING', 'AUTO'] = 'BUILTIN'
+    docling_url: str = ''
+    docling_api_key: SecretStr | None = None
+    docling_timeout_seconds: float = Field(default=120, gt=0, le=1800)
+    office_converter_command: str = ''
+    office_conversion_timeout_seconds: float = Field(default=120, gt=0, le=1800)
     skill_archive_max_bytes: int = Field(default=20 * 1024 * 1024, gt=0)
     skill_unpacked_max_bytes: int = Field(default=100 * 1024 * 1024, gt=0)
     skill_max_files: int = Field(default=1000, gt=0)

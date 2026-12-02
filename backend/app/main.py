@@ -21,9 +21,9 @@ from app.api.errors import (
 from app.api.openai import router as openai_router
 from app.auth.router import router as auth_router
 from app.db import Database
+from app.files.factory import create_storage
 from app.files.router import router as files_router
 from app.files.service import FileService
-from app.files.storage import LocalStorage
 from app.jobs.dispatch import JobDispatcher
 from app.knowledge.router import aigc_router as knowledge_aigc_router
 from app.knowledge.router import core_router as knowledge_core_router
@@ -91,7 +91,7 @@ def create_app(settings: Settings) -> FastAPI:
 
     app = FastAPI(title="LangChat Python", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
-    app.state.file_service = FileService(settings, LocalStorage(settings.file_root))
+    app.state.file_service = FileService(settings, create_storage(settings))
     app.add_middleware(RequestTraceMiddleware)
     install_error_handlers(app)
     app.include_router(auth_router)

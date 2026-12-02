@@ -371,15 +371,25 @@ async def test_structure_roundtrip_catalog_and_validation(analysis_app):
     assert catalog == []
 
 
-async def test_connection_test_reports_unsupported_driver_honestly(analysis_app):
+async def test_connection_test_reports_missing_driver_honestly(analysis_app, monkeypatch):
     client, _, _ = analysis_app
     admin = await login(client, 'admin')
+    monkeypatch.setattr(
+        'app.analysis.drivers.importlib.util.find_spec', lambda name: None,
+    )
     response = await client.post('/api/v1/datasources/test', headers=admin, json={
         'dbType': 'MYSQL', 'host': '127.0.0.1', 'port': 3306,
         'databaseName': 'demo', 'username': 'readonly', 'password': 'secret',
     })
-    assert response.status_code == 400
-    assert response.json()['code'] == 'ANALYSIS_DRIVER_UNSUPPORTED'
+    assert response.status_code == 503
+    assert response.json()['code'] == 'ANALYSIS_DRIVER_UNAVAILABLE'
+
+    unsupported = await client.post('/api/v1/datasources/test', headers=admin, json={
+        'dbType': 'MONGODB', 'host': '127.0.0.1', 'databaseName': 'demo',
+        'username': 'readonly', 'password': 'secret',
+    })
+    assert unsupported.status_code == 400
+    assert unsupported.json()['code'] == 'ANALYSIS_DRIVER_UNSUPPORTED'
 
 
 async def test_analysis_stream_queries_real_data_and_emits_table_and_chart(analysis_app):

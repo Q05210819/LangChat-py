@@ -172,7 +172,7 @@ async def test_abnormal_disconnect_without_finish_is_an_error():
 async def test_unimplemented_provider_fails_closed_without_switching_provider():
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(500))) as client:
         with pytest.raises(PlatformError) as error:
-            create_adapter(config(provider='GEMINI'), client)
+            create_adapter(config(provider='AZURE_OPENAI'), client)
     assert error.value.code == 'MODEL_PROVIDER_UNSUPPORTED'
 
 

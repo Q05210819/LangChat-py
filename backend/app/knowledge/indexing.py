@@ -33,7 +33,7 @@ from app.knowledge.entities import (
     KnowledgeDocument,
     KnowledgeSegment,
 )
-from app.knowledge.pgvector import VectorStore
+from app.knowledge.vectorstore import create_vector_store
 from app.models.adapters import ModelAdapter
 from app.models.entities import Model
 from app.models.service import ModelService, parse_config
@@ -43,6 +43,8 @@ JOB_KIND = 'knowledge.index'
 RETRYABLE_CODES = frozenset({
     'MODEL_TIMEOUT', 'MODEL_RATE_LIMITED', 'MODEL_UPSTREAM_UNAVAILABLE',
     'MODEL_UPSTREAM_ERROR', 'INDEX_SEGMENTS_CHANGED',
+    'KNOWLEDGE_VECTOR_TIMEOUT', 'KNOWLEDGE_VECTOR_RATE_LIMITED',
+    'KNOWLEDGE_VECTOR_UNAVAILABLE', 'KNOWLEDGE_VECTOR_UPSTREAM_ERROR',
 })
 
 
@@ -267,7 +269,7 @@ class IndexingService:
         ))
         expected = {segment.id: segment.content_revision for segment in segments}
 
-        store = VectorStore(db, generation)
+        store = create_vector_store(self.settings, db, generation)
         await store.clear()
         batch_size = self.settings.index_embed_batch_size
         for start in range(0, len(segments), batch_size):

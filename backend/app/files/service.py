@@ -14,6 +14,7 @@ from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize, register_resource
 from app.auth.principal import Principal
 from app.files.entities import StoredFile
+from app.files.s3 import S3Storage
 from app.files.schemas import FileDTO
 from app.files.storage import LocalStorage, file_ext, safe_filename
 from app.settings import Settings
@@ -38,7 +39,7 @@ class FileRef:
 
 
 class FileService:
-    def __init__(self, settings: Settings, storage: LocalStorage):
+    def __init__(self, settings: Settings, storage: LocalStorage | S3Storage):
         self.settings = settings
         self.storage = storage
 
@@ -139,7 +140,7 @@ class FileService:
             size=size,
             sha256=sha256,
             ext=file_ext(original),
-            platform='LOCAL',
+            platform=self.storage.platform,
         )
         db.add(row)
         try:

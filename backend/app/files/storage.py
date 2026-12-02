@@ -29,6 +29,8 @@ def file_ext(filename: str) -> str:
 class LocalStorage:
     """Local volume storage. Callers never supply an object key or a path."""
 
+    platform = 'LOCAL'
+
     def __init__(self, root: Path):
         self.root = Path(root).expanduser().resolve()
 

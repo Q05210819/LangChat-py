@@ -17,7 +17,7 @@ from app.api.errors import PlatformError
 from app.auth.policy import ResourceRef, authorize
 from app.auth.principal import Principal
 from app.knowledge.entities import IndexGeneration, KnowledgeBase
-from app.knowledge.pgvector import VectorStore
+from app.knowledge.vectorstore import create_vector_store
 from app.models.entities import Model
 from app.models.service import ModelService
 from app.settings import Settings
@@ -166,9 +166,9 @@ class RetrievalService:
         for generation in generations:
             if generation.dimension != len(vector):
                 continue
-            for item in await VectorStore(db, generation).search(
-                vector, [knowledge.id], max(1, limit),
-            ):
+            for item in await create_vector_store(
+                self.settings, db, generation,
+            ).search(vector, [knowledge.id], max(1, limit)):
                 # A non-positive cosine means no shared direction; it is not a hit even
                 # when the configured threshold is 0.0.
                 if item.score <= threshold:

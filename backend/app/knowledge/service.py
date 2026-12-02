@@ -10,7 +10,6 @@ documents ``pending`` instead of pretending embeddings exist.
 
 from __future__ import annotations
 
-import asyncio
 import json
 
 from sqlalchemy import delete, func, select
@@ -21,10 +20,12 @@ from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize
 from app.auth.principal import Principal
 from app.files.entities import StoredFile
+from app.files.s3 import S3Storage
 from app.files.storage import LocalStorage
+from app.knowledge.docling import parse_stored_document
 from app.knowledge.entities import KnowledgeBase, KnowledgeDocument, KnowledgeSegment
 from app.knowledge.indexing import enqueue_index
-from app.knowledge.parsers import ParsedDocument, ParseOptions, parse_content, parse_document
+from app.knowledge.parsers import ParsedDocument, ParseOptions, parse_content
 from app.knowledge.schemas import (
     DocumentDTO,
     DocumentInput,
@@ -63,7 +64,7 @@ def _config_text(value) -> str:
 
 
 class KnowledgeService:
-    def __init__(self, settings: Settings, storage: LocalStorage):
+    def __init__(self, settings: Settings, storage: LocalStorage | S3Storage):
         self.settings = settings
         self.storage = storage
 
@@ -308,8 +309,13 @@ class KnowledgeService:
             stored = await db.get(StoredFile, doc.oss_id)
             if stored is None or stored.revoked_at is not None:
                 raise PlatformError('DOC_PARSE_FAILED', '文档文件不存在')
-            path = self.storage.path_for(stored.object_key)
-            return await asyncio.to_thread(parse_document, path, options)
+            return await parse_stored_document(
+                self.settings,
+                self.storage,
+                object_key=stored.object_key,
+                filename=stored.original_filename or doc.name,
+                options=options,
+            )
         if doc.content and doc.content.strip():
             return parse_content(doc.content, title=doc.name)
         raise PlatformError('DOC_PARSE_FAILED', '文档没有可解析的内容')

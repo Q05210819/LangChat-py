@@ -133,8 +133,9 @@ async def test_query_error_is_mapped_without_leaking_details(demo_db):
 
 
 async def test_unsupported_driver_fails_honestly():
+    # MySQL is a supported T13 dialect; an actual unsupported type must fail closed.
     with pytest.raises(PlatformError) as info:
-        await executor().test_connection(ConnectionSpec(db_type='MYSQL', host='db'))
+        await executor().test_connection(ConnectionSpec(db_type='MONGODB', host='db'))
     assert info.value.code == 'ANALYSIS_DRIVER_UNSUPPORTED'
 
 
