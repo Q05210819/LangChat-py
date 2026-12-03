@@ -32,6 +32,7 @@ from app.files.router import router as files_router
 from app.files.service import FileService
 from app.governance.alerts import COST_ALERT_JOB_KIND, CostAlertEvaluateJobHandler
 from app.governance.cleanup import RETENTION_JOB_KIND, RetentionCleanupJobHandler
+from app.governance.content import ContentSafetyService
 from app.governance.router import router as governance_router
 from app.jobs.dispatch import JobDispatcher
 from app.knowledge.indexing import JOB_KIND as INDEX_JOB_KIND
@@ -56,6 +57,8 @@ from app.skills.router import router as skills_router
 from app.workflows.execution import JOB_KIND as RUN_JOB_KIND
 from app.workflows.execution import RunExecuteHandler, WorkflowRunService
 from app.workflows.router import router as workflows_router
+from app.workspace.router import router as workspace_router
+from app.workspace.service import WorkspaceService
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +108,10 @@ def create_app(settings: Settings) -> FastAPI:
             semantics=app.state.semantic_service,
         )
         app.state.mcp_service = McpService()
+        app.state.workspace_service = WorkspaceService(
+            settings, app.state.file_service,
+            ContentSafetyService(settings, database),
+        )
         app.state.job_dispatcher = JobDispatcher(settings, database)
         dispatcher = app.state.job_dispatcher
         # Late-bound client factory: tests (and operators) may replace
@@ -167,6 +174,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(department_ext_router)
     app.include_router(departments_router)
     app.include_router(files_router)
+    app.include_router(workspace_router)
     app.include_router(models_router)
     app.include_router(agents_router)
     app.include_router(runtime_router)
