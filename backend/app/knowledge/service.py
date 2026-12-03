@@ -22,17 +22,38 @@ from app.auth.principal import Principal
 from app.files.entities import StoredFile
 from app.files.s3 import S3Storage
 from app.files.storage import LocalStorage
-from app.knowledge.docling import parse_stored_document
+from app.jobs.entities import Job
 from app.knowledge.entities import KnowledgeBase, KnowledgeDocument, KnowledgeSegment
+from app.knowledge.hybrid import (
+    delete_document_search,
+    delete_knowledge_search,
+    sync_document_search,
+)
 from app.knowledge.indexing import enqueue_index
-from app.knowledge.parsers import ParsedDocument, ParseOptions, parse_content
+from app.knowledge.ingest import (
+    REPARSE_JOB_KIND,
+    PARSER_PROFILES,
+    IngestProfile,
+    ParseOutcome,
+    chunk_options,
+    desired_fingerprint,
+    parse_with_profile,
+    read_profile,
+    write_ingest_settings,
+)
+from app.knowledge.ocr import OCR_PROFILES
+from app.knowledge.parsers import ParseOptions
+from app.knowledge.retrieval_config import as_dto, parse_config, serialize
 from app.knowledge.schemas import (
     DocumentDTO,
     DocumentInput,
     IndexInput,
+    JobDTO,
     KnowledgeDTO,
     KnowledgeInput,
     PreviewInput,
+    ReparseInput,
+    RetrievalConfigInput,
     SegmentDTO,
     SegmentInput,
 )
@@ -41,6 +62,25 @@ from app.settings import Settings
 
 VISIBILITIES = frozenset({'PRIVATE', 'ORG'})
 EMBED_STATUSES = ('pending', 'running', 'completed', 'failed')
+# Job kinds that hang off a document; anything else has no parent to authorize against.
+_JOB_PARENT_KEYS = {
+    'knowledge.reparse': 'documentId',
+    'knowledge.index': 'documentId',
+}
+
+
+def _job_document_id(job: Job) -> str | None:
+    key = _JOB_PARENT_KEYS.get(job.kind)
+    if key is None:
+        return None
+    try:
+        payload = json.loads(job.payload or '{}')
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    value = payload.get(key)
+    return str(value) if value else None
 
 
 def _user(principal: Principal) -> str:
@@ -164,6 +204,9 @@ class KnowledgeService:
 
     async def delete(self, db: AsyncSession, principal: Principal, knowledge_id: str) -> bool:
         row = await self.load_owned(db, principal, knowledge_id)
+        # SQLite does not run FK cascades for these explicit bulk deletes, so the keyword
+        # mirror is removed here rather than left pointing at missing segments.
+        await delete_knowledge_search(db, row.id)
         await db.execute(delete(KnowledgeSegment).where(
             KnowledgeSegment.knowledge_id == row.id,
         ))
@@ -173,6 +216,140 @@ class KnowledgeService:
         await db.delete(row)
         await db.flush()
         return True
+
+    # -- retrieval configuration -----------------------------------------------------
+
+    async def retrieval_config(
+        self, db: AsyncSession, principal: Principal, knowledge_id: str,
+    ) -> dict:
+        row = await self.load_visible(db, principal, knowledge_id)
+        return as_dto(parse_config(
+            row.retrieval_config_json,
+            default_top_k=row.max_results or 5,
+            default_rrf_k=self.settings.retrieval_rrf_k,
+        ))
+
+    async def update_retrieval_config(
+        self, db: AsyncSession, principal: Principal, knowledge_id: str,
+        body: RetrievalConfigInput,
+    ) -> dict:
+        row = await self.load_owned(db, principal, knowledge_id)
+        raw = json.dumps({
+            'profile': body.profile,
+            'topK': body.top_k,
+            'rrfK': body.rrf_k,
+            'reranker': {
+                'mode': body.reranker.mode,
+                'modelId': body.reranker.model_id,
+            },
+        }, ensure_ascii=False)
+        config = parse_config(
+            raw,
+            default_top_k=row.max_results or 5,
+            default_rrf_k=self.settings.retrieval_rrf_k,
+        )
+        row.retrieval_config_json = serialize(config)
+        row.updater = principal.subject_id
+        await db.flush()
+        return as_dto(config)
+
+    # -- reparse and job status ------------------------------------------------------
+
+    async def request_reparse(
+        self, db: AsyncSession, principal: Principal, knowledge_id: str | None,
+        doc_id: str, body: ReparseInput,
+    ) -> dict:
+        """Queue ``knowledge.reparse``; parsing happens in the job, never inline."""
+        row = await self._doc(db, principal, knowledge_id, doc_id, write=True)
+        current = read_profile(row.ingestion_config, self.settings)
+        parser = (body.parser_profile or current.parser_profile or '').strip().upper()
+        if parser not in PARSER_PROFILES:
+            raise PlatformError(
+                'DOC_PARSER_UNSUPPORTED', f'不支持的文档解析配置：{parser}', 400,
+            )
+        ocr = (body.ocr_profile or current.ocr_profile or '').strip().upper()
+        if ocr not in OCR_PROFILES:
+            raise PlatformError(
+                'DOC_OCR_PROFILE_UNSUPPORTED', f'不支持的 OCR 配置：{ocr}', 400,
+            )
+        self._require_ocr_config(ocr)
+        profile = IngestProfile(parser_profile=parser, ocr_profile=ocr)
+        row.ingestion_config = write_ingest_settings(row.ingestion_config, profile)
+        knowledge = await db.get(KnowledgeBase, row.knowledge_id)
+        if knowledge is None:
+            raise PlatformError('COMMON_404', '知识库不存在', 404)
+        desired = await desired_fingerprint(db, self.settings, row, knowledge)
+        row.parser_fingerprint = desired
+        row.updater = principal.subject_id
+        job = Job(
+            organization_id=principal.organization_id,
+            kind=REPARSE_JOB_KIND,
+            status='queued',
+            payload=json.dumps(
+                {'documentId': row.id, 'fingerprint': desired, 'force': True},
+                ensure_ascii=False,
+            ),
+            attempt=0,
+            max_attempts=3,
+            available_at=now_ms(),
+            progress=0,
+            creator=principal.subject_id,
+            updater=principal.subject_id,
+        )
+        db.add(job)
+        await db.flush()
+        return {'jobId': job.id, 'status': 'queued'}
+
+    def _require_ocr_config(self, ocr: str) -> None:
+        if ocr == 'PADDLEOCR_V1' and not (self.settings.ocr_url or '').strip():
+            raise PlatformError(
+                'DOC_OCR_NOT_CONFIGURED', '未配置 OCR 服务地址，无法使用 PADDLEOCR_V1', 503,
+            )
+        if ocr == 'REMOTE_OCR_V1' and not (self.settings.remote_ocr_url or '').strip():
+            raise PlatformError(
+                'DOC_OCR_NOT_CONFIGURED', '未配置远程 OCR 服务地址，无法使用 REMOTE_OCR_V1', 503,
+            )
+
+    async def get_job(
+        self, db: AsyncSession, principal: Principal, job_id: str,
+    ) -> JobDTO:
+        """Resolve a job's parent document/knowledge and authorize read on it.
+
+        The job's own ``organization_id`` is never sufficient: a caller must be able to
+        read the knowledge base the job belongs to. Unknown kinds, missing parents and
+        denied access are all hidden behind the same 404.
+        """
+        job = await db.scalar(select(Job).where(
+            Job.id == job_id,
+            Job.organization_id == principal.organization_id,
+        ))
+        document_id = _job_document_id(job) if job is not None else None
+        if job is None or document_id is None:
+            raise PlatformError('COMMON_404', '任务不存在', 404)
+        document = await db.scalar(select(KnowledgeDocument).where(
+            KnowledgeDocument.id == document_id,
+            KnowledgeDocument.organization_id == principal.organization_id,
+        ))
+        if document is None:
+            raise PlatformError('COMMON_404', '任务不存在', 404)
+        try:
+            await authorize(
+                db, principal, 'read',
+                ResourceRef('knowledge', document.knowledge_id),
+            )
+        except PlatformError:
+            raise PlatformError('COMMON_404', '任务不存在', 404) from None
+        return JobDTO(
+            id=job.id,
+            kind=job.kind,
+            status=job.status,
+            progress=job.progress or 0,
+            attempt=job.attempt or 0,
+            max_attempts=job.max_attempts or 1,
+            error=job.error,
+            create_time=job.create_time,
+            update_time=job.update_time,
+        )
 
     # -- documents -------------------------------------------------------------------
 
@@ -293,6 +470,7 @@ class KnowledgeService:
         doc_id: str,
     ) -> bool:
         row = await self._doc(db, principal, knowledge_id, doc_id, write=True)
+        await delete_document_search(db, row.id)
         await db.execute(delete(KnowledgeSegment).where(
             KnowledgeSegment.document_id == row.id,
         ))
@@ -304,20 +482,32 @@ class KnowledgeService:
 
     async def _parsed(
         self, db: AsyncSession, doc: KnowledgeDocument, options: ParseOptions,
-    ) -> ParsedDocument:
+    ) -> ParseOutcome:
+        """Parse using the document's stored parser/OCR profile (OCR only if no text)."""
+        profile = read_profile(doc.ingestion_config, self.settings)
         if doc.oss_id:
             stored = await db.get(StoredFile, doc.oss_id)
             if stored is None or stored.revoked_at is not None:
                 raise PlatformError('DOC_PARSE_FAILED', '文档文件不存在')
-            return await parse_stored_document(
+            return await parse_with_profile(
                 self.settings,
                 self.storage,
                 object_key=stored.object_key,
                 filename=stored.original_filename or doc.name,
+                content=None,
+                profile=profile,
                 options=options,
             )
         if doc.content and doc.content.strip():
-            return parse_content(doc.content, title=doc.name)
+            return await parse_with_profile(
+                self.settings,
+                self.storage,
+                object_key=None,
+                filename=doc.name,
+                content=doc.content,
+                profile=profile,
+                options=options,
+            )
         raise PlatformError('DOC_PARSE_FAILED', '文档没有可解析的内容')
 
     async def _selected_docs(
@@ -345,11 +535,13 @@ class KnowledgeService:
             doc.embed_start_time = now
             doc.embed_end_time = None
             try:
-                parsed = await self._parsed(db, doc, options)
+                outcome = await self._parsed(db, doc, options)
                 chunks = chunk_document(
-                    parsed, strategy=body.strategy,
+                    outcome.parsed, strategy=body.strategy,
                     chunk_size=body.chunk_size, overlap=body.overlap_size,
                 )
+                if not chunks:
+                    raise PlatformError('DOC_NO_TEXT', '文档不包含可索引的文本')
             except PlatformError as exc:
                 failed += 1
                 doc.embed_status = 'failed'
@@ -357,6 +549,9 @@ class KnowledgeService:
                 doc.indexing_status = 0
                 doc.segment_count = 0
                 doc.char_count = 0
+                # A failed parse must not leave a keyword mirror that recalls the old text.
+                doc.last_parsed_fingerprint = None
+                await delete_document_search(db, doc.id)
                 await db.execute(delete(KnowledgeSegment).where(
                     KnowledgeSegment.document_id == doc.id,
                 ))
@@ -367,12 +562,22 @@ class KnowledgeService:
             ))
             for position, chunk in enumerate(chunks):
                 db.add(self._make_segment(doc, principal, chunk, position))
+            doc.ingestion_config = write_ingest_settings(
+                doc.ingestion_config, outcome.profile,
+                chunk_size=body.chunk_size, overlap=body.overlap_size,
+                strategy=body.strategy,
+            )
+            desired = await desired_fingerprint(db, self.settings, doc, knowledge)
+            doc.parser_fingerprint = desired
+            doc.last_parsed_fingerprint = desired
             doc.embed_status = 'pending'
             doc.embed_error = None
             doc.indexing_status = 0
             doc.segment_count = len(chunks)
             doc.char_count = sum(len(chunk.text) for chunk in chunks)
             doc.updater = principal.subject_id
+            await db.flush()
+            await sync_document_search(db, doc.id)
             if knowledge.vector_model_id:
                 # Embedding is a durable, recoverable job; the row is created in this
                 # transaction and dispatched only after it commits.
@@ -433,7 +638,8 @@ class KnowledgeService:
         options = ParseOptions(chunk_size=body.chunk_size, overlap=body.overlap_size)
         previews = []
         for doc in docs:
-            parsed = await self._parsed(db, doc, options)
+            outcome = await self._parsed(db, doc, options)
+            parsed = outcome.parsed
             chunks = chunk_document(
                 parsed, strategy=body.strategy,
                 chunk_size=body.chunk_size, overlap=body.overlap_size,
@@ -446,6 +652,7 @@ class KnowledgeService:
                 'docsId': doc.id,
                 'title': parsed.title,
                 'parserName': parsed.parser_name,
+                'ocrEngine': outcome.ocr_engine,
                 'chunkCount': len(chunks),
                 'chunks': [
                     chunk.text for chunk in (
@@ -590,6 +797,8 @@ class KnowledgeService:
         if changed:
             await self._invalidate_document(db, row.document_id)
         await db.flush()
+        # Content or enabled state changed: the keyword mirror must match immediately.
+        await sync_document_search(db, row.document_id)
         return row
 
     async def set_segment_enabled(
@@ -600,6 +809,7 @@ class KnowledgeService:
         row.enabled = enabled
         row.updater = principal.subject_id
         await db.flush()
+        await sync_document_search(db, row.document_id)
         return True
 
     async def reindex_segment(
@@ -622,6 +832,7 @@ class KnowledgeService:
         await db.flush()
         await self._invalidate_document(db, document_id)
         await db.flush()
+        await sync_document_search(db, document_id)
         return True
 
     async def delete_segments(
@@ -644,4 +855,6 @@ class KnowledgeService:
         for document_id in document_ids:
             await self._invalidate_document(db, document_id)
         await db.flush()
+        for document_id in document_ids:
+            await sync_document_search(db, document_id)
         return True

@@ -4,9 +4,21 @@ Two prefixes mirror the frontend contract: ``/api/v1/aigc`` for the CRUD resourc
 ``/api/v1/core`` for parsing, indexing and segment operations.
 """
 
-from fastapi import APIRouter, File, Form, Query, Request, UploadFile
+from dataclasses import replace
+from typing import Annotated
 
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+
+from app.agents.api_keys import (
+    KEY_PREFIX,
+    AgentApiKeyService,
+    bound_agent_id,
+    definition_grants,
+)
+from app.agents.service import resolve_agent
 from app.api.errors import PlatformError, ok
+from app.auth import service as auth_service
+from app.auth.principal import Principal
 from app.auth.router import DB, Current
 from app.files.router import read_upload
 from app.files.service import UploadMetadata
@@ -16,6 +28,8 @@ from app.knowledge.schemas import (
     IndexInput,
     KnowledgeInput,
     PreviewInput,
+    ReparseInput,
+    RetrievalConfigInput,
     SegmentBatchInput,
     SegmentEnabledInput,
     SegmentInput,
@@ -24,6 +38,27 @@ from app.knowledge.service import KnowledgeService
 
 aigc_router = APIRouter(prefix='/api/v1/aigc', tags=['knowledge'])
 core_router = APIRouter(prefix='/api/v1/core', tags=['knowledge'])
+
+
+async def job_principal(request: Request, db: DB) -> Principal:
+    """Accept either a session header or an agent API key for job status lookups."""
+    header = request.headers.get('Authorization') or ''
+    raw = header.strip()
+    token = raw[7:].strip() if raw.lower().startswith('bearer ') else ''
+    if token.startswith(KEY_PREFIX):
+        principal = await AgentApiKeyService(
+            request.app.state.settings, request.app.state.database,
+        ).authenticate_agent_key(token)
+        agent_id = bound_agent_id(principal)
+        resolved = await resolve_agent(db, principal, agent_id)
+        return replace(principal, grants=definition_grants(agent_id, resolved.definition))
+    identity = await auth_service.authenticate(
+        db, header, request.app.state.settings,
+    )
+    return identity.principal
+
+
+JobCurrent = Annotated[Principal, Depends(job_principal, scope='function')]
 
 
 def service(request: Request) -> KnowledgeService:
@@ -263,3 +298,48 @@ async def delete_segments(
         db, current.principal, knowledge_id, body.segment_ids,
     )
     return ok(True)
+
+
+# -- retrieval configuration, reparse and job status ---------------------------------
+
+
+@aigc_router.get('/knowledge/{knowledge_id}/retrieval-config')
+@aigc_router.get('/knowledges/{knowledge_id}/retrieval-config')
+async def get_retrieval_config(
+    knowledge_id: str, db: DB, current: Current, request: Request,
+):
+    svc = service(request)
+    return ok(await svc.retrieval_config(db, current.principal, knowledge_id))
+
+
+@aigc_router.put('/knowledge/{knowledge_id}/retrieval-config')
+@aigc_router.put('/knowledges/{knowledge_id}/retrieval-config')
+async def update_retrieval_config(
+    knowledge_id: str, body: RetrievalConfigInput,
+    db: DB, current: Current, request: Request,
+):
+    svc = service(request)
+    return ok(await svc.update_retrieval_config(
+        db, current.principal, knowledge_id, body,
+    ))
+
+
+@aigc_router.post('/docs/{doc_id}/reparse')
+async def reparse_doc(
+    doc_id: str, body: ReparseInput, db: DB, current: Current, request: Request,
+    knowledge_id: str | None = Query(default=None, alias='knowledgeId'),
+):
+    result = await service(request).request_reparse(
+        db, current.principal, knowledge_id, doc_id, body,
+    )
+    # Delivery happens only after the transaction commits; the job row is the fact.
+    await db.commit()
+    await request.app.state.job_dispatcher.schedule([result['jobId']])
+    return ok(result)
+
+
+@aigc_router.get('/jobs/{job_id}')
+async def get_job(
+    job_id: str, db: DB, principal: JobCurrent, request: Request,
+):
+    return ok(await service(request).get_job(db, principal, job_id))

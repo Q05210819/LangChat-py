@@ -151,6 +151,29 @@ async def enqueue_index(
     return JobRef(job_id=job.id, generation_id=generation_id)
 
 
+def _internal_principal(document: KnowledgeDocument) -> Principal:
+    return Principal(
+        kind='USER',
+        subject_id=document.owner_id,
+        organization_id=document.organization_id,
+        user_id=document.owner_id,
+        permissions=frozenset(),
+    )
+
+
+async def enqueue_index_internal(db: AsyncSession, document_id: str) -> JobRef:
+    """Queue indexing on behalf of the document owner.
+
+    Job handlers have no user session, so the owner is the acting principal and the same
+    ``update`` authorization applies. Callers must never write ``active_generation_id``
+    directly; a parser/reparse job may only hand off to this function.
+    """
+    document = await db.get(KnowledgeDocument, document_id)
+    if document is None:
+        raise PlatformError('COMMON_404', '文档不存在', 404)
+    return await enqueue_index(db, _internal_principal(document), document.id)
+
+
 class IndexingService:
     def __init__(
         self, settings: Settings, database, adapter_factory=None, client_factory=None,

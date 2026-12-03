@@ -64,6 +64,25 @@ class Settings(BaseSettings):
     docling_url: str = ''
     docling_api_key: SecretStr | None = None
     docling_timeout_seconds: float = Field(default=120, gt=0, le=1800)
+    # M4 optional local parsing/OCR services. Empty means "not deployed": selecting one of
+    # these profiles then fails visibly instead of silently falling back to another engine.
+    local_docling_url: str = ''
+    local_docling_api_key: SecretStr | None = None
+    local_docling_timeout_seconds: float = Field(default=120, gt=0, le=1800)
+    mineru_url: str = ''
+    mineru_api_key: SecretStr | None = None
+    mineru_timeout_seconds: float = Field(default=120, gt=0, le=1800)
+    ocr_url: str = ''
+    ocr_api_key: SecretStr | None = None
+    ocr_timeout_seconds: float = Field(default=120, gt=0, le=1800)
+    remote_ocr_url: str = ''
+    remote_ocr_api_key: SecretStr | None = None
+    remote_ocr_timeout_seconds: float = Field(default=120, gt=0, le=1800)
+    reranker_url: str = ''
+    reranker_api_key: SecretStr | None = None
+    reranker_model_id: str = ''
+    reranker_timeout_seconds: float = Field(default=30, gt=0, le=300)
+    retrieval_rrf_k: int = Field(default=60, gt=0, le=100)
     office_converter_command: str = ''
     office_conversion_timeout_seconds: float = Field(default=120, gt=0, le=1800)
     skill_archive_max_bytes: int = Field(default=20 * 1024 * 1024, gt=0)

@@ -233,6 +233,34 @@ def _parse(path: Path) -> tuple[str, list[ParsedBlock]]:
     raise PlatformError('DOC_PARSE_UNSUPPORTED', f'不支持解析 {suffix or "未知"} 格式')
 
 
+def blocks_from_markdown(
+    markdown: str, options: ParseOptions | None = None,
+) -> list[ParsedBlock]:
+    """Split remote parser output into blank-line separated blocks under ``max_chars``.
+
+    Shared by the Docling/MinerU/OCR adapters so every remote engine produces the same
+    block shape and honours the same size limit.
+    """
+    options = options or ParseOptions()
+    blocks: list[ParsedBlock] = []
+    for number, part in enumerate(re.split(r'\n\s*\n', markdown), 1):
+        text = part.strip()
+        if text:
+            blocks.append(ParsedBlock(text, {'block': number}))
+    if options.max_chars > 0:
+        total = 0
+        trimmed: list[ParsedBlock] = []
+        for block in blocks:
+            if total >= options.max_chars:
+                break
+            remaining = options.max_chars - total
+            text = block.text[:remaining]
+            trimmed.append(ParsedBlock(text, block.source))
+            total += len(text)
+        blocks = trimmed
+    return blocks
+
+
 def parse_content(text: str, title: str = 'document') -> ParsedDocument:
     """Parse inline document content (documents stored as text rather than a file)."""
     blocks = _text_blocks(text)

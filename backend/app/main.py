@@ -30,6 +30,7 @@ from app.files.service import FileService
 from app.jobs.dispatch import JobDispatcher
 from app.knowledge.indexing import JOB_KIND as INDEX_JOB_KIND
 from app.knowledge.indexing import IndexJobHandler
+from app.knowledge.reparse import REPARSE_JOB_KIND, ReparseJobHandler
 from app.knowledge.router import aigc_router as knowledge_aigc_router
 from app.knowledge.router import core_router as knowledge_core_router
 from app.mcp.router import router as mcp_router
@@ -98,6 +99,14 @@ def create_app(settings: Settings) -> FastAPI:
             IndexJobHandler(
                 settings, database,
                 client_factory=lambda: dispatcher.client_factory(),
+            ),
+        )
+        dispatcher.registry.register(
+            REPARSE_JOB_KIND,
+            ReparseJobHandler(
+                settings, database, app.state.file_service.storage,
+                client_factory=lambda: dispatcher.client_factory(),
+                schedule=dispatcher.schedule,
             ),
         )
         dispatcher.registry.register(

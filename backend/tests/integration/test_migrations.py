@@ -32,7 +32,7 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0015_connectors'
+HEAD = '0016_knowledge_retrieval'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
@@ -143,7 +143,7 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'aigc_workflow_revision', 'aigc_workflow_template',
                              'aigc_workflow_template_revision', 'aigc_run_checkpoint_ref',
                              'aigc_openapi_connector', 'aigc_openapi_operation',
-                             'aigc_custom_tool', 'aigc_a2a_peer'}
+                             'aigc_custom_tool', 'aigc_a2a_peer', 'aigc_segment_search'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -225,6 +225,19 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'ON aigc_custom_tool (organization_id)',
         'CREATE INDEX ix_aigc_a2a_peer_organization_id ON aigc_a2a_peer (organization_id)',
         'ALTER TABLE aigc_skill_version ADD COLUMN actions_json TEXT',
+        'ALTER TABLE aigc_knowledge ADD COLUMN retrieval_config_json TEXT',
+        'ALTER TABLE aigc_docs ADD COLUMN parser_fingerprint VARCHAR(200)',
+        'ALTER TABLE aigc_docs ADD COLUMN last_parsed_fingerprint VARCHAR(200)',
+        'CREATE TABLE aigc_segment_search',
+        'CONSTRAINT aigc_segment_search_segment_id_key UNIQUE (segment_id)',
+        'CREATE INDEX ix_aigc_segment_search_segment_id '
+        'ON aigc_segment_search (segment_id)',
+        'CREATE INDEX ix_aigc_segment_search_knowledge_id '
+        'ON aigc_segment_search (knowledge_id)',
+        'CREATE INDEX ix_aigc_segment_search_document_id '
+        'ON aigc_segment_search (document_id)',
+        'CREATE INDEX ix_aigc_segment_search_tsv ON aigc_segment_search '
+        "USING GIN (to_tsvector('simple', search_text))",
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout
