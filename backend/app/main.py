@@ -22,6 +22,7 @@ from app.api.openai import router as openai_router
 from app.auth.departments import ext_router as department_ext_router
 from app.auth.departments import router as departments_router
 from app.auth.router import router as auth_router
+from app.connectors.router import router as connectors_router
 from app.db import Database
 from app.files.factory import create_storage
 from app.files.router import router as files_router
@@ -82,6 +83,7 @@ def create_app(settings: Settings) -> FastAPI:
             settings, database, app.state.run_service,
         )
         app.state.skill_service = app.state.run_service.skills
+        app.state.connector_service = app.state.run_service.connectors
         app.state.datasource_service = DatasourceService(settings)
         app.state.analysis_service = AnalysisService(
             settings, app.state.datasource_service,
@@ -127,6 +129,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(runtime_router)
     app.include_router(openai_router)
     app.include_router(skills_router)
+    app.include_router(connectors_router)
     app.include_router(mcp_router)
     app.include_router(knowledge_aigc_router)
     app.include_router(knowledge_core_router)

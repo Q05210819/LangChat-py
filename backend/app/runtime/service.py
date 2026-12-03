@@ -25,6 +25,7 @@ from app.api.sse import chunk_for_event
 from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize
 from app.auth.principal import Principal
+from app.connectors.service import ConnectorService
 from app.db import Database
 from app.knowledge.retrieval import RetrievalService
 from app.mcp.service import McpService
@@ -46,7 +47,7 @@ from app.settings import Settings
 from app.skills.service import SkillService
 from app.tools.mcp import McpManager
 from app.tools.registry import merge_registries
-from app.tools.skills import build_skill_registry
+from app.tools.skills import build_action_registry, build_skill_registry
 
 
 @dataclass
@@ -137,7 +138,8 @@ class RunService:
         self.database = database
         self.models = ModelService(settings)
         self.conversations = ConversationService(settings)
-        self.skills = SkillService(settings, database)
+        self.connectors = ConnectorService(settings, database)
+        self.skills = SkillService(settings, database, connectors=self.connectors)
         self.mcp = McpService()
         self.mcp_manager = McpManager(settings)
         self.admission = Admission(
@@ -205,7 +207,14 @@ class RunService:
             pairs = (
                 await self.skills.for_run(db, principal, skill_ids) if skill_ids else []
             )
-            registry = build_skill_registry(principal, self.skills, pairs) if pairs else None
+            registry = None
+            if pairs:
+                # Skill document tools and versioned connector actions are advertised
+                # together; collisions get a deterministic numeric suffix.
+                registry = merge_registries(
+                    build_skill_registry(principal, self.skills, pairs),
+                    build_action_registry(principal, self.connectors, pairs),
+                )
 
             mcp_ids = list(resolved.definition.get('mcpIds') or [])
             mcp_servers = (

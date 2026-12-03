@@ -1,6 +1,14 @@
-from pydantic import Field
+from typing import Any
+
+from pydantic import ConfigDict, Field
 
 from app.api.errors import PlatformDTO
+
+ACTION_NAME_PATTERN = r'^[A-Za-z_][A-Za-z0-9_-]{0,63}$'
+
+
+def _empty_object_schema() -> dict[str, Any]:
+    return {'type': 'object', 'properties': {}, 'additionalProperties': False}
 
 
 class SkillDTO(PlatformDTO):
@@ -38,3 +46,37 @@ class SkillInput(PlatformDTO):
 class SkillFileInput(PlatformDTO):
     path: str = Field(min_length=1, max_length=1000)
     content: str = ''
+
+
+class SkillActionInput(PlatformDTO):
+    """One versioned action; the key set is closed to the five documented fields."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    name: str = Field(min_length=1, max_length=64, pattern=ACTION_NAME_PATTERN)
+    description: str = Field(default='', max_length=4000)
+    input_schema: dict[str, Any] = Field(default_factory=_empty_object_schema)
+    tool_ref: str = Field(min_length=1, max_length=200)
+    approval_required: bool = False
+
+
+class SkillActionDTO(PlatformDTO):
+    name: str
+    description: str = ''
+    input_schema: dict[str, Any] = Field(default_factory=_empty_object_schema)
+    tool_ref: str
+    approval_required: bool = False
+
+
+class SkillVersionInput(PlatformDTO):
+    actions: list[SkillActionInput] = Field(default_factory=list, max_length=64)
+
+
+class SkillVersionDTO(PlatformDTO):
+    id: str
+    skill_id: str
+    version_no: int
+    entry_file: str = 'SKILL.md'
+    source: str = 'ZIP'
+    actions: list[SkillActionDTO] = []
+    create_time: int

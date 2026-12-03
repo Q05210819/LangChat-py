@@ -16,12 +16,26 @@ from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 
 from app.api.errors import PlatformError
+from app.auth.principal import Principal
 from app.knowledge.retrieval import KnowledgeHit, RetrievalRequest
 from app.models.types import ModelMessage, ModelRequest
 from app.runtime.context import RunContext
 from app.runtime.types import RunCancelled
 from app.settings import Settings
+from app.tools.registry import ToolRegistry
 from app.tools.types import ToolCall, ToolResult
+
+
+def tool_audit(
+    principal: Principal, tools: ToolRegistry | None, name: str, call_id: str,
+) -> dict[str, str]:
+    """Fields shared by ``tool.before``/``tool.executed`` for independent auditing."""
+    definition = tools.get(name) if tools is not None else None
+    return {
+        'call_id': call_id,
+        'principal_id': principal.user_id or principal.subject_id,
+        'tool_id': (definition.tool_id if definition is not None else None) or '',
+    }
 
 
 class GraphState(TypedDict, total=False):
@@ -176,11 +190,15 @@ def build_graph(settings: Settings, context: RunContext, cancel: asyncio.Event):
             arguments = str(function.get('arguments') or '')
             call_id = str(call.get('id') or '')
             request_id = uuid4().hex
+            # The call id, principal and backing resource are on both events so an
+            # operation-level approval can be audited independently of the tool name.
+            audit = tool_audit(context.principal, context.tools, name, call_id)
             writer({'kind': 'tool', 'event': 'tool.before', 'payload': {
                 'arguments': arguments,
                 'request_id': request_id,
                 'status': 'running',
                 'tool_name': name,
+                **audit,
             }})
             if context.tools is None:
                 result = ToolResult(call_id, 'failed', '工具未启用')
@@ -196,6 +214,7 @@ def build_graph(settings: Settings, context: RunContext, cancel: asyncio.Event):
                 'result': result.content,
                 'status': result.status,
                 'tool_name': name,
+                **audit,
             }})
             extra += (ModelMessage('tool', result.content, tool_call_id=call_id),)
         return {

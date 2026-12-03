@@ -71,6 +71,11 @@ class Settings(BaseSettings):
     skill_max_files: int = Field(default=1000, gt=0)
     skill_workspace_root: Path | None = None
     tool_result_max_chars: int = Field(default=200_000, gt=0)
+    # M3 connector safety limits. Response bodies are capped before they reach the model,
+    # and the default timeout applies when a connector row has none.
+    connector_timeout_seconds: float = Field(default=30, gt=0, le=600)
+    connector_max_response_bytes: int = Field(default=2 * 1024 * 1024, gt=0)
+    a2a_poll_interval_seconds: float = Field(default=0.2, ge=0, le=30)
     mcp_connect_timeout_seconds: float = Field(default=15, gt=0, le=120)
     mcp_tool_timeout_seconds: float = Field(default=30, gt=0, le=600)
     mcp_max_tools_per_server: int = Field(default=100, gt=0, le=1000)

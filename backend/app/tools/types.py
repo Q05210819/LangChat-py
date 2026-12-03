@@ -38,3 +38,6 @@ ToolExecutor = Callable[[dict[str, Any]], Awaitable[str]]
 class ToolDefinition:
     spec: ToolSpec
     executor: ToolExecutor
+    # Stable identifier of the backing resource (operation key, custom-tool id, ...).
+    # Event payloads use it; it is optional so existing skill/MCP definitions keep working.
+    tool_id: str | None = None
