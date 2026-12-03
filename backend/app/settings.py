@@ -144,6 +144,24 @@ class Settings(BaseSettings):
     security_event_retention_seconds: int = Field(default=365 * 86400, gt=0)
     content_flag_retention_seconds: int = Field(default=7 * 86400, gt=0)
 
+    # M6 WS7 sandbox execution. Disabled by default (owner decision 3): the API refuses to
+    # create execution jobs and no ``sandbox.exec`` handler is registered, so nothing runs.
+    # When enabled the runner still requires a real Docker daemon, a seccomp profile and an
+    # allowlisted image; a missing runtime is a hard 503, never a local-subprocess fallback.
+    sandbox_enabled: bool = False
+    sandbox_egress_allowlist: list[str] = Field(default_factory=list)
+    sandbox_max_log_bytes: int = Field(default=1024 * 1024, gt=0)
+    sandbox_allowed_images: tuple[str, ...] = ()
+    sandbox_image: str = ''
+    sandbox_seccomp_profile: str = ''
+    sandbox_cpu_limit: float = Field(default=1.0, gt=0, le=8)
+    sandbox_memory_limit: str = Field(default='256m', max_length=20)
+    sandbox_pids_limit: int = Field(default=64, gt=0, le=4096)
+    sandbox_disk_limit_mb: int = Field(default=64, gt=0, le=4096)
+    sandbox_timeout_seconds: int = Field(default=60, gt=0, le=1800)
+    sandbox_output_limit_bytes: int = Field(default=1024 * 1024, gt=0)
+    sandbox_max_script_bytes: int = Field(default=256 * 1024, gt=0)
+
     @property
     def skill_root(self) -> Path:
         """Directory holding immutable skill version snapshots."""

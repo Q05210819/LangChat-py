@@ -52,6 +52,12 @@ from app.observability.router import router as monitor_router
 from app.prompts.router import router as prompts_router
 from app.runtime.router import router as runtime_router
 from app.runtime.service import RunService, interrupt_stale_runs
+from app.sandbox.router import router as sandbox_router
+from app.sandbox.service import (
+    SANDBOX_JOB_KIND,
+    SandboxExecJobHandler,
+    SandboxService,
+)
 from app.settings import Settings
 from app.skills.router import router as skills_router
 from app.workflows.execution import JOB_KIND as RUN_JOB_KIND
@@ -112,6 +118,9 @@ def create_app(settings: Settings) -> FastAPI:
             settings, app.state.file_service,
             ContentSafetyService(settings, database),
         )
+        app.state.sandbox_service = SandboxService(
+            settings, database, app.state.file_service, app.state.workspace_service,
+        )
         app.state.job_dispatcher = JobDispatcher(settings, database)
         dispatcher = app.state.job_dispatcher
         # Late-bound client factory: tests (and operators) may replace
@@ -153,6 +162,12 @@ def create_app(settings: Settings) -> FastAPI:
         dispatcher.registry.register(
             RETENTION_JOB_KIND, RetentionCleanupJobHandler(settings, database),
         )
+        if settings.sandbox_enabled:
+            # Owner decision 3: the handler is only wired when execution is explicitly on, so
+            # a ``sandbox.exec`` job can never be dispatched while the feature is disabled.
+            dispatcher.registry.register(
+                SANDBOX_JOB_KIND, SandboxExecJobHandler(app.state.sandbox_service),
+            )
         try:
             await interrupt_stale_runs(database)
         except Exception:
@@ -175,6 +190,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(departments_router)
     app.include_router(files_router)
     app.include_router(workspace_router)
+    app.include_router(sandbox_router)
     app.include_router(models_router)
     app.include_router(agents_router)
     app.include_router(runtime_router)
