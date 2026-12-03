@@ -65,6 +65,58 @@ class AnalysisRequest(PlatformDTO):
     model_id: str | None = None
     question: str = ''
     table_names: list[str] = Field(default_factory=list)
+    # WS9: attach an authorised semantic revision and/or force the query through review.
+    semantic_model_id: str | None = None
+    review_required: bool = False
+
+
+class SemanticModelInput(PlatformDTO):
+    name: str = Field(default='', max_length=200)
+    definition: dict = Field(default_factory=dict)
+
+
+class SemanticValidateInput(PlatformDTO):
+    # When omitted the service validates the model's current revision.
+    definition: dict | None = None
+
+
+class QueryPrepareInput(PlatformDTO):
+    sql: str | None = Field(default=None, max_length=20000)
+    question: str | None = None
+    table_names: list[str] = Field(default_factory=list)
+    model_id: str | None = None
+    semantic_model_id: str | None = None
+    bind_params: dict = Field(default_factory=dict)
+    review_required: bool = False
+    idempotency_scope: str | None = Field(default=None, max_length=200)
+
+
+class QueryApproveInput(PlatformDTO):
+    approved_hash: str = Field(default='', max_length=64)
+    decision_note: str | None = Field(default=None, max_length=2000)
+
+
+class QueryRejectInput(PlatformDTO):
+    decision_note: str | None = Field(default=None, max_length=2000)
+
+
+class QueryExecuteInput(PlatformDTO):
+    idempotency_key: str = Field(default='', max_length=200)
+
+
+class ConnectorInput(PlatformDTO):
+    name: str = Field(default='', max_length=200)
+    base_url: str = Field(default='', max_length=1000)
+    secret: str | None = Field(default=None, max_length=4096)
+    allowed_read_operations: list[dict] = Field(default_factory=list)
+    semantic_mapping: dict = Field(default_factory=dict)
+    page_config: dict = Field(default_factory=dict)
+    status: str = Field(default='ACTIVE', max_length=20)
+
+
+class ConnectorInvokeInput(PlatformDTO):
+    operation_key: str = Field(default='', max_length=200)
+    params: dict = Field(default_factory=dict)
 
 
 class CatalogTable(PlatformDTO):
