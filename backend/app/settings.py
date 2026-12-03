@@ -119,6 +119,16 @@ class Settings(BaseSettings):
     # Security defaults (§1.4): terminal run events live 90 days, terminal checkpoints 7.
     run_event_retention_seconds: int = Field(default=90 * 86400, gt=0)
     workflow_checkpoint_retention_seconds: int = Field(default=7 * 86400, gt=0)
+    # M4 long-term memory. Extraction stays off unless a user opts in through settings;
+    # organization sharing additionally requires this explicit administrator policy.
+    memory_default_retention_days: int = Field(default=180, gt=0, le=3650)
+    memory_org_sharing_enabled: bool = False
+    memory_extract_max_candidates: int = Field(default=20, gt=0, le=200)
+    memory_embedding_model_id: str = ''
+    memory_embedding_dimension: int = Field(default=0, ge=0, le=100000)
+    memory_cleanup_batch_size: int = Field(default=100, gt=0, le=1000)
+    memory_context_budget_ratio: float = Field(default=0.15, gt=0, le=1)
+    memory_summary_schema_version: int = Field(default=1, gt=0)
 
     @property
     def skill_root(self) -> Path:

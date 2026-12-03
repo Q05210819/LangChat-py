@@ -35,6 +35,10 @@ from app.knowledge.router import aigc_router as knowledge_aigc_router
 from app.knowledge.router import core_router as knowledge_core_router
 from app.mcp.router import router as mcp_router
 from app.mcp.service import McpService
+from app.memory.cleanup import CLEANUP_JOB_KIND, MemoryCleanupJobHandler
+from app.memory.embedding import EMBED_JOB_KIND, MemoryEmbedJobHandler
+from app.memory.extraction import EXTRACT_JOB_KIND, MemoryExtractJobHandler
+from app.memory.router import router as memory_router
 from app.models.router import router as models_router
 from app.observability.router import explore_router
 from app.observability.router import router as monitor_router
@@ -112,6 +116,19 @@ def create_app(settings: Settings) -> FastAPI:
         dispatcher.registry.register(
             RUN_JOB_KIND, RunExecuteHandler(app.state.workflow_runs),
         )
+        dispatcher.registry.register(
+            EXTRACT_JOB_KIND, MemoryExtractJobHandler(settings, database),
+        )
+        dispatcher.registry.register(
+            EMBED_JOB_KIND,
+            MemoryEmbedJobHandler(
+                settings, database,
+                client_factory=lambda: dispatcher.client_factory(),
+            ),
+        )
+        dispatcher.registry.register(
+            CLEANUP_JOB_KIND, MemoryCleanupJobHandler(settings, database),
+        )
         try:
             await interrupt_stale_runs(database)
         except Exception:
@@ -142,6 +159,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(mcp_router)
     app.include_router(knowledge_aigc_router)
     app.include_router(knowledge_core_router)
+    app.include_router(memory_router)
     app.include_router(datasources_router)
     app.include_router(analysis_router)
     app.include_router(market_router)
