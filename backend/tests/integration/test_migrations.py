@@ -25,16 +25,18 @@ import app.observability.entities  # noqa: F401
 import app.prompts.entities  # noqa: F401
 import app.runtime.entities  # noqa: F401
 import app.skills.entities  # noqa: F401
+import app.workflows.entities  # noqa: F401
 from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0013_apps_prompts'
+HEAD = '0014_workflows_runs'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
     'app.runtime.entities', 'app.observability.entities', 'app.skills.entities',
     'app.mcp.entities', 'app.analysis.entities', 'app.prompts.entities',
+    'app.workflows.entities',
 )
 
 pytestmark = pytest.mark.skipif(UV is None, reason='uv is required to run the Alembic CLI')
@@ -135,7 +137,9 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'aigc_datasource', 'aigc_agent_api_key',
                              'departments', 'user_departments', 'aigc_data_scope_grant',
                              'aigc_business_permission_map', 'aigc_prompt_template',
-                             'aigc_prompt_template_revision'}
+                             'aigc_prompt_template_revision', 'aigc_workflow',
+                             'aigc_workflow_revision', 'aigc_workflow_template',
+                             'aigc_workflow_template_revision', 'aigc_run_checkpoint_ref'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -188,6 +192,19 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'CREATE INDEX ix_aigc_prompt_template_owner_id ON aigc_prompt_template (owner_id)',
         'CONSTRAINT user_departments_pkey PRIMARY KEY (user_id, department_id)',
         'CONSTRAINT departments_organization_id_code_key UNIQUE (organization_id, code)',
+        'CONSTRAINT aigc_workflow_revision_workflow_id_revision_no_key '
+        'UNIQUE (workflow_id, revision_no)',
+        'CONSTRAINT aigc_workflow_template_revision_template_id_revision_no_key '
+        'UNIQUE (template_id, revision_no)',
+        'REFERENCES aigc_workflow_revision (id) ON DELETE SET NULL',
+        'CREATE INDEX ix_aigc_run_department_id ON aigc_run (department_id)',
+        'CREATE TABLE checkpoints',
+        'CREATE TABLE checkpoint_blobs',
+        'CREATE TABLE checkpoint_writes',
+        'CREATE TABLE checkpoint_migrations',
+        'CREATE INDEX checkpoints_thread_id_idx ON checkpoints (thread_id)',
+        'INSERT INTO checkpoint_migrations (v) VALUES (0), (1), (2), (3), (4), (5), (6), '
+        '(7), (8), (9)',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout

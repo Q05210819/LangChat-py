@@ -26,6 +26,7 @@ import app.observability.entities  # noqa: F401
 import app.prompts.entities  # noqa: F401
 import app.runtime.entities  # noqa: F401
 import app.skills.entities  # noqa: F401
+import app.workflows.entities  # noqa: F401
 from app.db import Base
 from app.settings import Settings
 
