@@ -1,0 +1,34 @@
+{
+  "title": "知识处理",
+  "description": "查看知识库文档的解析与索引进度，重新提交向量化任务，并对单篇文档重新解析。",
+  "selectKnowledge": "选择知识库",
+  "selectHint": "请先选择一个知识库查看处理进度。",
+  "startIndex": "提交索引",
+  "statusTitle": "索引进度",
+  "finished": "已完成",
+  "processing": "处理中",
+  "docsTitle": "文档列表",
+  "docCount": "共 {count} 篇文档",
+  "reparse": "重新解析",
+  "columns": {
+    "name": "文档名称",
+    "ext": "格式",
+    "size": "大小",
+    "status": "索引状态",
+    "error": "错误信息",
+    "updatedAt": "更新时间",
+    "actions": "操作"
+  },
+  "metrics": {
+    "total": "文档总数",
+    "completed": "已完成",
+    "running": "处理中",
+    "pending": "待处理",
+    "failed": "失败"
+  },
+  "messages": {
+    "indexSubmitted": "已提交 {count} 篇文档的索引任务",
+    "indexFinished": "索引任务已完成",
+    "reparseSubmitted": "重新解析任务已提交，任务 ID：{jobId}"
+  }
+}

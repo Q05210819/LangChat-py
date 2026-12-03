@@ -1,0 +1,34 @@
+{
+  "title": "Knowledge Processing",
+  "description": "Track document parsing and indexing progress, resubmit embedding tasks, and reparse individual documents.",
+  "selectKnowledge": "Select knowledge base",
+  "selectHint": "Select a knowledge base to view its processing progress.",
+  "startIndex": "Start indexing",
+  "statusTitle": "Index progress",
+  "finished": "Completed",
+  "processing": "Processing",
+  "docsTitle": "Documents",
+  "docCount": "{count} documents",
+  "reparse": "Reparse",
+  "columns": {
+    "name": "Document",
+    "ext": "Format",
+    "size": "Size",
+    "status": "Index status",
+    "error": "Error",
+    "updatedAt": "Updated",
+    "actions": "Actions"
+  },
+  "metrics": {
+    "total": "Total",
+    "completed": "Completed",
+    "running": "Running",
+    "pending": "Pending",
+    "failed": "Failed"
+  },
+  "messages": {
+    "indexSubmitted": "Indexing submitted for {count} documents",
+    "indexFinished": "Indexing completed",
+    "reparseSubmitted": "Reparse task submitted, job ID: {jobId}"
+  }
+}
