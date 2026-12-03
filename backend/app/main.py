@@ -42,6 +42,9 @@ from app.knowledge.router import aigc_router as knowledge_aigc_router
 from app.knowledge.router import core_router as knowledge_core_router
 from app.mcp.router import router as mcp_router
 from app.mcp.service import McpService
+from app.media.router import router as media_router
+from app.media.service import MEDIA_JOB_KIND, MediaService
+from app.media.video_job import MediaGenerateJobHandler
 from app.memory.cleanup import CLEANUP_JOB_KIND, MemoryCleanupJobHandler
 from app.memory.embedding import EMBED_JOB_KIND, MemoryEmbedJobHandler
 from app.memory.extraction import EXTRACT_JOB_KIND, MemoryExtractJobHandler
@@ -121,6 +124,10 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.sandbox_service = SandboxService(
             settings, database, app.state.file_service, app.state.workspace_service,
         )
+        app.state.media_service = MediaService(
+            settings, database, app.state.file_service,
+            ContentSafetyService(settings, database),
+        )
         app.state.job_dispatcher = JobDispatcher(settings, database)
         dispatcher = app.state.job_dispatcher
         # Late-bound client factory: tests (and operators) may replace
@@ -168,6 +175,12 @@ def create_app(settings: Settings) -> FastAPI:
             dispatcher.registry.register(
                 SANDBOX_JOB_KIND, SandboxExecJobHandler(app.state.sandbox_service),
             )
+        if settings.media_enabled:
+            # Owner decision 4: only wire the handler when media is explicitly enabled; with
+            # media off the routes fail closed and ``media.generate`` is never dispatched.
+            dispatcher.registry.register(
+                MEDIA_JOB_KIND, MediaGenerateJobHandler(app.state.media_service),
+            )
         try:
             await interrupt_stale_runs(database)
         except Exception:
@@ -191,6 +204,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(files_router)
     app.include_router(workspace_router)
     app.include_router(sandbox_router)
+    app.include_router(media_router)
     app.include_router(models_router)
     app.include_router(agents_router)
     app.include_router(runtime_router)

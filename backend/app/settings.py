@@ -162,6 +162,18 @@ class Settings(BaseSettings):
     sandbox_output_limit_bytes: int = Field(default=1024 * 1024, gt=0)
     sandbox_max_script_bytes: int = Field(default=256 * 1024, gt=0)
 
+    # M6 WS4 media generation. Disabled by default with no provider (owner decision 4): the
+    # routes return an explicit MEDIA_PROVIDER_UNAVAILABLE/503 instead of fabricating output.
+    # Enabling requires a deployment to register a MediaAdapter for the selected provider.
+    media_enabled: bool = False
+    media_provider: str = ''
+    media_model: str = ''
+    media_max_image_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
+    media_max_video_input_bytes: int = Field(default=25 * 1024 * 1024, gt=0)
+    media_max_video_seconds: int = Field(default=10, gt=0, le=600)
+    media_poll_interval_seconds: float = Field(default=2, gt=0, le=60)
+    media_poll_timeout_seconds: int = Field(default=600, gt=0, le=3600)
+
     @property
     def skill_root(self) -> Path:
         """Directory holding immutable skill version snapshots."""
