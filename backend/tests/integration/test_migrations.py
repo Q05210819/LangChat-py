@@ -13,9 +13,11 @@ import pytest
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.engine import URL
 
-import app.agents.entities  # noqa: F401  registers the ORM tables compared below
+import app.a2a.entities  # noqa: F401  registers the ORM tables compared below
+import app.agents.entities  # noqa: F401
 import app.analysis.entities  # noqa: F401
 import app.auth.entities  # noqa: F401
+import app.connectors.entities  # noqa: F401
 import app.files.entities  # noqa: F401
 import app.jobs.entities  # noqa: F401
 import app.knowledge.entities  # noqa: F401
@@ -30,13 +32,13 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0014_workflows_runs'
+HEAD = '0015_connectors'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
     'app.runtime.entities', 'app.observability.entities', 'app.skills.entities',
     'app.mcp.entities', 'app.analysis.entities', 'app.prompts.entities',
-    'app.workflows.entities',
+    'app.workflows.entities', 'app.connectors.entities', 'app.a2a.entities',
 )
 
 pytestmark = pytest.mark.skipif(UV is None, reason='uv is required to run the Alembic CLI')
@@ -139,7 +141,9 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'aigc_business_permission_map', 'aigc_prompt_template',
                              'aigc_prompt_template_revision', 'aigc_workflow',
                              'aigc_workflow_revision', 'aigc_workflow_template',
-                             'aigc_workflow_template_revision', 'aigc_run_checkpoint_ref'}
+                             'aigc_workflow_template_revision', 'aigc_run_checkpoint_ref',
+                             'aigc_openapi_connector', 'aigc_openapi_operation',
+                             'aigc_custom_tool', 'aigc_a2a_peer'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -205,6 +209,22 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'CREATE INDEX checkpoints_thread_id_idx ON checkpoints (thread_id)',
         'INSERT INTO checkpoint_migrations (v) VALUES (0), (1), (2), (3), (4), (5), (6), '
         '(7), (8), (9)',
+        'CREATE TABLE aigc_openapi_connector',
+        'CREATE TABLE aigc_openapi_operation',
+        'CREATE TABLE aigc_custom_tool',
+        'CREATE TABLE aigc_a2a_peer',
+        'CONSTRAINT aigc_openapi_operation_connector_id_operation_key_key '
+        'UNIQUE (connector_id, operation_key)',
+        'CONSTRAINT aigc_openapi_operation_connector_id_tool_name_key '
+        'UNIQUE (connector_id, tool_name)',
+        'REFERENCES aigc_openapi_connector (id) ON DELETE CASCADE',
+        'REFERENCES credentials (id) ON DELETE SET NULL',
+        'CREATE INDEX ix_aigc_openapi_connector_organization_id '
+        'ON aigc_openapi_connector (organization_id)',
+        'CREATE INDEX ix_aigc_custom_tool_organization_id '
+        'ON aigc_custom_tool (organization_id)',
+        'CREATE INDEX ix_aigc_a2a_peer_organization_id ON aigc_a2a_peer (organization_id)',
+        'ALTER TABLE aigc_skill_version ADD COLUMN actions_json TEXT',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout
