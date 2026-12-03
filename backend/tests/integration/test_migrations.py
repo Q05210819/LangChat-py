@@ -19,6 +19,7 @@ import app.analysis.entities  # noqa: F401
 import app.auth.entities  # noqa: F401
 import app.connectors.entities  # noqa: F401
 import app.files.entities  # noqa: F401
+import app.governance.entities  # noqa: F401
 import app.jobs.entities  # noqa: F401
 import app.knowledge.entities  # noqa: F401
 import app.mcp.entities  # noqa: F401
@@ -33,14 +34,14 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0017_memory'
+HEAD = '0018_governance'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
     'app.runtime.entities', 'app.observability.entities', 'app.skills.entities',
     'app.mcp.entities', 'app.analysis.entities', 'app.prompts.entities',
     'app.workflows.entities', 'app.connectors.entities', 'app.a2a.entities',
-    'app.memory.entities',
+    'app.memory.entities', 'app.governance.entities',
 )
 
 pytestmark = pytest.mark.skipif(UV is None, reason='uv is required to run the Alembic CLI')
@@ -147,7 +148,12 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'aigc_openapi_connector', 'aigc_openapi_operation',
                              'aigc_custom_tool', 'aigc_a2a_peer', 'aigc_segment_search',
                              'aigc_memory', 'aigc_memory_embedding',
-                             'aigc_conversation_summary', 'aigc_memory_setting'}
+                             'aigc_conversation_summary', 'aigc_memory_setting',
+                             'aigc_model_route', 'aigc_quota',
+                             'aigc_quota_reservation', 'aigc_cost_alert',
+                             'aigc_cost_alert_event', 'aigc_notification',
+                             'aigc_content_policy', 'aigc_content_check',
+                             'aigc_security_event'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -156,6 +162,40 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
 
     alembic(tmp_path, url, 'upgrade', 'head')
     assert schema(database) == migrated
+
+
+def test_0018_upgrade_preserves_existing_rows(tmp_path):
+    database = tmp_path / 'existing.db'
+    url = sqlite_url(database).render_as_string()
+
+    alembic(tmp_path, url, 'upgrade', '0017_memory')
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO organizations (id, name) VALUES ('org-1', 'Existing Org')"
+            )
+    finally:
+        engine.dispose()
+
+    alembic(tmp_path, url, 'upgrade', 'head')
+    assert version_rows(database) == [(HEAD,)]
+
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.connect() as connection:
+            rows = [tuple(row) for row in connection.exec_driver_sql(
+                'SELECT id, name FROM organizations'
+            )]
+            tables = set(inspect(engine).get_table_names())
+    finally:
+        engine.dispose()
+    assert rows == [('org-1', 'Existing Org')]
+    assert {
+        'aigc_model_route', 'aigc_quota', 'aigc_quota_reservation', 'aigc_cost_alert',
+        'aigc_cost_alert_event', 'aigc_notification', 'aigc_content_policy',
+        'aigc_content_check', 'aigc_security_event',
+    } <= tables
 
 
 def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_path):
@@ -261,6 +301,29 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'ON aigc_conversation_summary (conversation_id)',
         'CREATE INDEX ix_aigc_memory_setting_organization_id '
         'ON aigc_memory_setting (organization_id)',
+        'CREATE TABLE aigc_model_route',
+        'CREATE TABLE aigc_quota',
+        'CREATE TABLE aigc_quota_reservation',
+        'CREATE TABLE aigc_cost_alert',
+        'CREATE TABLE aigc_cost_alert_event',
+        'CREATE TABLE aigc_notification',
+        'CREATE TABLE aigc_content_policy',
+        'CREATE TABLE aigc_content_check',
+        'CREATE TABLE aigc_security_event',
+        'CONSTRAINT uq_aigc_quota_reservation_run_quota UNIQUE (run_id, quota_id)',
+        'CONSTRAINT uq_aigc_cost_alert_event_idempotency UNIQUE (idempotency_key)',
+        'REFERENCES aigc_quota (id) ON DELETE CASCADE',
+        'REFERENCES aigc_cost_alert (id) ON DELETE CASCADE',
+        'REFERENCES aigc_run (id) ON DELETE SET NULL',
+        'CREATE INDEX ix_aigc_model_route_organization_id '
+        'ON aigc_model_route (organization_id)',
+        'CREATE INDEX ix_aigc_quota_subject_id ON aigc_quota (subject_id)',
+        'CREATE INDEX ix_aigc_quota_reservation_quota_id '
+        'ON aigc_quota_reservation (quota_id)',
+        'CREATE INDEX ix_aigc_notification_recipient_user_id '
+        'ON aigc_notification (recipient_user_id)',
+        'CREATE INDEX ix_aigc_content_check_status ON aigc_content_check (status)',
+        'CREATE INDEX ix_aigc_security_event_run_id ON aigc_security_event (run_id)',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout
