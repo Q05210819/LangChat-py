@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     analysis_query_timeout_seconds: float = Field(default=30, gt=0, le=300)
     analysis_connect_timeout_seconds: float = Field(default=5, gt=0, le=60)
     analysis_max_rows: int = Field(default=1000, gt=0, le=100000)
+    # WS9: approvals expire; predicate compiler bounds stop a malformed scope rule from
+    # generating an unbounded expression tree or an oversized IN list.
+    query_review_expiry_seconds: int = Field(default=3600, gt=0, le=604800)
+    analysis_max_predicate_depth: int = Field(default=8, gt=0, le=32)
+    analysis_max_predicate_nodes: int = Field(default=128, gt=0, le=1024)
+    analysis_max_in_values: int = Field(default=100, gt=0, le=1000)
     max_file_bytes: int = Field(default=20 * 1024 * 1024, gt=0)
     file_url_ttl_seconds: int = Field(default=300, gt=0, le=86400)
     file_signing_secret: SecretStr | None = None

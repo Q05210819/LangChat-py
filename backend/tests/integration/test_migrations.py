@@ -34,7 +34,7 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0018_governance'
+HEAD = '0019_analysis_semantics'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
@@ -153,7 +153,10 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'aigc_quota_reservation', 'aigc_cost_alert',
                              'aigc_cost_alert_event', 'aigc_notification',
                              'aigc_content_policy', 'aigc_content_check',
-                             'aigc_security_event'}
+                             'aigc_security_event', 'aigc_semantic_model',
+                             'aigc_semantic_model_revision', 'aigc_query_review',
+                             'aigc_query_execution', 'aigc_datasource_scope_rule',
+                             'aigc_business_connector'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -324,6 +327,26 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'ON aigc_notification (recipient_user_id)',
         'CREATE INDEX ix_aigc_content_check_status ON aigc_content_check (status)',
         'CREATE INDEX ix_aigc_security_event_run_id ON aigc_security_event (run_id)',
+        'CREATE TABLE aigc_semantic_model',
+        'CREATE TABLE aigc_semantic_model_revision',
+        'CREATE TABLE aigc_query_review',
+        'CREATE TABLE aigc_query_execution',
+        'CREATE TABLE aigc_datasource_scope_rule',
+        'CREATE TABLE aigc_business_connector',
+        'CONSTRAINT aigc_semantic_model_organization_id_datasource_id_name_key '
+        'UNIQUE (organization_id, datasource_id, name)',
+        'CONSTRAINT aigc_semantic_model_revision_semantic_model_id_revision_no_key '
+        'UNIQUE (semantic_model_id, revision_no)',
+        'CONSTRAINT aigc_query_execution_query_review_id_idempotency_key_key '
+        'UNIQUE (query_review_id, idempotency_key)',
+        'REFERENCES aigc_datasource (id) ON DELETE CASCADE',
+        'REFERENCES aigc_semantic_model (id) ON DELETE CASCADE',
+        'REFERENCES aigc_query_review (id) ON DELETE CASCADE',
+        'REFERENCES aigc_data_scope_grant (id) ON DELETE SET NULL',
+        'CREATE INDEX ix_aigc_semantic_model_status ON aigc_semantic_model (status)',
+        'CREATE INDEX ix_aigc_query_review_status ON aigc_query_review (status)',
+        'CREATE INDEX ix_aigc_query_execution_idempotency_key '
+        'ON aigc_query_execution (idempotency_key)',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout
