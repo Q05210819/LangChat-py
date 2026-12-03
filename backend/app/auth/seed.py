@@ -34,6 +34,7 @@ _MENU_DATA = (
     ("menu_prompts", "提示词管理", "menu_ai", "/prompts", "aigc:prompt:list", "MENU", 15, "lucide:message-square-text", "/views/prompts/index.vue", False),
     ("menu_knowledges", "知识库", "menu_ai", "/knowledges", "aigc:knowledge:list", "MENU", 12, "lucide:library-big", "/views/knowledges/index.vue", False),
     ("menu_data_analysis", "智能问数", "menu_ai", "/data-analysis", "aigc:data-analysis:use", "MENU", 13, "lucide:chart-no-axes-combined", "/views/data-analysis/index.vue", False),
+    ("menu_data_analysis_review", "查询审核", "menu_data_analysis", "/data-analysis/reviews", "aigc:data-analysis:review", "MENU", 14, "lucide:shield-check", "/views/data-analysis/reviews.vue", False),
     ("menu_studio", "图片创作", None, "/studio", "aigc:studio:view", "CATALOG", 15, "lucide:sparkles", "BasicLayout", True),
     ("menu_studio_image", "图片生成", "menu_studio", "/studio/image-generation", "aigc:studio:image", "MENU", 14, "lucide:image-plus", "/views/studio/image-generation/index.vue", True),
     ("menu_studio_ocr", "图片识别", "menu_studio", "/studio/ocr", "aigc:studio:ocr", "MENU", 15, "lucide:scan-text", "/views/studio/ocr/index.vue", True),
@@ -65,6 +66,7 @@ _ROLE_MENUS = {
         "menu_datasources",
         "menu_datasource_detail",
         "menu_model_monitor",
+        "menu_data_analysis_review",
     ),
     "role_analyst": (
         "menu_ai",

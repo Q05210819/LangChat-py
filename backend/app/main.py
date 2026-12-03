@@ -8,9 +8,12 @@ from sqlalchemy import text
 
 from app.agents.market import router as market_router
 from app.agents.router import router as agents_router
+from app.analysis.connectors import BusinessConnectorService
 from app.analysis.datasources import DatasourceService
-from app.analysis.router import analysis_router
+from app.analysis.reviews import QueryReviewService
+from app.analysis.router import analysis_router, reviews_router
 from app.analysis.router import router as datasources_router
+from app.analysis.semantic import SemanticModelService
 from app.analysis.service import AnalysisService
 from app.api.errors import (
     RequestTraceMiddleware,
@@ -93,8 +96,13 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.skill_service = app.state.run_service.skills
         app.state.connector_service = app.state.run_service.connectors
         app.state.datasource_service = DatasourceService(settings)
+        app.state.semantic_service = SemanticModelService(settings)
+        app.state.query_review_service = QueryReviewService(settings)
+        app.state.business_connector_service = BusinessConnectorService(settings)
         app.state.analysis_service = AnalysisService(
             settings, app.state.datasource_service,
+            database=database, reviews=app.state.query_review_service,
+            semantics=app.state.semantic_service,
         )
         app.state.mcp_service = McpService()
         app.state.job_dispatcher = JobDispatcher(settings, database)
@@ -172,6 +180,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(governance_router)
     app.include_router(datasources_router)
     app.include_router(analysis_router)
+    app.include_router(reviews_router)
     app.include_router(market_router)
     app.include_router(prompts_router)
     app.include_router(workflows_router)
