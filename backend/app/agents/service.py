@@ -25,6 +25,7 @@ from app.models.service import ModelService
 from app.prompts.entities import PromptTemplate, PromptTemplateRevision
 from app.settings import Settings
 from app.skills.entities import Skill
+from app.workflows.entities import Workflow, WorkflowRevision
 
 register_resource('agent', Agent)
 register_resource('knowledge', KnowledgeBase)
@@ -273,6 +274,53 @@ class AgentService:
             if server is None:
                 raise PlatformError('AGENT_MCP_NOT_FOUND', 'MCP 服务不存在', 400)
 
+        await self._check_workflow(db, principal, values, current)
+
+    async def _check_workflow(
+        self, db: AsyncSession, principal: Principal, values: dict, current: Agent | None,
+    ) -> None:
+        """WORKFLOW/AGENTIC apps must bind a published, usable workflow revision.
+
+        CHAT keeps working exactly as before and must not carry a workflow binding. The
+        binding is a plain revision id (stored on ``aigc_agent.workflow_revision_id`` from
+        migration 0013); the revision itself is immutable, so later publishes never change
+        what an already-created app runs.
+        """
+        app_type = values.get(
+            'app_type', current.app_type if current else 'CHAT',
+        )
+        revision_id = values.get(
+            'workflow_revision_id',
+            current.workflow_revision_id if current else None,
+        )
+        if app_type == 'CHAT':
+            if revision_id:
+                raise PlatformError(
+                    'COMMON_400', 'CHAT 应用不能绑定工作流版本', 400,
+                )
+            return
+        if not revision_id:
+            raise PlatformError(
+                'WORKFLOW_REVISION_REQUIRED',
+                '工作流/智能体型应用需要已发布的工作流版本',
+                400,
+            )
+        revision = await db.get(WorkflowRevision, revision_id)
+        workflow = await db.get(Workflow, revision.workflow_id) if revision else None
+        if (
+            revision is None
+            or workflow is None
+            or workflow.organization_id != principal.organization_id
+        ):
+            raise PlatformError(
+                'WORKFLOW_REVISION_REQUIRED', '工作流版本不存在', 400,
+            )
+        if workflow.status != 'PUBLISHED':
+            raise PlatformError(
+                'WORKFLOW_NOT_PUBLISHED', '工作流尚未发布，无法绑定', 400,
+            )
+        await authorize(db, principal, 'use', ResourceRef('workflow', workflow.id))
+
     def _definition(self, row: Agent) -> dict:
         definition = {
             'appType': row.app_type or 'CHAT',
@@ -318,14 +366,6 @@ class AgentService:
     ) -> Agent:
         owner_id = _user(principal)
         values = self._validated(body, None)
-        if values.get('app_type', 'CHAT') != 'CHAT':
-            # M1 ships the CHAT app type only. WORKFLOW/AGENTIC require a workflow revision
-            # and are deferred to M2; never leave an empty shell behind.
-            raise PlatformError(
-                'WORKFLOW_REVISION_REQUIRED',
-                '工作流/智能体型应用需要工作流版本，M1 暂不支持',
-                400,
-            )
         await self._check_references(db, principal, values, None)
         row = Agent(
             organization_id=principal.organization_id, owner_id=owner_id,
@@ -362,12 +402,6 @@ class AgentService:
     ) -> Agent:
         row = await self.load_owned(db, principal, agent_id)
         values = self._validated(body, row)
-        if values.get('app_type', row.app_type or 'CHAT') != 'CHAT':
-            raise PlatformError(
-                'WORKFLOW_REVISION_REQUIRED',
-                '工作流/智能体型应用需要工作流版本，M1 暂不支持',
-                400,
-            )
         await self._check_references(db, principal, values, row)
         for key, value in values.items():
             setattr(row, key, value)

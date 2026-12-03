@@ -74,10 +74,12 @@ async def instantiate_prompt(
     row = await prompts.load_visible(db, current.principal, prompt_id)
     revision = await prompts.current_revision(db, row)
     app_type = (body.app_type or 'CHAT').strip().upper()
-    if app_type != 'CHAT':
+    if app_type not in ('CHAT', 'WORKFLOW', 'AGENTIC'):
+        raise PlatformError('COMMON_400', f'未知应用类型 {app_type}', 400)
+    if app_type != 'CHAT' and not body.workflow_revision_id:
         raise PlatformError(
             'WORKFLOW_REVISION_REQUIRED',
-            '工作流/智能体型应用需要工作流版本，M1 暂不支持',
+            '工作流/智能体型应用需要已发布的工作流版本',
             400,
         )
     from app.prompts.service import render
@@ -96,7 +98,8 @@ async def instantiate_prompt(
             system_prompt=rendered,
             visibility=visibility,
             status='DRAFT',
-            app_type='CHAT',
+            app_type=app_type,
+            workflow_revision_id=body.workflow_revision_id,
             template_revision_id=revision.id,
         ),
     )

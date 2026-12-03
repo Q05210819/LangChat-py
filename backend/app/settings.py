@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     job_visibility_timeout_seconds: int = Field(default=900, gt=0)
     job_poll_seconds: float = Field(default=2, gt=0)
     jobs_inline_worker: bool = True
+    job_inline_concurrency: int = Field(default=2, gt=0, le=64)
     celery_enabled: bool = False
     index_embed_batch_size: int = Field(default=16, gt=0, le=256)
     vector_backend: Literal['PGVECTOR', 'MILVUS'] = 'PGVECTOR'
@@ -82,6 +83,18 @@ class Settings(BaseSettings):
     mcp_engine_cpus: float = Field(default=1.0, gt=0, le=8)
     mcp_engine_pids_limit: int = Field(default=256, gt=0, le=4096)
     mcp_engine_concurrency: int = Field(default=1, gt=0, le=4)
+    # M2 workflow hard caps. Validation uses these values; a definition that exceeds them
+    # cannot be saved, published or run.
+    workflow_max_nodes: int = Field(default=100, gt=0, le=1000)
+    workflow_max_edges: int = Field(default=300, gt=0, le=5000)
+    workflow_max_depth: int = Field(default=32, gt=0, le=256)
+    workflow_max_steps: int = Field(default=100, gt=0, le=1000)
+    workflow_max_expression_depth: int = Field(default=8, gt=0, le=64)
+    workflow_max_operands: int = Field(default=32, gt=0, le=256)
+    workflow_max_top_k: int = Field(default=50, gt=0, le=500)
+    # Security defaults (§1.4): terminal run events live 90 days, terminal checkpoints 7.
+    run_event_retention_seconds: int = Field(default=90 * 86400, gt=0)
+    workflow_checkpoint_retention_seconds: int = Field(default=7 * 86400, gt=0)
 
     @property
     def skill_root(self) -> Path:

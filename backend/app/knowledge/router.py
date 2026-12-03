@@ -181,7 +181,7 @@ async def index_knowledge(
     if job_ids:
         # Delivery happens only after the transaction commits; the job row is the fact.
         await db.commit()
-        request.app.state.job_dispatcher.schedule(job_ids)
+        await request.app.state.job_dispatcher.schedule(job_ids)
     return ok(result)
 
 

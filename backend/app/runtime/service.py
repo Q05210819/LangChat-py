@@ -247,6 +247,7 @@ class RunService:
                 agent_id=resolved.agent_id,
                 agent_revision_id=resolved.revision_id,
                 conversation_id=conversation.id,
+                parent_run_id=run_input.parent_run_id,
                 api_key_id=principal.subject_id if principal.kind == 'API_KEY' else None,
                 status='QUEUED',
                 model=model.model,

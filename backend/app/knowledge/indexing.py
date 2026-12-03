@@ -27,6 +27,7 @@ from app.auth.policy import ResourceRef, authorize
 from app.auth.principal import Principal
 from app.jobs import leases
 from app.jobs.entities import Job
+from app.jobs.registry import JobContext, JobResult
 from app.knowledge.entities import (
     IndexGeneration,
     KnowledgeBase,
@@ -169,7 +170,12 @@ class IndexingService:
             lease = await leases.claim_job(db, job_id, worker_id, lease_ms=lease_ms)
         if lease is None:
             return None
+        return await self.run_claimed(job_id, lease)
 
+    async def run_claimed(
+        self, job_id: str, lease: leases.JobLease,
+    ) -> IndexBuildResult | None:
+        """Build an already-claimed job. The dispatcher owns the claim in its flow."""
         keep_alive = asyncio.create_task(self._keep_alive(lease))
         try:
             async with self.database.sessions.begin() as db:
@@ -335,3 +341,34 @@ class IndexingService:
             ).hexdigest()
         await db.flush()
         return IndexBuildResult('succeeded', segments=len(current_segments))
+
+
+class IndexJobHandler:
+    """Adapter from the kind registry to :class:`IndexingService`.
+
+    The dispatcher has already claimed the lease, so the handler rebuilds the same
+    :class:`JobLease` from the context and delegates to ``run_claimed``. Indexing owns its
+    own complete/fail transitions; the dispatcher's post-processing is a no-op.
+    """
+
+    def __init__(
+        self, settings: Settings, database, adapter_factory=None, client_factory=None,
+    ):
+        self.service = IndexingService(
+            settings, database,
+            adapter_factory=adapter_factory, client_factory=client_factory,
+        )
+
+    async def __call__(self, context: JobContext, database) -> JobResult:
+        lease = leases.JobLease(
+            job_id=context.job_id,
+            attempt=context.attempt,
+            attempt_token=context.attempt_token,
+            worker_id=context.worker_id,
+        )
+        result = await self.service.run_claimed(context.job_id, lease)
+        if result is None:
+            return JobResult(status='skipped')
+        if result.status == 'failed':
+            return JobResult(status='handled')
+        return JobResult(status='succeeded')

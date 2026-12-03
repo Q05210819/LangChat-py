@@ -87,15 +87,27 @@ class Run(Identity, Base):
         ForeignKey('organizations.id'), index=True,
     )
     principal_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
-    agent_id: Mapped[str] = mapped_column(
+    # Nullable for durable workflow runs: a workflow is not necessarily wrapped in an
+    # Agent. Chat runs still always set both columns.
+    agent_id: Mapped[str | None] = mapped_column(
         ForeignKey('aigc_agent.id', ondelete='CASCADE'), index=True,
     )
-    agent_revision_id: Mapped[str] = mapped_column(
+    agent_revision_id: Mapped[str | None] = mapped_column(
         ForeignKey('aigc_agent_revision.id', ondelete='CASCADE'), index=True,
     )
     conversation_id: Mapped[str | None] = mapped_column(
         ForeignKey('aigc_conversation.id', ondelete='CASCADE'), index=True,
     )
+    # M2 durable workflow columns. All are nullable so historical chat runs remain valid.
+    department_id: Mapped[str | None] = mapped_column(String(50), index=True)
+    workflow_revision_id: Mapped[str | None] = mapped_column(
+        ForeignKey('aigc_workflow_revision.id', ondelete='SET NULL'), index=True,
+    )
+    parent_run_id: Mapped[str | None] = mapped_column(
+        ForeignKey('aigc_run.id', ondelete='SET NULL'), index=True,
+    )
+    checkpoint_thread_id: Mapped[str | None] = mapped_column(String(100))
+    resume_state: Mapped[str | None] = mapped_column(Text)
     # Denormalized for per-key metering; the principal stays the key's creating user so
     # message/run foreign keys remain valid.
     api_key_id: Mapped[str | None] = mapped_column(String(50), index=True)
@@ -108,6 +120,25 @@ class Run(Identity, Base):
     finished_at: Mapped[int | None] = mapped_column(BigInteger)
     create_time: Mapped[int] = mapped_column(BigInteger, default=now_ms)
     update_time: Mapped[int] = mapped_column(BigInteger, default=now_ms, onupdate=now_ms)
+
+
+class RunCheckpointRef(Base):
+    """Points at the last committed LangGraph checkpoint for a durable run.
+
+    The PostgresSaver owns the checkpoint bytes; this table only records which checkpoint a
+    run may resume from and which namespace/schema it was written with. A missing row means
+    the run has no resumable state and the resume endpoint must refuse rather than rebuild.
+    """
+
+    __tablename__ = 'aigc_run_checkpoint_ref'
+
+    run_id: Mapped[str] = mapped_column(
+        ForeignKey('aigc_run.id', ondelete='CASCADE'), primary_key=True,
+    )
+    checkpoint_id: Mapped[str] = mapped_column(String(100))
+    namespace: Mapped[str] = mapped_column(String(200), default='')
+    schema_version: Mapped[int] = mapped_column(Integer, default=1)
+    updated_at: Mapped[int] = mapped_column(BigInteger, default=now_ms)
 
 
 class RunEventRow(Identity, Base):

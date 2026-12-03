@@ -59,6 +59,8 @@ class PromptInstantiateInput(PlatformDTO):
     name: str | None = Field(default=None, max_length=255)
     app_type: str | None = Field(default=None, max_length=20)
     visibility: str | None = Field(default=None, max_length=20)
+    # WORKFLOW/AGENTIC apps need a published workflow revision; CHAT ignores it.
+    workflow_revision_id: str | None = Field(default=None, max_length=50)
 
     @field_validator('app_type')
     @classmethod

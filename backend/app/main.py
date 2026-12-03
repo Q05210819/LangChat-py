@@ -27,6 +27,8 @@ from app.files.factory import create_storage
 from app.files.router import router as files_router
 from app.files.service import FileService
 from app.jobs.dispatch import JobDispatcher
+from app.knowledge.indexing import JOB_KIND as INDEX_JOB_KIND
+from app.knowledge.indexing import IndexJobHandler
 from app.knowledge.router import aigc_router as knowledge_aigc_router
 from app.knowledge.router import core_router as knowledge_core_router
 from app.mcp.router import router as mcp_router
@@ -39,6 +41,9 @@ from app.runtime.router import router as runtime_router
 from app.runtime.service import RunService, interrupt_stale_runs
 from app.settings import Settings
 from app.skills.router import router as skills_router
+from app.workflows.execution import JOB_KIND as RUN_JOB_KIND
+from app.workflows.execution import RunExecuteHandler, WorkflowRunService
+from app.workflows.router import router as workflows_router
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +78,9 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.database = database
         app.state.redis = redis
         app.state.run_service = RunService(settings, database)
+        app.state.workflow_runs = WorkflowRunService(
+            settings, database, app.state.run_service,
+        )
         app.state.skill_service = app.state.run_service.skills
         app.state.datasource_service = DatasourceService(settings)
         app.state.analysis_service = AnalysisService(
@@ -80,6 +88,19 @@ def create_app(settings: Settings) -> FastAPI:
         )
         app.state.mcp_service = McpService()
         app.state.job_dispatcher = JobDispatcher(settings, database)
+        dispatcher = app.state.job_dispatcher
+        # Late-bound client factory: tests (and operators) may replace
+        # ``dispatcher.client_factory`` after startup, as they could before the registry.
+        dispatcher.registry.register(
+            INDEX_JOB_KIND,
+            IndexJobHandler(
+                settings, database,
+                client_factory=lambda: dispatcher.client_factory(),
+            ),
+        )
+        dispatcher.registry.register(
+            RUN_JOB_KIND, RunExecuteHandler(app.state.workflow_runs),
+        )
         try:
             await interrupt_stale_runs(database)
         except Exception:
@@ -113,6 +134,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(analysis_router)
     app.include_router(market_router)
     app.include_router(prompts_router)
+    app.include_router(workflows_router)
     app.include_router(monitor_router)
     app.include_router(explore_router)
 
