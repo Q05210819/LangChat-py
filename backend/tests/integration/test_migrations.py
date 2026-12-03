@@ -28,20 +28,23 @@ import app.models.entities  # noqa: F401
 import app.observability.entities  # noqa: F401
 import app.prompts.entities  # noqa: F401
 import app.runtime.entities  # noqa: F401
+import app.sandbox.entities  # noqa: F401
 import app.skills.entities  # noqa: F401
 import app.workflows.entities  # noqa: F401
+import app.workspace.entities  # noqa: F401
 from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0019_analysis_semantics'
+HEAD = '0020_workspace_sandbox'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
     'app.runtime.entities', 'app.observability.entities', 'app.skills.entities',
     'app.mcp.entities', 'app.analysis.entities', 'app.prompts.entities',
     'app.workflows.entities', 'app.connectors.entities', 'app.a2a.entities',
-    'app.memory.entities', 'app.governance.entities',
+    'app.memory.entities', 'app.governance.entities', 'app.workspace.entities',
+    'app.sandbox.entities',
 )
 
 pytestmark = pytest.mark.skipif(UV is None, reason='uv is required to run the Alembic CLI')
@@ -156,7 +159,9 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'aigc_security_event', 'aigc_semantic_model',
                              'aigc_semantic_model_revision', 'aigc_query_review',
                              'aigc_query_execution', 'aigc_datasource_scope_rule',
-                             'aigc_business_connector'}
+                             'aigc_business_connector',
+                             'aigc_workspace', 'aigc_workspace_file',
+                             'aigc_sandbox_execution'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -347,6 +352,18 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'CREATE INDEX ix_aigc_query_review_status ON aigc_query_review (status)',
         'CREATE INDEX ix_aigc_query_execution_idempotency_key '
         'ON aigc_query_execution (idempotency_key)',
+        'CREATE TABLE aigc_workspace',
+        'CREATE TABLE aigc_workspace_file',
+        'CREATE TABLE aigc_sandbox_execution',
+        'CONSTRAINT aigc_workspace_conversation_id_name_key UNIQUE (conversation_id, name)',
+        'CONSTRAINT aigc_workspace_file_workspace_id_path_key UNIQUE (workspace_id, path)',
+        'REFERENCES aigc_workspace (id) ON DELETE CASCADE',
+        'REFERENCES aigc_oss (id) ON DELETE SET NULL',
+        'CREATE INDEX ix_aigc_workspace_status ON aigc_workspace (status)',
+        'CREATE INDEX ix_aigc_workspace_file_workspace_id '
+        'ON aigc_workspace_file (workspace_id)',
+        'CREATE INDEX ix_aigc_sandbox_execution_status '
+        'ON aigc_sandbox_execution (status)',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout
