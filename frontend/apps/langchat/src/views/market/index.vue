@@ -53,6 +53,18 @@ const TABS: { labelKey: string; value: MarketAppType }[] = [
   { labelKey: 'market.tabAgentic', value: 'AGENTIC' },
 ];
 
+// 每个应用类型对应一个真实可用的创建入口，不再使用“即将开放”占位。
+const CREATE_TARGETS: Record<
+  MarketAppType,
+  { labelKey: string; path: string }
+> = {
+  AGENTIC: { labelKey: 'market.createAgenticApp', path: '/agents' },
+  CHAT: { labelKey: 'market.createChatApp', path: '/prompts' },
+  WORKFLOW: { labelKey: 'market.createWorkflowApp', path: '/workflows' },
+};
+
+const createTarget = computed(() => CREATE_TARGETS[activeType.value]);
+
 const filteredAgents = computed(() => {
   const query = keyword.value.trim().toLowerCase();
   if (!query) {
@@ -171,10 +183,10 @@ onMounted(() => {
             <button
               class="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
               type="button"
-              @click="openRoute('/prompts')"
+              @click="openRoute(createTarget.path)"
             >
               <Plus class="size-3.5" />
-              {{ $t('market.createChatApp') }}
+              {{ $t(createTarget.labelKey) }}
             </button>
           </div>
         </div>
@@ -260,23 +272,6 @@ onMounted(() => {
         </section>
 
         <section
-          v-else-if="activeType !== 'CHAT'"
-          class="flex min-h-[280px] flex-col items-center justify-center rounded-xl border border-dashed border-border bg-card px-6 py-12 text-center"
-        >
-          <div
-            class="flex size-12 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary"
-          >
-            <Bot class="size-5" />
-          </div>
-          <h3 class="mt-4 text-base font-semibold text-foreground">
-            {{ $t('market.comingSoonTitle') }}
-          </h3>
-          <p class="mt-1.5 max-w-md text-sm leading-6 text-muted-foreground">
-            {{ $t('market.comingSoonHint') }}
-          </p>
-        </section>
-
-        <section
           v-else
           class="market-empty relative flex min-h-[360px] items-center justify-center overflow-hidden rounded-xl border border-dashed border-border bg-card"
         >
@@ -298,9 +293,9 @@ onMounted(() => {
             <button
               class="mt-5 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
               type="button"
-              @click="openRoute('/prompts')"
+              @click="openRoute(createTarget.path)"
             >
-              {{ $t('market.createChatApp') }}
+              {{ $t(createTarget.labelKey) }}
               <ArrowRight class="size-3.5" />
             </button>
             <div class="mt-5 text-[11px] text-muted-foreground">

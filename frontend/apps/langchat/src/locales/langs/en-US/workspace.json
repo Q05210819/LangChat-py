@@ -1,0 +1,30 @@
+{
+  "title": "Workspace",
+  "description": "Isolated file spaces for conversations and runs, with directory filtering, upload and delete.",
+  "create": "New workspace",
+  "listTitle": "Workspaces",
+  "empty": "No workspaces yet. Create one to get started.",
+  "selectHint": "Select a workspace on the left to browse its files.",
+  "pathPlaceholder": "Filter by path prefix",
+  "upload": "Upload file",
+  "deleteTitle": "Delete file",
+  "deleteConfirm": "Delete \"{name}\"?",
+  "fields": {
+    "name": "Name"
+  },
+  "columns": {
+    "name": "File name",
+    "path": "Path",
+    "kind": "Kind",
+    "mediaType": "Media type",
+    "size": "Size",
+    "createdAt": "Created",
+    "actions": "Actions"
+  },
+  "messages": {
+    "nameRequired": "Workspace name is required",
+    "created": "Workspace created",
+    "uploaded": "File uploaded",
+    "deleted": "File deleted"
+  }
+}

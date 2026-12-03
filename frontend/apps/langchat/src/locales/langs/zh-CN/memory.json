@@ -1,0 +1,51 @@
+{
+  "title": "记忆管理",
+  "description": "查看和管理会话中提取的长期记忆，开启记忆提取后系统会自动沉淀事实、偏好与摘要。",
+  "clearAll": "清空记忆",
+  "settingsTitle": "记忆设置",
+  "editTitle": "编辑记忆",
+  "deleteTitle": "删除记忆",
+  "deleteConfirm": "删除后不可恢复，确认删除这条记忆吗？",
+  "clearTitle": "清空全部记忆",
+  "clearConfirm": "将删除当前范围内全部记忆，操作不可恢复，确认继续吗？",
+  "count": "共 {count} 条记忆",
+  "fields": {
+    "enabled": "启用记忆",
+    "extractionEnabled": "启用自动提取",
+    "scope": "默认范围",
+    "retentionDays": "保留天数"
+  },
+  "columns": {
+    "content": "内容",
+    "kind": "类型",
+    "scope": "范围",
+    "confidence": "置信度",
+    "status": "状态",
+    "updatedAt": "更新时间",
+    "actions": "操作"
+  },
+  "kind": {
+    "fact": "事实",
+    "preference": "偏好",
+    "summary": "摘要"
+  },
+  "scope": {
+    "org": "组织",
+    "private": "私有"
+  },
+  "status": {
+    "active": "生效中",
+    "disabled": "已停用"
+  },
+  "actions": {
+    "confirm": "确认"
+  },
+  "messages": {
+    "settingsSaved": "记忆设置已保存",
+    "confirmed": "记忆已确认生效",
+    "contentRequired": "请填写记忆内容",
+    "updated": "记忆已更新",
+    "deleted": "记忆已删除",
+    "cleared": "已清空 {count} 条记忆"
+  }
+}

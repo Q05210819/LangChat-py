@@ -13,6 +13,8 @@
   "tabWorkflow": "工作流应用",
   "tabAgentic": "智能体应用",
   "createChatApp": "创建对话应用",
+  "createWorkflowApp": "创建工作流应用",
+  "createAgenticApp": "创建智能体应用",
   "comingSoonTitle": "即将开放",
   "comingSoonHint": "工作流与智能体应用将在工作流版本能力解锁后开放，M1 暂不支持创建。",
   "noResults": "没有找到“{keyword}”",
