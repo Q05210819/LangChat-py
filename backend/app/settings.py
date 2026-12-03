@@ -129,6 +129,14 @@ class Settings(BaseSettings):
     memory_cleanup_batch_size: int = Field(default=100, gt=0, le=1000)
     memory_context_budget_ratio: float = Field(default=0.15, gt=0, le=1)
     memory_summary_schema_version: int = Field(default=1, gt=0)
+    # M5 WS8 governance. External moderation is fail-closed: an empty URL means the
+    # provider is not deployed, and any request that requires it is blocked rather than
+    # allowed through unchecked. Security events are append-only within this window and
+    # purged by the retention handler afterwards.
+    content_moderation_url: str = ''
+    content_moderation_timeout_seconds: float = Field(default=10, gt=0, le=60)
+    security_event_retention_seconds: int = Field(default=365 * 86400, gt=0)
+    content_flag_retention_seconds: int = Field(default=7 * 86400, gt=0)
 
     @property
     def skill_root(self) -> Path:

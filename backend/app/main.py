@@ -27,6 +27,9 @@ from app.db import Database
 from app.files.factory import create_storage
 from app.files.router import router as files_router
 from app.files.service import FileService
+from app.governance.alerts import COST_ALERT_JOB_KIND, CostAlertEvaluateJobHandler
+from app.governance.cleanup import RETENTION_JOB_KIND, RetentionCleanupJobHandler
+from app.governance.router import router as governance_router
 from app.jobs.dispatch import JobDispatcher
 from app.knowledge.indexing import JOB_KIND as INDEX_JOB_KIND
 from app.knowledge.indexing import IndexJobHandler
@@ -129,6 +132,12 @@ def create_app(settings: Settings) -> FastAPI:
         dispatcher.registry.register(
             CLEANUP_JOB_KIND, MemoryCleanupJobHandler(settings, database),
         )
+        dispatcher.registry.register(
+            COST_ALERT_JOB_KIND, CostAlertEvaluateJobHandler(settings, database),
+        )
+        dispatcher.registry.register(
+            RETENTION_JOB_KIND, RetentionCleanupJobHandler(settings, database),
+        )
         try:
             await interrupt_stale_runs(database)
         except Exception:
@@ -160,6 +169,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(knowledge_aigc_router)
     app.include_router(knowledge_core_router)
     app.include_router(memory_router)
+    app.include_router(governance_router)
     app.include_router(datasources_router)
     app.include_router(analysis_router)
     app.include_router(market_router)
