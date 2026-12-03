@@ -23,6 +23,7 @@ import app.governance.entities  # noqa: F401
 import app.jobs.entities  # noqa: F401
 import app.knowledge.entities  # noqa: F401
 import app.mcp.entities  # noqa: F401
+import app.media.entities  # noqa: F401
 import app.memory.entities  # noqa: F401
 import app.models.entities  # noqa: F401
 import app.observability.entities  # noqa: F401
@@ -36,7 +37,7 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0020_workspace_sandbox'
+HEAD = '0021_media_tasks'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
@@ -44,7 +45,7 @@ ORM_MODULES = (
     'app.mcp.entities', 'app.analysis.entities', 'app.prompts.entities',
     'app.workflows.entities', 'app.connectors.entities', 'app.a2a.entities',
     'app.memory.entities', 'app.governance.entities', 'app.workspace.entities',
-    'app.sandbox.entities',
+    'app.sandbox.entities', 'app.media.entities',
 )
 
 pytestmark = pytest.mark.skipif(UV is None, reason='uv is required to run the Alembic CLI')
@@ -161,7 +162,7 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'aigc_query_execution', 'aigc_datasource_scope_rule',
                              'aigc_business_connector',
                              'aigc_workspace', 'aigc_workspace_file',
-                             'aigc_sandbox_execution'}
+                             'aigc_sandbox_execution', 'aigc_media_task'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -364,6 +365,10 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'ON aigc_workspace_file (workspace_id)',
         'CREATE INDEX ix_aigc_sandbox_execution_status '
         'ON aigc_sandbox_execution (status)',
+        'CREATE TABLE aigc_media_task',
+        'CREATE INDEX ix_aigc_media_task_owner_status '
+        'ON aigc_media_task (owner_id, status)',
+        'CREATE INDEX ix_aigc_media_task_job_id ON aigc_media_task (job_id)',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout
