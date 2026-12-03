@@ -1,0 +1,25 @@
+{
+  "title": "组织架构",
+  "description": "维护部门层级结构，支持新建、编辑、启用/停用与删除。",
+  "create": "新建部门",
+  "parentPlaceholder": "选择上级部门（可选）",
+  "columns": {
+    "name": "部门名称",
+    "code": "编码",
+    "parent": "上级部门",
+    "status": "状态",
+    "createdAt": "创建时间",
+    "actions": "操作"
+  },
+  "status": {
+    "enabled": "启用",
+    "disabled": "停用"
+  },
+  "messages": {
+    "required": "请填写部门名称",
+    "saved": "保存成功",
+    "deleted": "删除成功",
+    "deleteTitle": "删除确认",
+    "deleteConfirm": "确认删除部门「{name}」吗？"
+  }
+}

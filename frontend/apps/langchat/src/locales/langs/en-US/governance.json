@@ -1,0 +1,80 @@
+{
+  "common": {
+    "enabled": "Enabled",
+    "on": "Enabled",
+    "off": "Disabled",
+    "createdAt": "Created",
+    "actions": "Actions"
+  },
+  "costAlerts": {
+    "title": "Cost Alerts",
+    "description": "Set threshold alerts on token usage or amount, notify recipients within a window.",
+    "create": "New alert",
+    "columns": {
+      "name": "Name",
+      "metric": "Metric",
+      "threshold": "Threshold",
+      "window": "Window",
+      "recipients": "Recipients"
+    },
+    "metric": {
+      "TOKEN": "Token usage",
+      "AMOUNT": "Amount"
+    },
+    "window": {
+      "DAY": "Daily",
+      "MONTH": "Monthly",
+      "TOTAL": "Total"
+    }
+  },
+  "contentReviews": {
+    "title": "Content Reviews",
+    "description": "Review content flagged by safety policies and approve or reject it.",
+    "approve": "Approve",
+    "reject": "Reject",
+    "rejectTitle": "Reject content",
+    "note": "Review note",
+    "columns": {
+      "createdAt": "Submitted",
+      "category": "Category",
+      "direction": "Direction",
+      "provider": "Provider",
+      "score": "Score",
+      "action": "Action",
+      "status": "Status",
+      "excerpt": "Excerpt"
+    },
+    "status": {
+      "PENDING_REVIEW": "Pending",
+      "APPROVED": "Approved",
+      "REJECTED": "Rejected",
+      "BLOCKED": "Blocked",
+      "PASS": "Pass",
+      "ERROR": "Error"
+    },
+    "messages": {
+      "approved": "Content approved",
+      "rejected": "Content rejected"
+    }
+  },
+  "securityEvents": {
+    "title": "Security Events",
+    "description": "Audit events for permission and policy decisions, filterable by action, request or run id.",
+    "columns": {
+      "createdAt": "Time",
+      "actor": "Actor",
+      "action": "Action",
+      "decision": "Decision",
+      "resource": "Resource",
+      "requestId": "Request ID",
+      "runId": "Run ID"
+    }
+  },
+  "messages": {
+    "required": "Please fill in the required fields",
+    "saved": "Saved",
+    "deleted": "Deleted",
+    "deleteTitle": "Delete",
+    "deleteConfirm": "Delete \"{name}\"?"
+  }
+}
