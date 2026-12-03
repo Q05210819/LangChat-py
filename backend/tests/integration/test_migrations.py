@@ -22,6 +22,7 @@ import app.files.entities  # noqa: F401
 import app.jobs.entities  # noqa: F401
 import app.knowledge.entities  # noqa: F401
 import app.mcp.entities  # noqa: F401
+import app.memory.entities  # noqa: F401
 import app.models.entities  # noqa: F401
 import app.observability.entities  # noqa: F401
 import app.prompts.entities  # noqa: F401
@@ -32,13 +33,14 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0016_knowledge_retrieval'
+HEAD = '0017_memory'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
     'app.runtime.entities', 'app.observability.entities', 'app.skills.entities',
     'app.mcp.entities', 'app.analysis.entities', 'app.prompts.entities',
     'app.workflows.entities', 'app.connectors.entities', 'app.a2a.entities',
+    'app.memory.entities',
 )
 
 pytestmark = pytest.mark.skipif(UV is None, reason='uv is required to run the Alembic CLI')
@@ -143,7 +145,9 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'aigc_workflow_revision', 'aigc_workflow_template',
                              'aigc_workflow_template_revision', 'aigc_run_checkpoint_ref',
                              'aigc_openapi_connector', 'aigc_openapi_operation',
-                             'aigc_custom_tool', 'aigc_a2a_peer', 'aigc_segment_search'}
+                             'aigc_custom_tool', 'aigc_a2a_peer', 'aigc_segment_search',
+                             'aigc_memory', 'aigc_memory_embedding',
+                             'aigc_conversation_summary', 'aigc_memory_setting'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -238,6 +242,25 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'ON aigc_segment_search (document_id)',
         'CREATE INDEX ix_aigc_segment_search_tsv ON aigc_segment_search '
         "USING GIN (to_tsvector('simple', search_text))",
+        'CREATE TABLE aigc_memory',
+        'CREATE TABLE aigc_memory_embedding',
+        'CREATE TABLE aigc_conversation_summary',
+        'CREATE TABLE aigc_memory_setting',
+        'CONSTRAINT uq_aigc_memory_embedding_model UNIQUE (memory_id, model_fingerprint)',
+        'CONSTRAINT uq_aigc_conversation_summary_range '
+        'UNIQUE (conversation_id, source_seq_start, source_seq_end)',
+        'CONSTRAINT uq_aigc_memory_setting_user UNIQUE (user_id)',
+        'REFERENCES aigc_message (id) ON DELETE SET NULL',
+        'REFERENCES aigc_memory (id) ON DELETE CASCADE',
+        'REFERENCES aigc_conversation (id) ON DELETE CASCADE',
+        'CREATE INDEX ix_aigc_memory_owner_id ON aigc_memory (owner_id)',
+        'CREATE INDEX ix_aigc_memory_status ON aigc_memory (status)',
+        'CREATE INDEX ix_aigc_memory_embedding_memory_id '
+        'ON aigc_memory_embedding (memory_id)',
+        'CREATE INDEX ix_aigc_conversation_summary_conversation_id '
+        'ON aigc_conversation_summary (conversation_id)',
+        'CREATE INDEX ix_aigc_memory_setting_organization_id '
+        'ON aigc_memory_setting (organization_id)',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout
