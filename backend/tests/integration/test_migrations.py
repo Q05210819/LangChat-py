@@ -37,7 +37,7 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0021_media_tasks'
+HEAD = '0022_accounts_membership'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
@@ -135,7 +135,8 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
 
     migrated = schema(database)
     assert migrated == orm_schema(tmp_path / 'orm.db')
-    assert set(migrated) == {'organizations', 'users', 'roles', 'menus', 'user_roles',
+    assert set(migrated) == {'accounts', 'user_organizations', 'account_trial_grants',
+                             'organizations', 'users', 'roles', 'menus', 'user_roles',
                              'role_menus', 'sessions', 'credentials', 'aigc_oss',
                              'aigc_model', 'aigc_knowledge', 'aigc_agent',
                              'aigc_agent_revision', 'aigc_conversation', 'aigc_message',
@@ -205,6 +206,81 @@ def test_0018_upgrade_preserves_existing_rows(tmp_path):
         'aigc_cost_alert_event', 'aigc_notification', 'aigc_content_policy',
         'aigc_content_check', 'aigc_security_event',
     } <= tables
+
+
+def test_0022_backfills_accounts_memberships_and_slugs(tmp_path):
+    database = tmp_path / 'backfill.db'
+    url = sqlite_url(database).render_as_string()
+
+    alembic(tmp_path, url, 'upgrade', '0017_memory')
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO organizations (id, name) VALUES "
+                "('org_default', 'Default Org'), ('org-2', 'Second Org')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO users (id, organization_id, username, password_hash, email, "
+                "status, create_time, update_time) VALUES "
+                "('u-alice', 'org_default', 'alice', 'hash-alice', 'Alice@Example.com', 1, "
+                "111, 111), "
+                "('u-bob', 'org-2', 'bob', 'hash-bob', NULL, 1, 222, 222)"
+            )
+    finally:
+        engine.dispose()
+
+    alembic(tmp_path, url, 'upgrade', 'head')
+
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.connect() as connection:
+            accounts = [tuple(row) for row in connection.exec_driver_sql(
+                'SELECT id, email, password_hash FROM accounts ORDER BY email'
+            )]
+            user_links = [tuple(row) for row in connection.exec_driver_sql(
+                'SELECT users.id, users.account_id, accounts.email FROM users '
+                'JOIN accounts ON accounts.id = users.account_id ORDER BY users.id'
+            )]
+            memberships = [tuple(row) for row in connection.exec_driver_sql(
+                'SELECT account_id, organization_id, user_id, status, is_default '
+                'FROM user_organizations ORDER BY user_id'
+            )]
+            slugs = dict(tuple(row) for row in connection.exec_driver_sql(
+                'SELECT id, slug FROM organizations'
+            ))
+            org_defaults = [tuple(row) for row in connection.exec_driver_sql(
+                "SELECT status, data_region, settings_json FROM organizations "
+                "WHERE id = 'org_default'"
+            )]
+    finally:
+        engine.dispose()
+
+    # Every user got exactly one account, with lowercased email or a unique placeholder.
+    assert len(accounts) == 2
+    assert accounts[0][1] == 'alice@example.com'
+    assert accounts[0][2] == 'hash-alice'
+    assert accounts[1][1] == 'u-bob@org_default.invalid'
+    assert accounts[1][2] == 'hash-bob'
+
+    # users.account_id points at those accounts.
+    assert [row[0] for row in user_links] == ['u-alice', 'u-bob']
+    assert user_links[0][1] and user_links[1][1]
+    assert user_links[0][1] != user_links[1][1]
+    assert user_links[0][2] == 'alice@example.com'
+    assert user_links[1][2] == 'u-bob@org_default.invalid'
+
+    # Active default membership rows, one per user, in the user's own organization.
+    assert [(row[1], row[3], row[4]) for row in memberships] == [
+        ('org_default', 'ACTIVE', 1), ('org-2', 'ACTIVE', 1),
+    ]
+    assert [row[0] for row in memberships] == [row[1] for row in user_links]
+
+    # Slugs are unique: the legacy org keeps 'default', the rest derive from their id.
+    assert slugs == {'org_default': 'default', 'org-2': 'org-org-2'}
+
+    # NOT NULL organization columns fall back to their server defaults.
+    assert org_defaults == [('ACTIVE', 'default', '{}')]
 
 
 def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_path):
