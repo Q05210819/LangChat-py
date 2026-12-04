@@ -1,0 +1,194 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "name": "phase2-brand-tokens",
+  "version": "1.0.0",
+  "description": "LangChat 二期品牌 token 唯一映射源。默认值全部取自现有设计系统（frontend/packages/@core/base/design/src/design-tokens/default.css、frontend/apps/langchat/src/styles/index.scss、frontend/apps/langchat/src/theme/naive-overrides.ts 的 NaiveCommonTokens 与 frontend/apps/langchat/src/preferences.ts），不引入定制 logo/资产。brand-theme.css 只消费本文件声明的 CSS 变量；不得硬编码零散色值。颜色以 HSL 分量（如 \"212 100% 45%\"）存储，消费端统一写作 hsl(var(--x))，与 vben 设计系统一致。",
+  "color": {
+    "primary": {
+      "value": "hsl(212 100% 45%)",
+      "cssVar": "--primary",
+      "hslComponents": "212 100% 45%",
+      "naiveToken": "primaryColor",
+      "source": "preferences.ts theme.colorPrimary / default.css --primary"
+    },
+    "primaryForeground": {
+      "value": "hsl(0 0% 98%)",
+      "cssVar": "--primary-foreground",
+      "hslComponents": "0 0% 98%",
+      "naiveToken": "baseColor",
+      "source": "default.css --primary-foreground"
+    },
+    "background": {
+      "value": "hsl(0 0% 100%)",
+      "cssVar": "--background",
+      "hslComponents": "0 0% 100%",
+      "naiveToken": "bodyColor",
+      "source": "default.css --background"
+    },
+    "surface": {
+      "value": "hsl(0 0% 100%)",
+      "cssVar": "--card",
+      "hslComponents": "0 0% 100%",
+      "naiveToken": "cardColor",
+      "source": "default.css --card"
+    },
+    "popover": {
+      "value": "hsl(0 0% 100%)",
+      "cssVar": "--popover",
+      "hslComponents": "0 0% 100%",
+      "naiveToken": "popoverColor",
+      "source": "default.css --popover"
+    },
+    "foreground": {
+      "value": "hsl(210 6% 21%)",
+      "cssVar": "--foreground",
+      "hslComponents": "210 6% 21%",
+      "naiveToken": "textColorBase",
+      "source": "default.css --foreground"
+    },
+    "mutedForeground": {
+      "value": "hsl(240 3.8% 46.1%)",
+      "cssVar": "--muted-foreground",
+      "hslComponents": "240 3.8% 46.1%",
+      "naiveToken": null,
+      "source": "default.css --muted-foreground"
+    },
+    "border": {
+      "value": "hsl(240 5.9% 90%)",
+      "cssVar": "--border",
+      "hslComponents": "240 5.9% 90%",
+      "naiveToken": "borderColor",
+      "source": "default.css --border"
+    },
+    "success": {
+      "value": "hsl(144 57% 58%)",
+      "cssVar": "--vxe-ui-status-success-color",
+      "hslSourceVar": "--success",
+      "hslComponents": "144 57% 58%",
+      "naiveToken": "successColor",
+      "source": "default.css --success；vxe-table/style.css --vxe-ui-status-success-color = hsl(var(--success))"
+    },
+    "warning": {
+      "value": "hsl(42 84% 61%)",
+      "cssVar": "--vxe-ui-status-warning-color",
+      "hslSourceVar": "--warning",
+      "hslComponents": "42 84% 61%",
+      "naiveToken": "warningColor",
+      "source": "default.css --warning；vxe-table/style.css --vxe-ui-status-warning-color = hsl(var(--warning))"
+    },
+    "error": {
+      "value": "hsl(359.33 100% 65.1%)",
+      "cssVar": "--vxe-ui-status-error-color",
+      "hslSourceVar": "--destructive",
+      "hslComponents": "359.33 100% 65.1%",
+      "naiveToken": "errorColor",
+      "source": "default.css --destructive；vxe-table/style.css --vxe-ui-status-error-color = hsl(var(--destructive))"
+    }
+  },
+  "typography": {
+    "fontFamily": {
+      "value": "-apple-system, blinkmacsystemfont, 'Segoe UI', roboto, 'Helvetica Neue', arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji'",
+      "cssVar": "--font-family",
+      "source": "default.css --font-family"
+    },
+    "fontSizeBase": {
+      "value": "16px",
+      "cssVar": "--font-size-base",
+      "source": "default.css --font-size-base（preferences.theme.fontSize 可覆盖）"
+    },
+    "menuFontSize": {
+      "value": "calc(var(--font-size-base) * 0.875)",
+      "cssVar": "--menu-font-size",
+      "source": "default.css --menu-font-size"
+    }
+  },
+  "spacing": {
+    "unit": {
+      "value": "4px",
+      "note": "Tailwind 4px 基准间距单位；vben 组件直接使用 Tailwind spacing scale，无独立全局变量。"
+    },
+    "scale": {
+      "xs": "0.25rem",
+      "sm": "0.5rem",
+      "md": "1rem",
+      "lg": "1.5rem",
+      "xl": "2rem"
+    }
+  },
+  "radius": {
+    "base": {
+      "value": "0rem",
+      "cssVar": "--radius",
+      "naiveToken": "borderRadius",
+      "note": "运行时 preferences.ts theme.radius='0' 由 @core/preferences updateCSSVariables 写入 --radius: 0rem（方角、配合 dashedBorder）。design-tokens/default.css 静态默认 0.5rem，运行时被 preferences 覆盖，useNaiveDesignTokens 读取 --radius 得到 '0rem'。"
+    },
+    "sm": { "value": "calc(var(--radius) * 0.5)" },
+    "md": { "value": "var(--radius)" },
+    "lg": { "value": "calc(var(--radius) * 2)" }
+  },
+  "darkMode": {
+    "selector": ".dark",
+    "note": "@core/preferences update-css-variables.ts 在 document.documentElement 上 toggle 'dark'；同时保留 data-theme='default' 等内建主题变体。暗色下 --background/--card/--popover/--foreground/--border/--muted-foreground 由 design-tokens/dark.css 重定义，品牌别名沿用同名 token 自动切换。primary 保持同一品牌主色（dark.css 未另行改写 --primary）。",
+    "color": {
+      "primary": { "cssVar": "--primary" },
+      "primaryForeground": { "cssVar": "--primary-foreground" },
+      "background": { "cssVar": "--background" },
+      "surface": { "cssVar": "--card" },
+      "popover": { "cssVar": "--popover" },
+      "foreground": { "cssVar": "--foreground" },
+      "mutedForeground": { "cssVar": "--muted-foreground" },
+      "border": { "cssVar": "--border" }
+    }
+  },
+  "componentAliases": {
+    "button": { "radius": "$radius.base", "primaryBackground": "$color.primary", "primaryForeground": "$color.primaryForeground" },
+    "card": { "color": "$color.surface", "border": "$color.border", "radius": "$radius.base" },
+    "input": { "border": "$color.border", "radius": "$radius.base" },
+    "tag": { "border": "$color.border", "radius": "$radius.base" },
+    "popover": { "color": "$color.popover", "radius": "$radius.base" },
+    "loginSurface": { "color": "$color.surface", "border": "$color.border", "radius": "$radius.base" },
+    "marketCard": { "color": "$color.surface", "border": "$color.border", "radius": "$radius.base" }
+  },
+  "cssVariableMap": {
+    "--primary": "212 100% 45%",
+    "--primary-foreground": "0 0% 98%",
+    "--background": "0 0% 100%",
+    "--card": "0 0% 100%",
+    "--popover": "0 0% 100%",
+    "--foreground": "210 6% 21%",
+    "--muted-foreground": "240 3.8% 46.1%",
+    "--border": "240 5.9% 90%",
+    "--success": "144 57% 58%",
+    "--warning": "42 84% 61%",
+    "--destructive": "359.33 100% 65.1%",
+    "--vxe-ui-status-success-color": "hsl(var(--success))",
+    "--vxe-ui-status-warning-color": "hsl(var(--warning))",
+    "--vxe-ui-status-error-color": "hsl(var(--destructive))",
+    "--border-style": "dashed（preferences.theme.dashedBorder=true；solid 时由设置面板切换）",
+    "--radius": "0rem",
+    "--font-family": "见 typography.fontFamily",
+    "--font-size-base": "16px"
+  },
+  "naiveMapping": {
+    "note": "createNaiveThemeOverrides(commonTokens) 消费 useNaiveDesignTokens() 的 NaiveCommonTokens；下表为 token -> commonTokens 键的落点。",
+    "commonTokens": {
+      "primaryColor": "$color.primary",
+      "primaryColorHover": "--primary-600",
+      "primaryColorPressed": "--primary-700",
+      "baseColor": "$color.primaryForeground",
+      "bodyColor": "$color.background",
+      "cardColor": "$color.surface",
+      "tableColor": "$color.surface",
+      "popoverColor": "$color.popover",
+      "modalColor": "$color.popover",
+      "textColorBase": "$color.foreground",
+      "borderColor": "$color.border",
+      "dividerColor": "$color.border",
+      "successColor": "$color.success",
+      "warningColor": "$color.warning",
+      "errorColor": "$color.error",
+      "borderRadius": "$radius.base"
+    },
+    "componentLevel": "Button.borderRadiusMedium / Card.borderRadius / Input.borderRadius 等均由 commonTokens.borderRadius（=--radius）派生，见 frontend/apps/langchat/src/theme/naive-overrides.ts。"
+  }
+}
