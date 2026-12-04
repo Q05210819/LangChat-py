@@ -1,0 +1,25 @@
+{
+  "title": "Departments",
+  "description": "Maintain the department hierarchy with create, edit, enable/disable and delete.",
+  "create": "New department",
+  "parentPlaceholder": "Select parent department (optional)",
+  "columns": {
+    "name": "Name",
+    "code": "Code",
+    "parent": "Parent",
+    "status": "Status",
+    "createdAt": "Created",
+    "actions": "Actions"
+  },
+  "status": {
+    "enabled": "Enabled",
+    "disabled": "Disabled"
+  },
+  "messages": {
+    "required": "Please enter a department name",
+    "saved": "Saved",
+    "deleted": "Deleted",
+    "deleteTitle": "Delete",
+    "deleteConfirm": "Delete department \"{name}\"?"
+  }
+}

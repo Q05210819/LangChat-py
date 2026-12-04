@@ -12,9 +12,10 @@ import re
 
 from app.api.errors import PlatformError
 from app.auth.principal import Principal
+from app.connectors.service import ConnectorService
 from app.models.types import ToolSpec
 from app.skills.entities import Skill, SkillVersion
-from app.skills.service import SkillService
+from app.skills.service import SkillService, actions_list
 from app.tools.registry import ToolRegistry
 from app.tools.types import ToolDefinition
 
@@ -78,4 +79,28 @@ def build_skill_registry(
             ),
             executor=_executor(principal, service, version.id),
         ))
+    return ToolRegistry(definitions)
+
+
+def build_action_registry(
+    principal: Principal, connectors: ConnectorService,
+    pairs: list[tuple[Skill, SkillVersion]],
+) -> ToolRegistry:
+    """Expose each skill version's immutable actions as callable tools.
+
+    The action snapshot supplies the advertised schema; the executor re-resolves the
+    ``toolRef`` on every call, so a deleted or revoked connector is rejected then rather
+    than silently skipped here.
+    """
+    definitions: list[ToolDefinition] = []
+    for _skill, version in pairs:
+        for action in actions_list(version.actions_json):
+            definitions.append(connectors.action_definition(
+                principal,
+                name=str(action.get('name') or ''),
+                description=str(action.get('description') or ''),
+                tool_ref=str(action.get('tool_ref') or ''),
+                input_schema=action.get('input_schema') or {},
+                approval_required=bool(action.get('approval_required')),
+            ))
     return ToolRegistry(definitions)

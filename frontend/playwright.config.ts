@@ -46,6 +46,18 @@ export default defineConfig({
         storageState: path.join(acceptDir, 'playwright-admin.json'),
       },
     },
+    {
+      name: 'phase2',
+      testMatch: /phase2-m7\.spec\.ts$/,
+      dependencies: ['setup'],
+      use: {
+        storageState: path.join(acceptDir, 'playwright-admin.json'),
+      },
+    },
+    {
+      name: 'phase2-permissions',
+      testMatch: /phase2-m7-permissions\.spec\.ts$/,
+    },
   ],
   webServer: {
     command:

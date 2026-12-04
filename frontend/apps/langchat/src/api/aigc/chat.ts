@@ -18,18 +18,34 @@ export const CHAT_ROLE = {
 export const CHAT_STREAM_EVENT = {
   ANALYSIS_ECHART: 'analysis.echart',
   ANALYSIS_TABLE: 'analysis.table',
+  APPROVAL_REQUIRED: 'approval.required',
+  ARTIFACT_CREATED: 'artifact.created',
   DONE: 'done',
   ERROR: 'error',
   LOG_DELTA: 'log.delta',
+  MEDIA_GENERATE: 'media.generate',
   MESSAGE_COMPLETED: 'message.completed',
   MESSAGE_DELTA: 'message.delta',
   MESSAGE_START: 'message.start',
   MESSAGE_STOP: 'message.stop',
   RAG_RETRIEVED: 'rag.retrieved',
+  REVIEW_REQUIRED: 'review-required',
+  RUN_COMPLETED: 'run.completed',
+  RUN_FAILED: 'run.failed',
+  RUN_INTERRUPTED: 'run.interrupted',
+  RUN_RESUMED: 'run.resumed',
   TIMEOUT: 'timeout',
+  TOOL_AFTER: 'tool.after',
   TOOL_BEFORE: 'tool.before',
+  TOOL_ERROR: 'tool.error',
   TOOL_EXECUTED: 'tool.executed',
+  WORKFLOW_NODE_COMPLETED: 'workflow.node.completed',
+  WORKFLOW_NODE_STARTED: 'workflow.node.started',
 } as const;
+
+/** 事件流中可能出现的全部事件名联合。 */
+export type ChatStreamEventType =
+  (typeof CHAT_STREAM_EVENT)[keyof typeof CHAT_STREAM_EVENT];
 
 /**
  * 会话实体。
@@ -129,14 +145,34 @@ export interface MessageEventQuery {
 
 /**
  * 流式事件对象。
+ *
+ * 说明：线上 SSE 帧本身不携带 seq / runId / eventId，`runId` 仅从分片 id 的
+ * `chatcmpl-` 前缀解析，`seq` 只在 `GET /runs/{id}/events` 的 JSON 事件里出现，
+ * 此处字段用于统一承载补拉事件与在线事件。
  */
 export interface AgentChatStreamEvent {
   completionId?: string;
   conversationId?: string;
   created?: number;
+  eventId?: string;
   eventType?: string;
   id?: string;
   payload?: OpenAiChatCompletionChunk | { marker: '[DONE]' };
+  runId?: string;
+  seq?: number;
+}
+
+/** 一次流请求中解析出的运行元信息（首次出现 runId 时上报）。 */
+export interface ChatRunMeta {
+  conversationId?: string;
+  runId: string;
+}
+
+/** 一个已解析的 SSE 数据块。 */
+export interface SseBlock {
+  data: string;
+  event?: string;
+  id?: string;
 }
 
 export interface OpenAiDeltaEventPayload {
@@ -244,8 +280,9 @@ export interface ToolExecutionPayload {
   toolName?: string;
 }
 
-interface StreamHandlers {
+export interface StreamHandlers {
   onEvent?: (event: AgentChatStreamEvent) => void;
+  onRunMeta?: (meta: ChatRunMeta) => void;
 }
 
 /**
@@ -332,59 +369,116 @@ export async function createChatCompletionStreamApi(
     );
   }
 
-  const reader = response.body?.getReader();
-  if (!reader) {
+  if (!response.body) {
     throw new Error($t('chat.runtime.errors.apiStreamEmpty'));
   }
 
-  const decoder = new TextDecoder();
-  let buffer = '';
+  const emittedRunId = { value: '' };
+  await consumeSse(response, (block) => {
+    const event = parseChatStreamBlock(block);
+    if (!event) {
+      return;
+    }
+    handlers.onEvent?.(event);
+    if (event.runId && emittedRunId.value !== event.runId) {
+      emittedRunId.value = event.runId;
+      handlers.onRunMeta?.({
+        conversationId: event.conversationId,
+        runId: event.runId,
+      });
+    }
+  });
+}
 
-  while (true) {
-    const { done, value } = await reader.read();
-    buffer += decoder.decode(value || new Uint8Array(), {
-      stream: !done,
-    });
-    const blocks = buffer.split('\n\n');
-    buffer = blocks.pop() || '';
+/**
+ * 解析单个 SSE 数据块（以空行分隔）。遵循 SSE 规范：
+ * - `data:` 多行以 `\n` 连接；
+ * - 字段值去除一个前导空格；
+ * - 以 `:` 开头的注释行忽略。
+ */
+export function parseSseBlock(block: string): SseBlock | null {
+  const dataLines: string[] = [];
+  let event: string | undefined;
+  let id: string | undefined;
 
-    for (const block of blocks) {
-      const parsedEvent = parseStreamEventBlock(block);
-      if (parsedEvent) {
-        handlers.onEvent?.(parsedEvent);
+  for (const rawLine of block.split(/\r?\n/u)) {
+    if (!rawLine || rawLine.startsWith(':')) {
+      continue;
+    }
+    const sep = rawLine.indexOf(':');
+    const field = sep === -1 ? rawLine : rawLine.slice(0, sep);
+    let value = sep === -1 ? '' : rawLine.slice(sep + 1);
+    if (value.startsWith(' ')) {
+      value = value.slice(1);
+    }
+    switch (field) {
+      case 'data': {
+        dataLines.push(value);
+        break;
+      }
+      case 'event': {
+        event = value.trim();
+        break;
+      }
+      case 'id': {
+        id = value.trim();
+        break;
+      }
+      default: {
+        break;
       }
     }
+  }
 
+  if (dataLines.length === 0) {
+    return null;
+  }
+  return { data: dataLines.join('\n'), event, id };
+}
+
+/**
+ * 消费一个 SSE 响应的全部数据块，逐块回调（自动处理跨 chunk 的半包与结尾残包）。
+ */
+export async function consumeSse(
+  response: Response,
+  onBlock: (block: SseBlock) => void,
+): Promise<void> {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    return;
+  }
+  const decoder = new TextDecoder();
+  let buffer = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+    const blocks = buffer.split(/\r?\n\r?\n/u);
+    buffer = blocks.pop() || '';
+    for (const block of blocks) {
+      const parsed = parseSseBlock(block);
+      if (parsed) {
+        onBlock(parsed);
+      }
+    }
     if (done) {
       break;
     }
   }
-
   if (buffer.trim()) {
-    const parsedEvent = parseStreamEventBlock(buffer);
-    if (parsedEvent) {
-      handlers.onEvent?.(parsedEvent);
+    const parsed = parseSseBlock(buffer);
+    if (parsed) {
+      onBlock(parsed);
     }
   }
 }
 
-function parseStreamEventBlock(block: string) {
-  const lines = block
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  let eventName = '';
-  let dataText = '';
-
-  for (const line of lines) {
-    if (line.startsWith('event:')) {
-      eventName = line.slice(6).trim();
-    }
-    if (line.startsWith('data:')) {
-      dataText += line.slice(5).trim();
-    }
-  }
-
+/**
+ * 将底层 SSE 数据块转换为统一的对话流事件。
+ */
+export function parseChatStreamBlock(
+  block: SseBlock,
+): AgentChatStreamEvent | null {
+  const dataText = block.data.trim();
   if (!dataText) {
     return null;
   }
@@ -392,19 +486,31 @@ function parseStreamEventBlock(block: string) {
     return {
       created: Date.now(),
       eventType: CHAT_STREAM_EVENT.DONE,
-      payload: {
-        marker: '[DONE]',
-      },
-    } as AgentChatStreamEvent;
+      payload: { marker: '[DONE]' },
+    };
   }
+  let payload: OpenAiChatCompletionChunk;
+  try {
+    payload = JSON.parse(dataText) as OpenAiChatCompletionChunk;
+  } catch {
+    return null;
+  }
+  return toStreamEvent(payload, block.event, block.id);
+}
 
-  const payload = JSON.parse(dataText) as OpenAiChatCompletionChunk;
-  return toStreamEvent(payload, eventName);
+/** 从 `chatcmpl-<runId>` 形式的分片 id 中解析运行 id。 */
+export function extractRunId(id?: string): string | undefined {
+  if (!id || !id.startsWith('chatcmpl-')) {
+    return undefined;
+  }
+  const runId = id.slice('chatcmpl-'.length);
+  return runId || undefined;
 }
 
 function toStreamEvent(
   payload: OpenAiChatCompletionChunk,
   sseEventName?: string,
+  sseId?: string,
 ): AgentChatStreamEvent {
   const delta = payload.choices?.[0]?.delta;
   const deltaEvent = delta?.event;
@@ -419,9 +525,11 @@ function toStreamEvent(
     completionId: payload.id,
     conversationId: detailConversationId || undefined,
     created: payload.created,
+    eventId: sseId,
     eventType: inferredEventType,
     id: buildStreamEventId(payload, inferredEventType, deltaEvent),
     payload,
+    runId: extractRunId(payload.id),
   };
 }
 

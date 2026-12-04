@@ -1,0 +1,80 @@
+{
+  "common": {
+    "enabled": "启用",
+    "on": "已启用",
+    "off": "已停用",
+    "createdAt": "创建时间",
+    "actions": "操作"
+  },
+  "costAlerts": {
+    "title": "成本告警",
+    "description": "按 Token 用量或金额设置阈值告警，在指定窗口内触发通知。",
+    "create": "新建告警",
+    "columns": {
+      "name": "名称",
+      "metric": "指标",
+      "threshold": "阈值",
+      "window": "窗口",
+      "recipients": "接收人"
+    },
+    "metric": {
+      "TOKEN": "Token 用量",
+      "AMOUNT": "金额"
+    },
+    "window": {
+      "DAY": "按天",
+      "MONTH": "按月",
+      "TOTAL": "累计"
+    }
+  },
+  "contentReviews": {
+    "title": "内容复核",
+    "description": "复核内容安全策略标记的待审内容，批准放行或驳回。",
+    "approve": "批准",
+    "reject": "驳回",
+    "rejectTitle": "驳回内容",
+    "note": "复核备注",
+    "columns": {
+      "createdAt": "提交时间",
+      "category": "类别",
+      "direction": "方向",
+      "provider": "提供方",
+      "score": "评分",
+      "action": "处置",
+      "status": "状态",
+      "excerpt": "内容摘要"
+    },
+    "status": {
+      "PENDING_REVIEW": "待复核",
+      "APPROVED": "已批准",
+      "REJECTED": "已驳回",
+      "BLOCKED": "已拦截",
+      "PASS": "通过",
+      "ERROR": "异常"
+    },
+    "messages": {
+      "approved": "已批准放行",
+      "rejected": "已驳回"
+    }
+  },
+  "securityEvents": {
+    "title": "安全事件",
+    "description": "查看权限与策略决策的审计事件，可按动作、请求或运行 ID 过滤。",
+    "columns": {
+      "createdAt": "时间",
+      "actor": "操作者",
+      "action": "动作",
+      "decision": "决策",
+      "resource": "资源",
+      "requestId": "请求 ID",
+      "runId": "运行 ID"
+    }
+  },
+  "messages": {
+    "required": "请填写必填项",
+    "saved": "保存成功",
+    "deleted": "删除成功",
+    "deleteTitle": "删除确认",
+    "deleteConfirm": "确认删除「{name}」吗？"
+  }
+}

@@ -4,7 +4,9 @@ adapter in :mod:`app.api.sse` owns the wire conversion."""
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import uuid4
 
+from app.auth.entities import now_ms
 from app.models.types import ModelMessage
 
 TERMINAL_RUN_STATUSES = frozenset(
@@ -23,6 +25,9 @@ class RunInput:
     messages: Sequence[ModelMessage] = ()
     attachments: Sequence[dict[str, Any]] = ()
     revision_id: str | None = None
+    # Durable workflow child runs point at the run that spawned them. The child inherits
+    # the parent's principal and budget; it can never widen either.
+    parent_run_id: str | None = None
     model: str | None = None
     temperature: float | None = None
     top_p: float | None = None
@@ -36,6 +41,11 @@ class RunEvent:
     type: str
     payload: dict[str, Any] = field(default_factory=dict)
     schema_version: int = 1
+    # Persisted events carry a stable public id and a creation timestamp. Both are filled
+    # when the event is emitted; the defaults keep old constructors (tests, chat runs)
+    # working without threading them through every call site.
+    event_id: str = field(default_factory=lambda: uuid4().hex)
+    created_at: int = field(default_factory=now_ms)
 
 
 @dataclass(frozen=True)

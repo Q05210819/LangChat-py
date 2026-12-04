@@ -29,7 +29,7 @@ from app.analysis.structure import (
 )
 from app.api.errors import PlatformError
 from app.auth.credentials import CredentialService, EncryptedSecret
-from app.auth.entities import Credential
+from app.auth.entities import Credential, UserDepartment
 from app.auth.principal import Principal
 from app.settings import Settings
 
@@ -128,8 +128,17 @@ class DatasourceService:
         self, db: AsyncSession, principal: Principal, body: DatasourceInput,
     ) -> Datasource:
         values = self._validated(body, None)
+        owner_id = principal.user_id if principal.kind == 'USER' else None
+        department_id = None
+        if owner_id:
+            department_id = await db.scalar(select(UserDepartment.department_id).where(
+                UserDepartment.user_id == owner_id,
+                UserDepartment.is_primary.is_(True),
+            ))
         row = Datasource(
             organization_id=principal.organization_id,
+            owner_id=owner_id,
+            department_id=department_id,
             creator=principal.subject_id,
             updater=principal.subject_id,
         )

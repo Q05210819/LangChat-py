@@ -28,6 +28,7 @@ class KnowledgeBase(Identity, Audit, Base):
         ForeignKey('organizations.id'), index=True,
     )
     owner_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    department_id: Mapped[str | None] = mapped_column(String(50), index=True)
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str | None] = mapped_column(Text)
     cover_url: Mapped[str | None] = mapped_column(String(500))
@@ -38,6 +39,9 @@ class KnowledgeBase(Identity, Audit, Base):
     min_score: Mapped[float] = mapped_column(Double, default=0.0)
     visibility: Mapped[str] = mapped_column(String(20), default='PRIVATE')
     status: Mapped[int] = mapped_column(Integer, default=1)
+    # M4 retrieval profile (VECTOR_ONLY/HYBRID_*), topK, RRF k and reranker settings.
+    # NULL keeps the phase-1 vector-only behaviour for knowledge bases never configured.
+    retrieval_config_json: Mapped[str | None] = mapped_column(Text)
 
 
 class KnowledgeDocument(Identity, Audit, Base):
@@ -73,6 +77,10 @@ class KnowledgeDocument(Identity, Audit, Base):
     char_count: Mapped[int] = mapped_column(Integer, default=0)
     segment_count: Mapped[int] = mapped_column(Integer, default=0)
     active_generation_id: Mapped[str | None] = mapped_column(String(50))
+    # Desired parser/OCR fingerprint and the one that produced the current segments.
+    # They differ exactly for dirty documents that reconciliation should reparse.
+    parser_fingerprint: Mapped[str | None] = mapped_column(String(200))
+    last_parsed_fingerprint: Mapped[str | None] = mapped_column(String(200))
 
 
 class KnowledgeSegment(Identity, Audit, Base):
@@ -150,6 +158,30 @@ class SegmentVector(Identity, Audit, Base):
     content_revision: Mapped[int] = mapped_column(Integer)
     dimension: Mapped[int] = mapped_column(Integer)
     embedding: Mapped[str] = mapped_column(Text)
+
+
+class SegmentSearch(Identity, Audit, Base):
+    """Keyword-search mirror of one segment, kept revision-consistent with it.
+
+    PostgreSQL queries it with ``to_tsvector``/``plainto_tsquery``; SQLite tests use the
+    deterministic lexical adapter in ``hybrid.py`` over the same rows. The row is only a
+    candidate source: authorization still runs against ``aigc_knowledge`` in SQL.
+    """
+
+    __tablename__ = 'aigc_segment_search'
+    __table_args__ = (UniqueConstraint('segment_id'),)
+
+    segment_id: Mapped[str] = mapped_column(
+        ForeignKey('aigc_segment.id', ondelete='CASCADE'), index=True,
+    )
+    knowledge_id: Mapped[str] = mapped_column(
+        ForeignKey('aigc_knowledge.id', ondelete='CASCADE'), index=True,
+    )
+    document_id: Mapped[str] = mapped_column(
+        ForeignKey('aigc_docs.id', ondelete='CASCADE'), index=True,
+    )
+    content_revision: Mapped[int] = mapped_column(Integer, default=1)
+    search_text: Mapped[str] = mapped_column(Text)
 
 
 register_resource('knowledge', KnowledgeBase)

@@ -8,6 +8,7 @@ outcome. The partial unique index on ``aigc_run`` serializes active runs per con
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 from contextlib import suppress
 from dataclasses import dataclass, replace
@@ -25,14 +26,22 @@ from app.api.sse import chunk_for_event
 from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize
 from app.auth.principal import Principal
+from app.connectors.service import ConnectorService
 from app.db import Database
+from app.governance.alerts import CostAlertService
+from app.governance.quota import QuotaService
 from app.knowledge.retrieval import RetrievalService
 from app.mcp.service import McpService
 from app.models.service import ModelService
 from app.models.types import ModelChunk, ModelMessage, SamplingParams, Usage
 from app.observability.usage import record_model_call, usage_dict
 from app.runtime.admission import Admission
-from app.runtime.context import RunContext, merge_turns, trim_messages
+from app.runtime.context import (
+    RunContext,
+    estimate_tokens,
+    merge_turns,
+    trim_messages,
+)
 from app.runtime.entities import (
     ACTIVE_RUN_STATUSES,
     Conversation,
@@ -46,7 +55,9 @@ from app.settings import Settings
 from app.skills.service import SkillService
 from app.tools.mcp import McpManager
 from app.tools.registry import merge_registries
-from app.tools.skills import build_skill_registry
+from app.tools.skills import build_action_registry, build_skill_registry
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -137,7 +148,8 @@ class RunService:
         self.database = database
         self.models = ModelService(settings)
         self.conversations = ConversationService(settings)
-        self.skills = SkillService(settings, database)
+        self.connectors = ConnectorService(settings, database)
+        self.skills = SkillService(settings, database, connectors=self.connectors)
         self.mcp = McpService()
         self.mcp_manager = McpManager(settings)
         self.admission = Admission(
@@ -205,7 +217,14 @@ class RunService:
             pairs = (
                 await self.skills.for_run(db, principal, skill_ids) if skill_ids else []
             )
-            registry = build_skill_registry(principal, self.skills, pairs) if pairs else None
+            registry = None
+            if pairs:
+                # Skill document tools and versioned connector actions are advertised
+                # together; collisions get a deterministic numeric suffix.
+                registry = merge_registries(
+                    build_skill_registry(principal, self.skills, pairs),
+                    build_action_registry(principal, self.connectors, pairs),
+                )
 
             mcp_ids = list(resolved.definition.get('mcpIds') or [])
             mcp_servers = (
@@ -247,6 +266,7 @@ class RunService:
                 agent_id=resolved.agent_id,
                 agent_revision_id=resolved.revision_id,
                 conversation_id=conversation.id,
+                parent_run_id=run_input.parent_run_id,
                 api_key_id=principal.subject_id if principal.kind == 'API_KEY' else None,
                 status='QUEUED',
                 model=model.model,
@@ -259,6 +279,19 @@ class RunService:
                 await db.flush()
             except IntegrityError as exc:
                 raise PlatformError('RUN_CONFLICT', '该会话已有运行中的请求', 409) from exc
+
+            # Reserve quota at admission, inside the same transaction that creates the run.
+            # A quota rejection (or a missing price snapshot for a cost cap) refuses the
+            # call here rather than overspending later.
+            estimated_tokens = sum(estimate_tokens(item.content) for item in messages) + reserved
+            await QuotaService(self.settings, self.database).reserve(
+                db, principal, run_id=run.id,
+                estimated_tokens=estimated_tokens,
+                billing_type=model.billing_type,
+                input_price=model.input_price,
+                output_price=model.output_price,
+                times_price=model.times_price,
+            )
 
             seq = await self.conversations.last_seq(db, conversation.id)
             for message in new_messages:
@@ -430,6 +463,7 @@ class RunService:
         context = prepared.context
         usage = handle.usage
         now = now_ms()
+        call_amount = None
         async with self.database.sessions.begin() as db:
             result = await db.execute(update(Run).where(
                 Run.id == handle.run_id, Run.status.in_(ACTIVE_RUN_STATUSES),
@@ -480,7 +514,7 @@ class RunService:
                     create_time=now,
                 ))
             if handle.model_called:
-                record_model_call(
+                call_row = record_model_call(
                     db,
                     run_id=handle.run_id,
                     organization_id=context.principal.organization_id,
@@ -499,7 +533,28 @@ class RunService:
                     status='SUCCESS' if status == 'COMPLETED' else 'ERROR',
                     error_code=error_code,
                 )
+                call_amount = call_row.amount
             await db.flush()
+        # Settlement runs after the run's terminal state is committed, so a settlement or
+        # alert failure can never roll back the model-call billing row. Unknown usage keeps
+        # the reservation for manual reconciliation; it is never settled as zero.
+        try:
+            async with self.database.sessions.begin() as governance_db:
+                quotas = QuotaService(self.settings, self.database)
+                if handle.model_called:
+                    await quotas.settle(
+                        governance_db, run_id=handle.run_id,
+                        usage=usage, amount=call_amount,
+                    )
+                    await CostAlertService(
+                        self.settings, self.database,
+                    ).evaluate_after_settlement(
+                        governance_db, context.principal.organization_id, handle.run_id,
+                    )
+                else:
+                    await quotas.release(governance_db, run_id=handle.run_id)
+        except Exception:
+            logger.exception('governance settlement failed for run %s', handle.run_id)
         handle.result = RunResult(
             run_id=handle.run_id,
             conversation_id=prepared.conversation_id,

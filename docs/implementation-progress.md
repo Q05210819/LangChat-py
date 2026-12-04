@@ -441,7 +441,7 @@
 - `README.md`：依赖、Compose/本地启动、关键配置、模型与权限、扩展连接、测试命令、备份恢复、前端许可与当前限制、故障处理。
 - `deploy/backup-restore.md`：数据库/文件卷/主密钥的备份与隔离恢复步骤、验证清单与风险。
 - `docs/capacity-report.md`、`docs/restore-report.md`：测量/演练方法、待填结果与已完成的替代验证。
-- `docs/frontend-changes.md`：记录 T13 无前端改动、T14 E2E 未创建的原因。
+- `docs/frontend-changes.md`：记录 T13 无前端改动；T14 E2E **已创建** `frontend/tests/e2e/phase1.spec.ts`（含 `auth.setup.ts`/`playwright.config.ts`），2026-12-02 在真实前后端链路执行 **11 passed（43.9 s）**，详见 `docs/frontend-changes.md`。
 
 ### 自动验证（2026-12-02 最终）
 

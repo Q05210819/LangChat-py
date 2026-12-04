@@ -13,7 +13,7 @@ from fastapi.responses import Response
 from app.api.errors import PlatformError, ok
 from app.auth.router import DB, Current
 from app.files.router import CHUNK_SIZE
-from app.skills.schemas import SkillFileInput, SkillInput
+from app.skills.schemas import SkillFileInput, SkillInput, SkillVersionInput
 from app.skills.service import SkillService, tags_list, tags_text
 
 router = APIRouter(prefix='/api/v1/aigc/skills', tags=['skills'])
@@ -142,6 +142,26 @@ async def write_file(
         db, current.principal, skill_id, body.path, body.content,
     )
     return ok(service.dto(row))
+
+
+@router.post('/{skill_id}/versions')
+async def append_skill_version(
+    skill_id: str, body: SkillVersionInput, request: Request, db: DB, current: Current,
+):
+    service = _service(request)
+    actions = [action.model_dump(by_alias=False) for action in body.actions]
+    version = await service.append_version(
+        db, current.principal, skill_id, actions,
+    )
+    return ok(service.version_dto(version))
+
+
+@router.get('/{skill_id}/versions/{version_no}/actions')
+async def skill_actions(
+    skill_id: str, version_no: int, request: Request, db: DB, current: Current,
+):
+    service = _service(request)
+    return ok(await service.actions_of(db, current.principal, skill_id, version_no))
 
 
 @router.get('/{skill_id}/download')

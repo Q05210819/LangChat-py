@@ -184,6 +184,7 @@ class SqlExecutor:
         allowed_tables: set[str] | frozenset[str],
         allowed_schemas: set[str] | frozenset[str] | None = None,
         max_rows: int | None = None,
+        params: dict[str, Any] | None = None,
     ) -> QueryResult:
         validate_readonly_sql(
             sql, db_type=spec.db_type, allowed_tables=allowed_tables,
@@ -195,7 +196,7 @@ class SqlExecutor:
             async with asyncio.timeout(self.settings.analysis_query_timeout_seconds):
                 async with engine.connect() as connection:
                     await self._readonly(connection, spec)
-                    result = await connection.execute(sa.text(sql))
+                    result = await connection.execute(sa.text(sql), params or {})
                     columns = list(result.keys())
                     rows = result.mappings().fetchmany(limit + 1)
             truncated = len(rows) > limit

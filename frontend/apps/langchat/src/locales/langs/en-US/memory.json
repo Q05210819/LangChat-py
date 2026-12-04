@@ -1,0 +1,51 @@
+{
+  "title": "Memory",
+  "description": "Review and manage long-term memories extracted from conversations. With extraction enabled, the system captures facts, preferences and summaries automatically.",
+  "clearAll": "Clear memory",
+  "settingsTitle": "Memory settings",
+  "editTitle": "Edit memory",
+  "deleteTitle": "Delete memory",
+  "deleteConfirm": "This memory will be permanently deleted. Continue?",
+  "clearTitle": "Clear all memory",
+  "clearConfirm": "All memories in the current scope will be deleted permanently. Continue?",
+  "count": "{count} memories",
+  "fields": {
+    "enabled": "Enable memory",
+    "extractionEnabled": "Auto extraction",
+    "scope": "Default scope",
+    "retentionDays": "Retention days"
+  },
+  "columns": {
+    "content": "Content",
+    "kind": "Kind",
+    "scope": "Scope",
+    "confidence": "Confidence",
+    "status": "Status",
+    "updatedAt": "Updated",
+    "actions": "Actions"
+  },
+  "kind": {
+    "fact": "Fact",
+    "preference": "Preference",
+    "summary": "Summary"
+  },
+  "scope": {
+    "org": "Organization",
+    "private": "Private"
+  },
+  "status": {
+    "active": "Active",
+    "disabled": "Disabled"
+  },
+  "actions": {
+    "confirm": "Activate"
+  },
+  "messages": {
+    "settingsSaved": "Memory settings saved",
+    "confirmed": "Memory activated",
+    "contentRequired": "Memory content is required",
+    "updated": "Memory updated",
+    "deleted": "Memory deleted",
+    "cleared": "Cleared {count} memories"
+  }
+}

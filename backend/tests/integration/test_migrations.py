@@ -13,27 +13,39 @@ import pytest
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.engine import URL
 
-import app.agents.entities  # noqa: F401  registers the ORM tables compared below
+import app.a2a.entities  # noqa: F401  registers the ORM tables compared below
+import app.agents.entities  # noqa: F401
 import app.analysis.entities  # noqa: F401
 import app.auth.entities  # noqa: F401
+import app.connectors.entities  # noqa: F401
 import app.files.entities  # noqa: F401
+import app.governance.entities  # noqa: F401
 import app.jobs.entities  # noqa: F401
 import app.knowledge.entities  # noqa: F401
 import app.mcp.entities  # noqa: F401
+import app.media.entities  # noqa: F401
+import app.memory.entities  # noqa: F401
 import app.models.entities  # noqa: F401
 import app.observability.entities  # noqa: F401
+import app.prompts.entities  # noqa: F401
 import app.runtime.entities  # noqa: F401
+import app.sandbox.entities  # noqa: F401
 import app.skills.entities  # noqa: F401
+import app.workflows.entities  # noqa: F401
+import app.workspace.entities  # noqa: F401
 from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0011_observability'
+HEAD = '0021_media_tasks'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
     'app.runtime.entities', 'app.observability.entities', 'app.skills.entities',
-    'app.mcp.entities', 'app.analysis.entities',
+    'app.mcp.entities', 'app.analysis.entities', 'app.prompts.entities',
+    'app.workflows.entities', 'app.connectors.entities', 'app.a2a.entities',
+    'app.memory.entities', 'app.governance.entities', 'app.workspace.entities',
+    'app.sandbox.entities', 'app.media.entities',
 )
 
 pytestmark = pytest.mark.skipif(UV is None, reason='uv is required to run the Alembic CLI')
@@ -131,7 +143,26 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'aigc_docs', 'aigc_segment', 'aigc_job',
                              'aigc_index_generation', 'aigc_segment_vector',
                              'aigc_skill', 'aigc_skill_version', 'aigc_mcp',
-                             'aigc_datasource', 'aigc_agent_api_key'}
+                             'aigc_datasource', 'aigc_agent_api_key',
+                             'departments', 'user_departments', 'aigc_data_scope_grant',
+                             'aigc_business_permission_map', 'aigc_prompt_template',
+                             'aigc_prompt_template_revision', 'aigc_workflow',
+                             'aigc_workflow_revision', 'aigc_workflow_template',
+                             'aigc_workflow_template_revision', 'aigc_run_checkpoint_ref',
+                             'aigc_openapi_connector', 'aigc_openapi_operation',
+                             'aigc_custom_tool', 'aigc_a2a_peer', 'aigc_segment_search',
+                             'aigc_memory', 'aigc_memory_embedding',
+                             'aigc_conversation_summary', 'aigc_memory_setting',
+                             'aigc_model_route', 'aigc_quota',
+                             'aigc_quota_reservation', 'aigc_cost_alert',
+                             'aigc_cost_alert_event', 'aigc_notification',
+                             'aigc_content_policy', 'aigc_content_check',
+                             'aigc_security_event', 'aigc_semantic_model',
+                             'aigc_semantic_model_revision', 'aigc_query_review',
+                             'aigc_query_execution', 'aigc_datasource_scope_rule',
+                             'aigc_business_connector',
+                             'aigc_workspace', 'aigc_workspace_file',
+                             'aigc_sandbox_execution', 'aigc_media_task'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -140,6 +171,40 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
 
     alembic(tmp_path, url, 'upgrade', 'head')
     assert schema(database) == migrated
+
+
+def test_0018_upgrade_preserves_existing_rows(tmp_path):
+    database = tmp_path / 'existing.db'
+    url = sqlite_url(database).render_as_string()
+
+    alembic(tmp_path, url, 'upgrade', '0017_memory')
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO organizations (id, name) VALUES ('org-1', 'Existing Org')"
+            )
+    finally:
+        engine.dispose()
+
+    alembic(tmp_path, url, 'upgrade', 'head')
+    assert version_rows(database) == [(HEAD,)]
+
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.connect() as connection:
+            rows = [tuple(row) for row in connection.exec_driver_sql(
+                'SELECT id, name FROM organizations'
+            )]
+            tables = set(inspect(engine).get_table_names())
+    finally:
+        engine.dispose()
+    assert rows == [('org-1', 'Existing Org')]
+    assert {
+        'aigc_model_route', 'aigc_quota', 'aigc_quota_reservation', 'aigc_cost_alert',
+        'aigc_cost_alert_event', 'aigc_notification', 'aigc_content_policy',
+        'aigc_content_check', 'aigc_security_event',
+    } <= tables
 
 
 def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_path):
@@ -179,6 +244,131 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'ON aigc_conversation (api_key_id)',
         'CREATE INDEX ix_aigc_run_api_key_id ON aigc_run (api_key_id)',
         'CREATE INDEX ix_aigc_model_call_model_id ON aigc_model_call (model_id)',
+        'CONSTRAINT aigc_prompt_template_revision_template_id_revision_no_key '
+        'UNIQUE (template_id, revision_no)',
+        'CREATE INDEX ix_aigc_prompt_template_owner_id ON aigc_prompt_template (owner_id)',
+        'CONSTRAINT user_departments_pkey PRIMARY KEY (user_id, department_id)',
+        'CONSTRAINT departments_organization_id_code_key UNIQUE (organization_id, code)',
+        'CONSTRAINT aigc_workflow_revision_workflow_id_revision_no_key '
+        'UNIQUE (workflow_id, revision_no)',
+        'CONSTRAINT aigc_workflow_template_revision_template_id_revision_no_key '
+        'UNIQUE (template_id, revision_no)',
+        'REFERENCES aigc_workflow_revision (id) ON DELETE SET NULL',
+        'CREATE INDEX ix_aigc_run_department_id ON aigc_run (department_id)',
+        'CREATE TABLE checkpoints',
+        'CREATE TABLE checkpoint_blobs',
+        'CREATE TABLE checkpoint_writes',
+        'CREATE TABLE checkpoint_migrations',
+        'CREATE INDEX checkpoints_thread_id_idx ON checkpoints (thread_id)',
+        'INSERT INTO checkpoint_migrations (v) VALUES (0), (1), (2), (3), (4), (5), (6), '
+        '(7), (8), (9)',
+        'CREATE TABLE aigc_openapi_connector',
+        'CREATE TABLE aigc_openapi_operation',
+        'CREATE TABLE aigc_custom_tool',
+        'CREATE TABLE aigc_a2a_peer',
+        'CONSTRAINT aigc_openapi_operation_connector_id_operation_key_key '
+        'UNIQUE (connector_id, operation_key)',
+        'CONSTRAINT aigc_openapi_operation_connector_id_tool_name_key '
+        'UNIQUE (connector_id, tool_name)',
+        'REFERENCES aigc_openapi_connector (id) ON DELETE CASCADE',
+        'REFERENCES credentials (id) ON DELETE SET NULL',
+        'CREATE INDEX ix_aigc_openapi_connector_organization_id '
+        'ON aigc_openapi_connector (organization_id)',
+        'CREATE INDEX ix_aigc_custom_tool_organization_id '
+        'ON aigc_custom_tool (organization_id)',
+        'CREATE INDEX ix_aigc_a2a_peer_organization_id ON aigc_a2a_peer (organization_id)',
+        'ALTER TABLE aigc_skill_version ADD COLUMN actions_json TEXT',
+        'ALTER TABLE aigc_knowledge ADD COLUMN retrieval_config_json TEXT',
+        'ALTER TABLE aigc_docs ADD COLUMN parser_fingerprint VARCHAR(200)',
+        'ALTER TABLE aigc_docs ADD COLUMN last_parsed_fingerprint VARCHAR(200)',
+        'CREATE TABLE aigc_segment_search',
+        'CONSTRAINT aigc_segment_search_segment_id_key UNIQUE (segment_id)',
+        'CREATE INDEX ix_aigc_segment_search_segment_id '
+        'ON aigc_segment_search (segment_id)',
+        'CREATE INDEX ix_aigc_segment_search_knowledge_id '
+        'ON aigc_segment_search (knowledge_id)',
+        'CREATE INDEX ix_aigc_segment_search_document_id '
+        'ON aigc_segment_search (document_id)',
+        'CREATE INDEX ix_aigc_segment_search_tsv ON aigc_segment_search '
+        "USING GIN (to_tsvector('simple', search_text))",
+        'CREATE TABLE aigc_memory',
+        'CREATE TABLE aigc_memory_embedding',
+        'CREATE TABLE aigc_conversation_summary',
+        'CREATE TABLE aigc_memory_setting',
+        'CONSTRAINT uq_aigc_memory_embedding_model UNIQUE (memory_id, model_fingerprint)',
+        'CONSTRAINT uq_aigc_conversation_summary_range '
+        'UNIQUE (conversation_id, source_seq_start, source_seq_end)',
+        'CONSTRAINT uq_aigc_memory_setting_user UNIQUE (user_id)',
+        'REFERENCES aigc_message (id) ON DELETE SET NULL',
+        'REFERENCES aigc_memory (id) ON DELETE CASCADE',
+        'REFERENCES aigc_conversation (id) ON DELETE CASCADE',
+        'CREATE INDEX ix_aigc_memory_owner_id ON aigc_memory (owner_id)',
+        'CREATE INDEX ix_aigc_memory_status ON aigc_memory (status)',
+        'CREATE INDEX ix_aigc_memory_embedding_memory_id '
+        'ON aigc_memory_embedding (memory_id)',
+        'CREATE INDEX ix_aigc_conversation_summary_conversation_id '
+        'ON aigc_conversation_summary (conversation_id)',
+        'CREATE INDEX ix_aigc_memory_setting_organization_id '
+        'ON aigc_memory_setting (organization_id)',
+        'CREATE TABLE aigc_model_route',
+        'CREATE TABLE aigc_quota',
+        'CREATE TABLE aigc_quota_reservation',
+        'CREATE TABLE aigc_cost_alert',
+        'CREATE TABLE aigc_cost_alert_event',
+        'CREATE TABLE aigc_notification',
+        'CREATE TABLE aigc_content_policy',
+        'CREATE TABLE aigc_content_check',
+        'CREATE TABLE aigc_security_event',
+        'CONSTRAINT uq_aigc_quota_reservation_run_quota UNIQUE (run_id, quota_id)',
+        'CONSTRAINT uq_aigc_cost_alert_event_idempotency UNIQUE (idempotency_key)',
+        'REFERENCES aigc_quota (id) ON DELETE CASCADE',
+        'REFERENCES aigc_cost_alert (id) ON DELETE CASCADE',
+        'REFERENCES aigc_run (id) ON DELETE SET NULL',
+        'CREATE INDEX ix_aigc_model_route_organization_id '
+        'ON aigc_model_route (organization_id)',
+        'CREATE INDEX ix_aigc_quota_subject_id ON aigc_quota (subject_id)',
+        'CREATE INDEX ix_aigc_quota_reservation_quota_id '
+        'ON aigc_quota_reservation (quota_id)',
+        'CREATE INDEX ix_aigc_notification_recipient_user_id '
+        'ON aigc_notification (recipient_user_id)',
+        'CREATE INDEX ix_aigc_content_check_status ON aigc_content_check (status)',
+        'CREATE INDEX ix_aigc_security_event_run_id ON aigc_security_event (run_id)',
+        'CREATE TABLE aigc_semantic_model',
+        'CREATE TABLE aigc_semantic_model_revision',
+        'CREATE TABLE aigc_query_review',
+        'CREATE TABLE aigc_query_execution',
+        'CREATE TABLE aigc_datasource_scope_rule',
+        'CREATE TABLE aigc_business_connector',
+        'CONSTRAINT aigc_semantic_model_organization_id_datasource_id_name_key '
+        'UNIQUE (organization_id, datasource_id, name)',
+        'CONSTRAINT aigc_semantic_model_revision_semantic_model_id_revision_no_key '
+        'UNIQUE (semantic_model_id, revision_no)',
+        'CONSTRAINT aigc_query_execution_query_review_id_idempotency_key_key '
+        'UNIQUE (query_review_id, idempotency_key)',
+        'REFERENCES aigc_datasource (id) ON DELETE CASCADE',
+        'REFERENCES aigc_semantic_model (id) ON DELETE CASCADE',
+        'REFERENCES aigc_query_review (id) ON DELETE CASCADE',
+        'REFERENCES aigc_data_scope_grant (id) ON DELETE SET NULL',
+        'CREATE INDEX ix_aigc_semantic_model_status ON aigc_semantic_model (status)',
+        'CREATE INDEX ix_aigc_query_review_status ON aigc_query_review (status)',
+        'CREATE INDEX ix_aigc_query_execution_idempotency_key '
+        'ON aigc_query_execution (idempotency_key)',
+        'CREATE TABLE aigc_workspace',
+        'CREATE TABLE aigc_workspace_file',
+        'CREATE TABLE aigc_sandbox_execution',
+        'CONSTRAINT aigc_workspace_conversation_id_name_key UNIQUE (conversation_id, name)',
+        'CONSTRAINT aigc_workspace_file_workspace_id_path_key UNIQUE (workspace_id, path)',
+        'REFERENCES aigc_workspace (id) ON DELETE CASCADE',
+        'REFERENCES aigc_oss (id) ON DELETE SET NULL',
+        'CREATE INDEX ix_aigc_workspace_status ON aigc_workspace (status)',
+        'CREATE INDEX ix_aigc_workspace_file_workspace_id '
+        'ON aigc_workspace_file (workspace_id)',
+        'CREATE INDEX ix_aigc_sandbox_execution_status '
+        'ON aigc_sandbox_execution (status)',
+        'CREATE TABLE aigc_media_task',
+        'CREATE INDEX ix_aigc_media_task_owner_status '
+        'ON aigc_media_task (owner_id, status)',
+        'CREATE INDEX ix_aigc_media_task_job_id ON aigc_media_task (job_id)',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout

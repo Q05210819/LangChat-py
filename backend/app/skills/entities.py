@@ -44,6 +44,9 @@ class SkillVersion(Identity, Audit, Base):
     workspace_path: Mapped[str] = mapped_column(String(1000))
     entry_file: Mapped[str] = mapped_column(String(255), default='SKILL.md')
     metadata_json: Mapped[str] = mapped_column(Text, default='{}')
+    # Versioned tool-action definitions (name/description/inputSchema/toolRef/
+    # approvalRequired). Old rows read as ``[]``; a new version snapshots the list.
+    actions_json: Mapped[str | None] = mapped_column(Text)
     source: Mapped[str] = mapped_column(String(20), default='ZIP')
     file_count: Mapped[int] = mapped_column(Integer, default=0)
     package_size: Mapped[int] = mapped_column(BigInteger, default=0)

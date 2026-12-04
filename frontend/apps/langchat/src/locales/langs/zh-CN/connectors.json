@@ -1,0 +1,71 @@
+{
+  "title": "连接器 / 自定义工具 / A2A",
+  "description": "管理 OpenAPI 连接器、自定义 HTTP 工具与 A2A 对等代理，支持发现、连通性测试与启用开关。",
+  "columns": {
+    "enabled": "启用",
+    "updatedAt": "更新时间",
+    "actions": "操作"
+  },
+  "values": {
+    "on": "已启用",
+    "off": "已停用",
+    "yes": "是",
+    "no": "否"
+  },
+  "fields": {
+    "timeout": "超时（秒）"
+  },
+  "openapi": {
+    "tab": "OpenAPI 连接器",
+    "create": "新建连接器",
+    "discover": "发现操作",
+    "test": "连通性测试",
+    "spec": "OpenAPI 规范（JSON）",
+    "columns": {
+      "name": "名称",
+      "baseUrl": "基础地址",
+      "operations": "操作数",
+      "status": "状态"
+    },
+    "discoverResult": "发现完成：新增 {added}，变更 {changed}，移除 {removed}",
+    "testOk": "连通正常（HTTP {status}，{ms} ms）",
+    "testFail": "连通失败（HTTP {status}）"
+  },
+  "custom": {
+    "tab": "自定义工具",
+    "create": "新建工具",
+    "description": "描述",
+    "parameters": "参数定义（JSON）",
+    "columns": {
+      "name": "名称",
+      "method": "方法",
+      "url": "请求地址",
+      "toolName": "工具名",
+      "approval": "需审批"
+    }
+  },
+  "a2a": {
+    "tab": "A2A 对等代理",
+    "create": "新建对等代理",
+    "discover": "发现技能",
+    "allowedSkills": "允许的技能",
+    "allowedSkillsHint": "输入技能名称后回车添加，留空表示允许全部",
+    "columns": {
+      "name": "名称",
+      "cardUrl": "Agent Card 地址",
+      "protocol": "协议版本",
+      "skills": "已允许 / 全部",
+      "status": "状态"
+    },
+    "discoverResult": "发现 {count} 个技能（协议 {protocol}）"
+  },
+  "messages": {
+    "required": "请填写必填项",
+    "invalidJson": "JSON 内容格式不正确",
+    "created": "创建成功",
+    "saved": "保存成功",
+    "deleted": "删除成功",
+    "deleteTitle": "删除确认",
+    "deleteConfirm": "确认删除「{name}」吗？"
+  }
+}

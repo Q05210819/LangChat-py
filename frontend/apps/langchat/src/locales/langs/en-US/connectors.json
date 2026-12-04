@@ -1,0 +1,71 @@
+{
+  "title": "Connectors / Custom Tools / A2A",
+  "description": "Manage OpenAPI connectors, custom HTTP tools and A2A peers, with discovery, connectivity testing and enable toggles.",
+  "columns": {
+    "enabled": "Enabled",
+    "updatedAt": "Updated",
+    "actions": "Actions"
+  },
+  "values": {
+    "on": "Enabled",
+    "off": "Disabled",
+    "yes": "Yes",
+    "no": "No"
+  },
+  "fields": {
+    "timeout": "Timeout (s)"
+  },
+  "openapi": {
+    "tab": "OpenAPI connectors",
+    "create": "New connector",
+    "discover": "Discover",
+    "test": "Test",
+    "spec": "OpenAPI spec (JSON)",
+    "columns": {
+      "name": "Name",
+      "baseUrl": "Base URL",
+      "operations": "Operations",
+      "status": "Status"
+    },
+    "discoverResult": "Discovery done: {added} added, {changed} changed, {removed} removed",
+    "testOk": "Reachable (HTTP {status}, {ms} ms)",
+    "testFail": "Unreachable (HTTP {status})"
+  },
+  "custom": {
+    "tab": "Custom tools",
+    "create": "New tool",
+    "description": "Description",
+    "parameters": "Parameters (JSON)",
+    "columns": {
+      "name": "Name",
+      "method": "Method",
+      "url": "URL template",
+      "toolName": "Tool name",
+      "approval": "Approval"
+    }
+  },
+  "a2a": {
+    "tab": "A2A peers",
+    "create": "New peer",
+    "discover": "Discover",
+    "allowedSkills": "Allowed skills",
+    "allowedSkillsHint": "Type a skill name and press Enter; leave empty to allow all",
+    "columns": {
+      "name": "Name",
+      "cardUrl": "Agent card URL",
+      "protocol": "Protocol",
+      "skills": "Allowed / All",
+      "status": "Status"
+    },
+    "discoverResult": "Discovered {count} skills (protocol {protocol})"
+  },
+  "messages": {
+    "required": "Please fill in the required fields",
+    "invalidJson": "Invalid JSON",
+    "created": "Created",
+    "saved": "Saved",
+    "deleted": "Deleted",
+    "deleteTitle": "Delete",
+    "deleteConfirm": "Delete \"{name}\"?"
+  }
+}

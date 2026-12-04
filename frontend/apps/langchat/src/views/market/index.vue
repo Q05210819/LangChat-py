@@ -1,13 +1,15 @@
 <script lang="ts" setup>
 import type { AigcAgent } from '#/api/aigc/agent';
+import type { MarketAppType } from '#/api/aigc/market';
 
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { Page } from '@vben/common-ui';
 import {
   ArrowRight,
   Bot,
+  Plus,
   Search,
   SvgGithubIcon,
 } from '@vben/icons';
@@ -17,7 +19,7 @@ import { preferences, usePreferences } from '@vben/preferences';
 import { NInput, NSpin } from 'naive-ui';
 
 import { message } from '#/adapter/naive';
-import { agentApi } from '#/api/aigc/agent';
+import { listMarketAgents } from '#/api/aigc/market';
 import {
   LANGCHAT_PRODUCT_LINKS,
   LANGCHAT_PRODUCT_TEAM,
@@ -43,19 +45,32 @@ const logoSrc = computed(() =>
 const loading = ref(false);
 const keyword = ref('');
 const items = ref<AigcAgent[]>([]);
+const activeType = ref<MarketAppType>('CHAT');
 
-const publishedAgents = computed(() =>
-  items.value.filter(
-    (item) => String(item.status || '').toUpperCase() === 'PUBLISHED',
-  ),
-);
+const TABS: { labelKey: string; value: MarketAppType }[] = [
+  { labelKey: 'market.tabChat', value: 'CHAT' },
+  { labelKey: 'market.tabWorkflow', value: 'WORKFLOW' },
+  { labelKey: 'market.tabAgentic', value: 'AGENTIC' },
+];
 
-const filteredPublishedAgents = computed(() => {
+// 每个应用类型对应一个真实可用的创建入口，不再使用“即将开放”占位。
+const CREATE_TARGETS: Record<
+  MarketAppType,
+  { labelKey: string; path: string }
+> = {
+  AGENTIC: { labelKey: 'market.createAgenticApp', path: '/agents' },
+  CHAT: { labelKey: 'market.createChatApp', path: '/prompts' },
+  WORKFLOW: { labelKey: 'market.createWorkflowApp', path: '/workflows' },
+};
+
+const createTarget = computed(() => CREATE_TARGETS[activeType.value]);
+
+const filteredAgents = computed(() => {
   const query = keyword.value.trim().toLowerCase();
   if (!query) {
-    return publishedAgents.value;
+    return items.value;
   }
-  return publishedAgents.value.filter((item) =>
+  return items.value.filter((item) =>
     [item.agentName, item.description, item.tags]
       .map((value) => String(value ?? '').toLowerCase())
       .some((value) => value.includes(query)),
@@ -65,7 +80,7 @@ const filteredPublishedAgents = computed(() => {
 async function loadList() {
   loading.value = true;
   try {
-    items.value = await agentApi.list();
+    items.value = await listMarketAgents({ appType: activeType.value });
   } finally {
     loading.value = false;
   }
@@ -83,6 +98,10 @@ function enterMarketAgent(item: AigcAgent) {
   }
   void router.push(`/market/${id}/chat`);
 }
+
+watch(activeType, () => {
+  void loadList();
+});
 
 async function initializePage() {
   await Promise.all([loadLookups(), loadList()]);
@@ -144,7 +163,7 @@ onMounted(() => {
                 </span>
                 <span>{{
                   $t('market.publishedCount', {
-                    count: publishedAgents.length,
+                    count: items.length,
                   })
                 }}</span>
               </div>
@@ -164,10 +183,10 @@ onMounted(() => {
             <button
               class="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
               type="button"
-              @click="openRoute('/about')"
+              @click="openRoute(createTarget.path)"
             >
-              {{ $t('market.aboutProject') }}
-              <ArrowRight class="size-3.5" />
+              <Plus class="size-3.5" />
+              {{ $t(createTarget.labelKey) }}
             </button>
           </div>
         </div>
@@ -177,22 +196,26 @@ onMounted(() => {
         <div
           class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between"
         >
-          <div>
-            <div class="flex items-center gap-2">
-              <h2 class="text-base font-semibold text-foreground">
-                {{ $t('market.plazaTitle') }}
-              </h2>
-              <span
-                class="rounded-md bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground"
-              >
-                {{
-                  $t('market.plazaCount', { count: publishedAgents.length })
-                }}
-              </span>
-            </div>
-            <p class="mt-1 text-xs text-muted-foreground">
-              {{ $t('market.plazaDescription') }}
-            </p>
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              v-for="tab in TABS"
+              :key="tab.value"
+              class="inline-flex h-8 cursor-pointer items-center rounded-lg border px-3 text-xs font-medium transition-colors"
+              :class="
+                activeType === tab.value
+                  ? 'border-primary/30 bg-primary/10 text-primary'
+                  : 'border-border bg-background/60 text-muted-foreground hover:text-foreground'
+              "
+              type="button"
+              @click="activeType = tab.value"
+            >
+              {{ $t(tab.labelKey) }}
+            </button>
+            <span
+              class="rounded-md bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground"
+            >
+              {{ $t('market.plazaCount', { count: items.length }) }}
+            </span>
           </div>
 
           <NInput
@@ -210,11 +233,11 @@ onMounted(() => {
 
       <NSpin :show="loading" class="min-h-[420px] w-full">
         <div
-          v-if="filteredPublishedAgents.length > 0"
+          v-if="filteredAgents.length > 0"
           class="grid w-full gap-3 md:grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
         >
           <MarketCard
-            v-for="item in filteredPublishedAgents"
+            v-for="item in filteredAgents"
             :key="item.id || item.agentName"
             :item="item"
             :knowledge-options="lookups.knowledges"
@@ -270,9 +293,9 @@ onMounted(() => {
             <button
               class="mt-5 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
               type="button"
-              @click="openRoute('/agents')"
+              @click="openRoute(createTarget.path)"
             >
-              {{ $t('market.goToAgentAdmin') }}
+              {{ $t(createTarget.labelKey) }}
               <ArrowRight class="size-3.5" />
             </button>
             <div class="mt-5 text-[11px] text-muted-foreground">
@@ -326,5 +349,4 @@ onMounted(() => {
   mask-image: radial-gradient(circle at 82% 45%, black, transparent 68%);
   opacity: 0.5;
 }
-
 </style>

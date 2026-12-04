@@ -1,0 +1,29 @@
+{
+  "title": "视频生成",
+  "description": "选择文生视频模型，配置提示词与参数，提交任务并轮询生成进度。",
+  "model": "生成模型",
+  "prompt": "提示词",
+  "promptPlaceholder": "描述你想要生成的视频，例如：城市夜景延时摄影，霓虹灯光",
+  "negativePrompt": "反向提示词",
+  "negativePromptPlaceholder": "描述不希望出现的内容（可选）",
+  "aspectRatio": "宽高比例",
+  "resolution": "分辨率",
+  "duration": "时长（秒）",
+  "generate": "生成视频",
+  "resultTitle": "生成结果",
+  "emptyResult": "提交任务后，进度与结果将展示在这里",
+  "status": {
+    "QUEUED": "排队中",
+    "RUNNING": "生成中",
+    "SUCCEEDED": "已完成",
+    "FAILED": "已失败"
+  },
+  "messages": {
+    "selectModel": "请选择视频模型",
+    "promptRequired": "请输入提示词",
+    "submitted": "任务已提交，正在生成…",
+    "succeeded": "视频生成完成",
+    "failed": "生成失败{code}",
+    "polling": "正在生成，请稍候…"
+  }
+}

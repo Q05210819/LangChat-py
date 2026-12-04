@@ -11,10 +11,10 @@ from fastapi import APIRouter, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.entities import Agent, AgentApiKey
+from app.agents.entities import Agent, AgentApiKey, APP_TYPES
 from app.agents.service import AgentService
-from app.api.errors import PlatformDTO, ok
-from app.auth.policy import resource_predicate
+from app.api.errors import PlatformDTO, PlatformError, ok
+from app.auth.data_scope import visible_predicate
 from app.auth.principal import Principal
 from app.auth.router import DB, Current
 from app.observability.entities import ModelCall
@@ -78,11 +78,20 @@ class MarketService:
     def __init__(self, agents: AgentService):
         self.agents = agents
 
-    async def list_agents(self, db: AsyncSession, principal: Principal) -> list[Agent]:
-        rows = await db.scalars(select(Agent).where(
-            resource_predicate(Agent, principal, 'use', kind='agent'),
+    async def list_agents(
+        self, db: AsyncSession, principal: Principal, app_type: str | None = None,
+    ) -> list[Agent]:
+        predicate = await visible_predicate(db, Agent, principal, 'use', kind='agent')
+        query = select(Agent).where(
+            Agent.organization_id == principal.organization_id,
+            predicate,
             Agent.status == 'PUBLISHED',
-        ).order_by(Agent.create_time.desc(), Agent.id))
+        )
+        if app_type:
+            query = query.where(Agent.app_type == app_type)
+        rows = await db.scalars(
+            query.order_by(Agent.create_time.desc(), Agent.id),
+        )
         return list(rows)
 
     async def stats(
@@ -130,9 +139,19 @@ def service(request: Request) -> MarketService:
 
 
 @router.get('/agents')
-async def market_agents(db: DB, current: Current, request: Request):
+async def market_agents(
+    db: DB,
+    current: Current,
+    request: Request,
+    app_type: str | None = Query(default=None, alias='appType'),
+):
     market = service(request)
-    rows = await market.list_agents(db, current.principal)
+    normalized = None
+    if app_type:
+        normalized = app_type.strip().upper()
+        if normalized not in APP_TYPES:
+            raise PlatformError('COMMON_400', f'未知应用类型 {app_type}', 400)
+    rows = await market.list_agents(db, current.principal, normalized)
     return ok([market.agents.dto(row) for row in rows])
 
 

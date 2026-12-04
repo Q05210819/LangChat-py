@@ -16,6 +16,7 @@ import zipfile
 from pathlib import Path
 from uuid import uuid4
 
+import jsonschema
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +24,7 @@ from app.api.errors import PlatformError
 from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize
 from app.auth.principal import Principal
+from app.connectors.service import ConnectorService
 from app.db import Database
 from app.settings import Settings
 from app.skills.entities import Skill, SkillVersion
@@ -35,10 +37,11 @@ from app.skills.package import (
     skill_metadata,
     split_frontmatter,
 )
-from app.skills.schemas import SkillDTO
+from app.skills.schemas import SkillActionDTO, SkillDTO, SkillVersionDTO
 
 VISIBILITIES = frozenset({'PRIVATE', 'ORG'})
 TEXT_CHARS = 200_000
+MAX_ACTIONS = 64
 
 
 def tags_text(value) -> str:
@@ -80,11 +83,26 @@ def _metadata(raw: str | None) -> dict:
     return parsed if isinstance(parsed, dict) else {}
 
 
+def actions_list(raw: str | None) -> list[dict]:
+    """Decode the immutable action snapshot; legacy rows read as an empty list."""
+    try:
+        parsed = json.loads(raw or '[]')
+    except json.JSONDecodeError:
+        return []
+    return [item for item in parsed if isinstance(item, dict)] if isinstance(parsed, list) else []
+
+
 class SkillService:
-    def __init__(self, settings: Settings, database: Database):
+    def __init__(
+        self, settings: Settings, database: Database, *,
+        connectors: ConnectorService | None = None,
+    ):
         self.settings = settings
         self.database = database
         self.root = Path(settings.skill_root)
+        # Tool refs are resolved through the same connector service used at runtime, so
+        # save-time and call-time authorization cannot drift apart.
+        self.connectors = connectors or ConnectorService(settings, database)
 
     # -- DTO and access ---------------------------------------------------------------
 
@@ -233,7 +251,7 @@ class SkillService:
 
     async def _new_version(
         self, db: AsyncSession, skill: Skill, populate, metadata: dict,
-        source: str, package_size: int,
+        source: str, package_size: int, actions: list[dict] | None = None,
     ) -> SkillVersion:
         last = await db.scalar(select(func.max(SkillVersion.version_no)).where(
             SkillVersion.skill_id == skill.id,
@@ -250,6 +268,7 @@ class SkillService:
             workspace_path=f'{skill.id}/{version_id}',
             entry_file=skill.entry_file or ENTRY_FILE,
             metadata_json=json.dumps(metadata, ensure_ascii=False),
+            actions_json=json.dumps(actions or [], ensure_ascii=False),
             source=source,
             file_count=file_count,
             package_size=size,
@@ -259,6 +278,116 @@ class SkillService:
         db.add(version)
         await db.flush()
         return version
+
+    @staticmethod
+    def version_dto(version: SkillVersion) -> SkillVersionDTO:
+        return SkillVersionDTO(
+            id=version.id,
+            skill_id=version.skill_id,
+            version_no=version.version_no,
+            entry_file=version.entry_file or ENTRY_FILE,
+            source=version.source,
+            actions=[
+                SkillActionDTO(**item) for item in actions_list(version.actions_json)
+            ],
+            create_time=version.create_time,
+        )
+
+    async def _validate_actions(
+        self, db: AsyncSession, principal: Principal, actions: list[dict],
+    ) -> list[dict]:
+        """Validate every action before a new immutable version is written.
+
+        A toolRef must resolve to an enabled, authorized tool of the same organization;
+        the schema must be a valid JSON Schema object; names are unique. WRITE actions
+        are pinned to ``approvalRequired`` regardless of what the caller sent.
+        """
+        if len(actions) > MAX_ACTIONS:
+            raise PlatformError(
+                'SKILL_ACTION_LIMIT', f'action 数量不能超过 {MAX_ACTIONS}', 400,
+            )
+        validated: list[dict] = []
+        names: set[str] = set()
+        for raw in actions:
+            name = str(raw.get('name') or '').strip()
+            if not name:
+                raise PlatformError('SKILL_ACTION_NAME_INVALID', 'action 名称不能为空', 400)
+            if name in names:
+                raise PlatformError(
+                    'SKILL_ACTION_NAME_CONFLICT', f'action 名称重复：{name}', 409,
+                )
+            names.add(name)
+            schema = raw.get('input_schema')
+            if not isinstance(schema, dict):
+                raise PlatformError(
+                    'SKILL_ACTION_SCHEMA_INVALID', f'action {name} 的 inputSchema 不合法', 400,
+                )
+            try:
+                jsonschema.Draft202012Validator.check_schema(schema)
+            except jsonschema.SchemaError as exc:
+                raise PlatformError(
+                    'SKILL_ACTION_SCHEMA_INVALID', f'action {name} 的 inputSchema 不合法', 400,
+                ) from exc
+            if schema.get('type') not in (None, 'object'):
+                raise PlatformError(
+                    'SKILL_ACTION_SCHEMA_INVALID',
+                    f'action {name} 的 inputSchema 必须是 object', 400,
+                )
+            tool_ref = str(raw.get('tool_ref') or '').strip()
+            if not tool_ref:
+                raise PlatformError('SKILL_ACTION_TOOL_REF_INVALID', 'toolRef 不能为空', 400)
+            snapshot = await self.connectors.validate_tool_ref(db, principal, tool_ref)
+            validated.append({
+                'name': name,
+                'description': str(raw.get('description') or ''),
+                'input_schema': schema,
+                'tool_ref': tool_ref,
+                'approval_required': (
+                    bool(raw.get('approval_required'))
+                    or bool(snapshot['approval_required'])
+                    or snapshot['side_effect_class'] == 'WRITE'
+                ),
+            })
+        return validated
+
+    async def append_version(
+        self, db: AsyncSession, principal: Principal, skill_id: str, actions: list[dict],
+    ) -> SkillVersion:
+        """Append an action snapshot as a new immutable version.
+
+        The workspace is copied byte-for-byte; the previous version (files and actions)
+        is never mutated, so a run pinned to it keeps its exact tool surface.
+        """
+        row = await self.load_owned(db, principal, skill_id)
+        validated = await self._validate_actions(db, principal, actions)
+        current = await self._current_version(db, row)
+        source_dir = self._version_dir(current)
+        metadata = _metadata(current.metadata_json)
+
+        def populate(tmp: Path) -> None:
+            shutil.copytree(source_dir, tmp, dirs_exist_ok=True)
+
+        version = await self._new_version(
+            db, row, populate, metadata, current.source, 0, actions=validated,
+        )
+        row.current_version_id = version.id
+        row.file_count = version.file_count
+        row.package_size = version.package_size
+        row.updater = principal.subject_id
+        await db.flush()
+        return version
+
+    async def actions_of(
+        self, db: AsyncSession, principal: Principal, skill_id: str, version_no: int,
+    ) -> list[SkillActionDTO]:
+        await self.load_visible(db, principal, skill_id)
+        version = await db.scalar(select(SkillVersion).where(
+            SkillVersion.skill_id == skill_id,
+            SkillVersion.version_no == version_no,
+        ))
+        if version is None:
+            raise PlatformError('SKILL_VERSION_NOT_FOUND', '技能版本不存在', 404)
+        return [SkillActionDTO(**item) for item in actions_list(version.actions_json)]
 
     # -- update / delete --------------------------------------------------------------
 
@@ -359,6 +488,7 @@ class SkillService:
 
         new_version = await self._new_version(
             db, row, populate, metadata, version.source, 0,
+            actions=actions_list(version.actions_json),
         )
         row.current_version_id = new_version.id
         row.file_count = new_version.file_count

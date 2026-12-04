@@ -313,6 +313,28 @@ async def _parse_legacy(
 # -- public entry point --------------------------------------------------------------
 
 
+async def parse_local_file(
+    settings: Settings, path: Path, filename: str,
+    options: ParseOptions | None = None, client_factory=None,
+) -> ParsedDocument:
+    """Parse an already-materialized file with the configured built-in/Docling mode.
+
+    ``ingest`` uses this when it must hold the bytes for a possible OCR fallback; the
+    stored-object entry point below uses the same code path.
+    """
+    options = options or ParseOptions()
+    suffix = path.suffix.lower()
+    if suffix in _LEGACY_TARGETS:
+        parsed = await _parse_legacy(
+            settings, path, filename, suffix, options, client_factory,
+        )
+    else:
+        parsed = await _parse_path(
+            settings, path, filename, options, client_factory,
+        )
+    return replace(parsed, title=Path(filename).stem)
+
+
 async def parse_stored_document(
     settings: Settings, storage, *, object_key: str, filename: str,
     options: ParseOptions | None = None, client_factory=None,
@@ -324,13 +346,4 @@ async def parse_stored_document(
     """
     options = options or ParseOptions()
     async with materialize_stored_object(storage, object_key, filename) as path:
-        suffix = path.suffix.lower()
-        if suffix in _LEGACY_TARGETS:
-            parsed = await _parse_legacy(
-                settings, path, filename, suffix, options, client_factory,
-            )
-        else:
-            parsed = await _parse_path(
-                settings, path, filename, options, client_factory,
-            )
-    return replace(parsed, title=Path(filename).stem)
+        return await parse_local_file(settings, path, filename, options, client_factory)

@@ -1,0 +1,30 @@
+{
+  "title": "工作空间",
+  "description": "为对话和运行任务提供隔离的文件空间，支持按目录查看、上传与删除文件。",
+  "create": "新建工作空间",
+  "listTitle": "工作空间",
+  "empty": "暂无工作空间，先新建一个吧。",
+  "selectHint": "从左侧选择一个工作空间查看文件。",
+  "pathPlaceholder": "按路径前缀过滤",
+  "upload": "上传文件",
+  "deleteTitle": "删除文件",
+  "deleteConfirm": "确认删除文件「{name}」吗？",
+  "fields": {
+    "name": "名称"
+  },
+  "columns": {
+    "name": "文件名",
+    "path": "路径",
+    "kind": "类型",
+    "mediaType": "媒体类型",
+    "size": "大小",
+    "createdAt": "创建时间",
+    "actions": "操作"
+  },
+  "messages": {
+    "nameRequired": "请填写工作空间名称",
+    "created": "工作空间已创建",
+    "uploaded": "文件已上传",
+    "deleted": "文件已删除"
+  }
+}

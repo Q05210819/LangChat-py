@@ -24,7 +24,9 @@ from app.analysis.datasources import DatasourceService
 from app.analysis.drivers import ConnectionSpec
 from app.analysis.entities import Datasource
 from app.analysis.executor import QueryResult, SqlExecutor
+from app.analysis.reviews import QueryReviewService, assess_query_risk
 from app.analysis.schemas import AnalysisRequest
+from app.analysis.semantic import SemanticModelService, build_field_map
 from app.analysis.structure import ConfiguredTable, parse_structure, schema_prompt
 from app.api.errors import PlatformError
 from app.auth.principal import Principal
@@ -102,6 +104,11 @@ class PreparedAnalysis:
     schema_prompt: str
     allowed_tables: frozenset[str]
     allowed_schemas: frozenset[str] | None
+    principal: Principal
+    datasource_id: str
+    semantic_revision_id: str | None = None
+    sensitive_columns: frozenset[str] = frozenset()
+    review_required: bool = False
 
 
 @dataclass(frozen=True)
@@ -133,11 +140,17 @@ class AnalysisService:
         datasources: DatasourceService | None = None,
         models: ModelService | None = None,
         executor: SqlExecutor | None = None,
+        database=None,
+        reviews: QueryReviewService | None = None,
+        semantics: SemanticModelService | None = None,
     ):
         self.settings = settings
         self.datasources = datasources or DatasourceService(settings)
         self.models = models or ModelService(settings)
         self.executor = executor or self.datasources.executor
+        self.database = database
+        self.reviews = reviews or QueryReviewService(settings)
+        self.semantics = semantics or SemanticModelService(settings)
         self.client_factory = lambda: httpx.AsyncClient()  # noqa: E731
 
     async def prepare(
@@ -164,6 +177,27 @@ class AnalysisService:
         if not selected or len(selected) != len(requested):
             raise PlatformError('COMMON_400', '选择中包含未导入或未启用的表', 400)
 
+        semantic_revision_id: str | None = None
+        sensitive_columns: frozenset[str] = frozenset()
+        if body.semantic_model_id:
+            model = await self.semantics.load(
+                db, principal, body.semantic_model_id.strip(),
+            )
+            if model.datasource_id != datasource.id or model.status != 'ACTIVE':
+                raise PlatformError(
+                    'ANALYSIS_SEMANTIC_INVALID', '语义模型不属于该数据源或已停用', 400,
+                )
+            definition, revision = await self.semantics.current_definition(db, model)
+            if revision is None:
+                raise PlatformError('ANALYSIS_SEMANTIC_INVALID', '语义模型没有可用版本', 400)
+            field_map = build_field_map(
+                definition, parse_structure(datasource.structure_json),
+            )
+            sensitive_columns = frozenset(
+                ref.column for ref in field_map.values() if ref.sensitive
+            )
+            semantic_revision_id = revision.id
+
         model_row = await self._resolve_model(db, principal, body.model_id)
         spec = await self.datasources.connection_spec(db, datasource)
         client = self.client_factory()
@@ -187,6 +221,41 @@ class AnalysisService:
             schema_prompt=schema_prompt(selected),
             allowed_tables=frozenset(table.source_name for table in selected),
             allowed_schemas=frozenset({schema}) if schema else None,
+            principal=principal,
+            datasource_id=datasource.id,
+            semantic_revision_id=semantic_revision_id,
+            sensitive_columns=sensitive_columns,
+            review_required=bool(body.review_required),
+        )
+
+    async def draft_sql(self, prepared: PreparedAnalysis) -> tuple[str, str, str]:
+        """Ask the model for one SQL statement without executing it or returning rows."""
+        messages: list[ModelMessage] = [
+            ModelMessage('system', SYSTEM_PROMPT + prepared.schema_prompt),
+            ModelMessage('user', prepared.question),
+        ]
+        calls: dict[int, dict[str, str]] = {}
+        try:
+            async for chunk in prepared.adapter.stream(ModelRequest(
+                messages=messages, tools=TOOLS, sampling=SamplingParams(),
+            )):
+                if chunk.type == 'TOOL_DELTA' and chunk.tool_call is not None:
+                    self._accumulate(calls, chunk.tool_call)
+        finally:
+            await prepared.client.aclose()
+        for call in calls.values():
+            if call['name'] != 'query_data':
+                continue
+            values = _parse_arguments(call['arguments'])
+            sql = _string(values.get('sql')).strip()
+            if sql:
+                return (
+                    sql,
+                    _string(values.get('title')).strip(),
+                    _string(values.get('chartType')).strip() or 'auto',
+                )
+        raise PlatformError(
+            'ANALYSIS_SQL_REQUIRED', '模型未生成可审核的 SQL，请提供 SQL 或调整问题', 422,
         )
 
     async def _resolve_model(
@@ -285,9 +354,10 @@ class AnalysisService:
                     })
 
                     execution: _QueryExecution | None = None
+                    review: dict[str, Any] | None = None
                     failed = False
                     try:
-                        result_text, execution = await self._invoke(
+                        result_text, execution, review = await self._invoke(
                             prepared, call, arguments,
                         )
                     except PlatformError as exc:
@@ -313,6 +383,8 @@ class AnalysisService:
                         'tool_name': call['name'],
                         'type': 'tool',
                     })
+                    if review is not None:
+                        yield event('review-required', {**review, 'type': 'review-required'})
                     if not failed and execution is not None:
                         yield event('analysis.table', {
                             'columns': execution.result.columns,
@@ -380,12 +452,12 @@ class AnalysisService:
 
     async def _invoke(
         self, prepared: PreparedAnalysis, call: dict[str, str], arguments: str,
-    ) -> tuple[str, _QueryExecution | None]:
+    ) -> tuple[str, _QueryExecution | None, dict[str, Any] | None]:
         name = call['name']
         if name == 'inspect_selected_tables':
-            return prepared.schema_prompt, None
+            return prepared.schema_prompt, None, None
         if name == 'get_current_time':
-            return datetime.now().astimezone().isoformat(), None
+            return datetime.now().astimezone().isoformat(), None, None
         if name != 'query_data':
             raise PlatformError(
                 'ANALYSIS_TOOL_UNKNOWN', f'未知工具 {name}', 400,
@@ -397,6 +469,28 @@ class AnalysisService:
             raise PlatformError('COMMON_400', 'query_data 缺少 sql', 400)
         title = _string(values.get('title')).strip()
         chart_type = _string(values.get('chartType')).strip() or 'auto'
+
+        reasons = assess_query_risk(
+            sql,
+            db_type=prepared.spec.db_type,
+            sensitive_columns=prepared.sensitive_columns,
+            force_review=prepared.review_required,
+            semantic_enabled=prepared.semantic_revision_id is not None,
+        )
+        if reasons:
+            review = await self._submit_review(prepared, sql, reasons)
+            return (
+                json.dumps({
+                    'reviewRequired': True,
+                    'reviewId': review['reviewId'],
+                    'status': review['status'],
+                    'risk': review['risk'],
+                    'riskReasons': review['riskReasons'],
+                }, ensure_ascii=False),
+                None,
+                review,
+            )
+
         result = await self.executor.execute(
             prepared.spec, sql,
             allowed_tables=prepared.allowed_tables,
@@ -408,4 +502,30 @@ class AnalysisService:
             'rows': result.rows,
             'truncated': result.truncated,
         }, ensure_ascii=False)
-        return text, _QueryExecution(sql, title, chart_type, result)
+        return text, _QueryExecution(sql, title, chart_type, result), None
+
+    async def _submit_review(
+        self, prepared: PreparedAnalysis, sql: str, reasons: list[str],
+    ) -> dict[str, Any]:
+        """Persist a PENDING review without ever letting the datasource see the SQL."""
+        if self.database is None:
+            raise PlatformError(
+                'ANALYSIS_REVIEW_UNAVAILABLE', '审核服务不可用，已拒绝执行查询', 503,
+            )
+        async with self.database.sessions.begin() as db:
+            datasource = await db.get(Datasource, prepared.datasource_id)
+            if datasource is None or not datasource.enabled:
+                raise PlatformError('ANALYSIS_REVIEW_UNAVAILABLE', '数据源已停用', 409)
+            row = await self.reviews.create_review(
+                db, prepared.principal, datasource, sql,
+                semantic_revision_id=prepared.semantic_revision_id,
+                risk_reasons=reasons,
+            )
+            return {
+                'reviewId': row.id,
+                'status': row.status,
+                'risk': 'HIGH' if reasons else 'LOW',
+                'riskReasons': reasons,
+                'sqlHash': row.sql_hash,
+                'datasourceId': row.datasource_id,
+            }

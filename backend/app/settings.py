@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     analysis_query_timeout_seconds: float = Field(default=30, gt=0, le=300)
     analysis_connect_timeout_seconds: float = Field(default=5, gt=0, le=60)
     analysis_max_rows: int = Field(default=1000, gt=0, le=100000)
+    # WS9: approvals expire; predicate compiler bounds stop a malformed scope rule from
+    # generating an unbounded expression tree or an oversized IN list.
+    query_review_expiry_seconds: int = Field(default=3600, gt=0, le=604800)
+    analysis_max_predicate_depth: int = Field(default=8, gt=0, le=32)
+    analysis_max_predicate_nodes: int = Field(default=128, gt=0, le=1024)
+    analysis_max_in_values: int = Field(default=100, gt=0, le=1000)
     max_file_bytes: int = Field(default=20 * 1024 * 1024, gt=0)
     file_url_ttl_seconds: int = Field(default=300, gt=0, le=86400)
     file_signing_secret: SecretStr | None = None
@@ -44,6 +50,7 @@ class Settings(BaseSettings):
     job_visibility_timeout_seconds: int = Field(default=900, gt=0)
     job_poll_seconds: float = Field(default=2, gt=0)
     jobs_inline_worker: bool = True
+    job_inline_concurrency: int = Field(default=2, gt=0, le=64)
     celery_enabled: bool = False
     index_embed_batch_size: int = Field(default=16, gt=0, le=256)
     vector_backend: Literal['PGVECTOR', 'MILVUS'] = 'PGVECTOR'
@@ -63,6 +70,25 @@ class Settings(BaseSettings):
     docling_url: str = ''
     docling_api_key: SecretStr | None = None
     docling_timeout_seconds: float = Field(default=120, gt=0, le=1800)
+    # M4 optional local parsing/OCR services. Empty means "not deployed": selecting one of
+    # these profiles then fails visibly instead of silently falling back to another engine.
+    local_docling_url: str = ''
+    local_docling_api_key: SecretStr | None = None
+    local_docling_timeout_seconds: float = Field(default=120, gt=0, le=1800)
+    mineru_url: str = ''
+    mineru_api_key: SecretStr | None = None
+    mineru_timeout_seconds: float = Field(default=120, gt=0, le=1800)
+    ocr_url: str = ''
+    ocr_api_key: SecretStr | None = None
+    ocr_timeout_seconds: float = Field(default=120, gt=0, le=1800)
+    remote_ocr_url: str = ''
+    remote_ocr_api_key: SecretStr | None = None
+    remote_ocr_timeout_seconds: float = Field(default=120, gt=0, le=1800)
+    reranker_url: str = ''
+    reranker_api_key: SecretStr | None = None
+    reranker_model_id: str = ''
+    reranker_timeout_seconds: float = Field(default=30, gt=0, le=300)
+    retrieval_rrf_k: int = Field(default=60, gt=0, le=100)
     office_converter_command: str = ''
     office_conversion_timeout_seconds: float = Field(default=120, gt=0, le=1800)
     skill_archive_max_bytes: int = Field(default=20 * 1024 * 1024, gt=0)
@@ -70,6 +96,11 @@ class Settings(BaseSettings):
     skill_max_files: int = Field(default=1000, gt=0)
     skill_workspace_root: Path | None = None
     tool_result_max_chars: int = Field(default=200_000, gt=0)
+    # M3 connector safety limits. Response bodies are capped before they reach the model,
+    # and the default timeout applies when a connector row has none.
+    connector_timeout_seconds: float = Field(default=30, gt=0, le=600)
+    connector_max_response_bytes: int = Field(default=2 * 1024 * 1024, gt=0)
+    a2a_poll_interval_seconds: float = Field(default=0.2, ge=0, le=30)
     mcp_connect_timeout_seconds: float = Field(default=15, gt=0, le=120)
     mcp_tool_timeout_seconds: float = Field(default=30, gt=0, le=600)
     mcp_max_tools_per_server: int = Field(default=100, gt=0, le=1000)
@@ -82,6 +113,66 @@ class Settings(BaseSettings):
     mcp_engine_cpus: float = Field(default=1.0, gt=0, le=8)
     mcp_engine_pids_limit: int = Field(default=256, gt=0, le=4096)
     mcp_engine_concurrency: int = Field(default=1, gt=0, le=4)
+    # M2 workflow hard caps. Validation uses these values; a definition that exceeds them
+    # cannot be saved, published or run.
+    workflow_max_nodes: int = Field(default=100, gt=0, le=1000)
+    workflow_max_edges: int = Field(default=300, gt=0, le=5000)
+    workflow_max_depth: int = Field(default=32, gt=0, le=256)
+    workflow_max_steps: int = Field(default=100, gt=0, le=1000)
+    workflow_max_expression_depth: int = Field(default=8, gt=0, le=64)
+    workflow_max_operands: int = Field(default=32, gt=0, le=256)
+    workflow_max_top_k: int = Field(default=50, gt=0, le=500)
+    # Security defaults (§1.4): terminal run events live 90 days, terminal checkpoints 7.
+    run_event_retention_seconds: int = Field(default=90 * 86400, gt=0)
+    workflow_checkpoint_retention_seconds: int = Field(default=7 * 86400, gt=0)
+    # M4 long-term memory. Extraction stays off unless a user opts in through settings;
+    # organization sharing additionally requires this explicit administrator policy.
+    memory_default_retention_days: int = Field(default=180, gt=0, le=3650)
+    memory_org_sharing_enabled: bool = False
+    memory_extract_max_candidates: int = Field(default=20, gt=0, le=200)
+    memory_embedding_model_id: str = ''
+    memory_embedding_dimension: int = Field(default=0, ge=0, le=100000)
+    memory_cleanup_batch_size: int = Field(default=100, gt=0, le=1000)
+    memory_context_budget_ratio: float = Field(default=0.15, gt=0, le=1)
+    memory_summary_schema_version: int = Field(default=1, gt=0)
+    # M5 WS8 governance. External moderation is fail-closed: an empty URL means the
+    # provider is not deployed, and any request that requires it is blocked rather than
+    # allowed through unchecked. Security events are append-only within this window and
+    # purged by the retention handler afterwards.
+    content_moderation_url: str = ''
+    content_moderation_timeout_seconds: float = Field(default=10, gt=0, le=60)
+    security_event_retention_seconds: int = Field(default=365 * 86400, gt=0)
+    content_flag_retention_seconds: int = Field(default=7 * 86400, gt=0)
+
+    # M6 WS7 sandbox execution. Disabled by default (owner decision 3): the API refuses to
+    # create execution jobs and no ``sandbox.exec`` handler is registered, so nothing runs.
+    # When enabled the runner still requires a real Docker daemon, a seccomp profile and an
+    # allowlisted image; a missing runtime is a hard 503, never a local-subprocess fallback.
+    sandbox_enabled: bool = False
+    sandbox_egress_allowlist: list[str] = Field(default_factory=list)
+    sandbox_max_log_bytes: int = Field(default=1024 * 1024, gt=0)
+    sandbox_allowed_images: tuple[str, ...] = ()
+    sandbox_image: str = ''
+    sandbox_seccomp_profile: str = ''
+    sandbox_cpu_limit: float = Field(default=1.0, gt=0, le=8)
+    sandbox_memory_limit: str = Field(default='256m', max_length=20)
+    sandbox_pids_limit: int = Field(default=64, gt=0, le=4096)
+    sandbox_disk_limit_mb: int = Field(default=64, gt=0, le=4096)
+    sandbox_timeout_seconds: int = Field(default=60, gt=0, le=1800)
+    sandbox_output_limit_bytes: int = Field(default=1024 * 1024, gt=0)
+    sandbox_max_script_bytes: int = Field(default=256 * 1024, gt=0)
+
+    # M6 WS4 media generation. Disabled by default with no provider (owner decision 4): the
+    # routes return an explicit MEDIA_PROVIDER_UNAVAILABLE/503 instead of fabricating output.
+    # Enabling requires a deployment to register a MediaAdapter for the selected provider.
+    media_enabled: bool = False
+    media_provider: str = ''
+    media_model: str = ''
+    media_max_image_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
+    media_max_video_input_bytes: int = Field(default=25 * 1024 * 1024, gt=0)
+    media_max_video_seconds: int = Field(default=10, gt=0, le=600)
+    media_poll_interval_seconds: float = Field(default=2, gt=0, le=60)
+    media_poll_timeout_seconds: int = Field(default=600, gt=0, le=3600)
 
     @property
     def skill_root(self) -> Path:

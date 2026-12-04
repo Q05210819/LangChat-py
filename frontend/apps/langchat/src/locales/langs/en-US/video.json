@@ -1,0 +1,29 @@
+{
+  "title": "Video Generation",
+  "description": "Pick a text-to-video model, configure prompt and parameters, submit a task and poll its progress.",
+  "model": "Model",
+  "prompt": "Prompt",
+  "promptPlaceholder": "Describe the video you want, e.g. a neon-lit city skyline timelapse",
+  "negativePrompt": "Negative prompt",
+  "negativePromptPlaceholder": "Describe what to avoid (optional)",
+  "aspectRatio": "Aspect ratio",
+  "resolution": "Resolution",
+  "duration": "Duration (s)",
+  "generate": "Generate video",
+  "resultTitle": "Result",
+  "emptyResult": "Submit a task to see progress and the result here",
+  "status": {
+    "QUEUED": "Queued",
+    "RUNNING": "Running",
+    "SUCCEEDED": "Succeeded",
+    "FAILED": "Failed"
+  },
+  "messages": {
+    "selectModel": "Please select a video model",
+    "promptRequired": "Please enter a prompt",
+    "submitted": "Task submitted, generating…",
+    "succeeded": "Video generated",
+    "failed": "Generation failed{code}",
+    "polling": "Generating, please wait…"
+  }
+}

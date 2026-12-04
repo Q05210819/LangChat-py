@@ -123,3 +123,36 @@ class PreviewInput(PlatformDTO):
     strategy: str = Field(default='TEXT', max_length=20)
     chunk_limit: int | None = Field(default=None, ge=1)
     section_limit: int | None = Field(default=None, ge=1)
+
+
+class RerankerConfigInput(PlatformDTO):
+    mode: str = 'OFF'
+    model_id: str | None = Field(default=None, max_length=50)
+
+
+class RetrievalConfigInput(PlatformDTO):
+    """Explicit retrieval profile; unknown values are rejected by ``parse_config``."""
+
+    profile: str
+    top_k: int = 5
+    rrf_k: int = 60
+    reranker: RerankerConfigInput = Field(default_factory=RerankerConfigInput)
+
+
+class ReparseInput(PlatformDTO):
+    """Parser/OCR profile override for one document. Empty means "keep current"."""
+
+    parser_profile: str | None = Field(default=None, max_length=50)
+    ocr_profile: str | None = Field(default=None, max_length=50)
+
+
+class JobDTO(PlatformDTO):
+    id: str
+    kind: str
+    status: str
+    progress: int = 0
+    attempt: int = 0
+    max_attempts: int = 3
+    error: str | None = None
+    create_time: int
+    update_time: int

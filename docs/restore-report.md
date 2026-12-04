@@ -1,6 +1,8 @@
 # 恢复演练报告（T14 / M8）
 
-状态：**已在本地 Docker 隔离环境完成演练（2026-12-02）**。演练在独立数据库 `langchat_restore`（完整性校验）与 `langchat_restore_app`（应用功能验证）、独立文件卷 `langchat-restore-files` 和独立 API 容器上进行，未触碰其他项目资源。操作步骤见 `deploy/backup-restore.md`。
+状态（M8 / WS12，2026-12-04）：**已完成 0011→0021 升级与恢复演练（隔离库，schema 级）**，见第 6 节。第 3 节为 **2026-12-02 的 0011 历史演练**，继续作为历史证据保留，**不代表本轮复验结果**。本轮数据级一致性（media/workspace OSS、memory 向量、checkpoint、在途 Job）因无真实 embedding/S3/业务数据，按 SKIP 记录，详见第 6 节。
+
+历史状态（2026-12-02）：已在本地 Docker 隔离环境完成 0011 演练。演练在独立数据库 `langchat_restore`（完整性校验）与 `langchat_restore_app`（应用功能验证）、独立文件卷 `langchat-restore-files` 和独立 API 容器上进行，未触碰其他项目资源。操作步骤见 `deploy/backup-restore.md`。
 
 ## 1. 结论
 
@@ -64,3 +66,43 @@
 - 恢复后不要重放中断的工具调用；索引任务由租约/reconciler 恢复。
 - 演练必须在隔离项目名与独立卷上进行，禁止在生产业务卷执行 `down -v` 或 `pg_restore --clean`。
 - 本次演练使用本地文件存储；启用 S3 后需另做桶级恢复演练。
+
+## 6. 2026-12-04 0011→0021 升级与恢复演练（M8 本轮）
+
+### 6.1 环境与范围
+
+- 时间：2026-12-04；环境：本机 Docker（v29.10.1）。
+- 使用**临时容器** `m8-drill-pg`（镜像 `pgvector/pgvector:0.8.0-pg16`）+ **独立 volume**，宿主端口 55433；**未触碰**运行中的 `langchat-api/postgres/redis/nginx` 栈，也未操作其他项目容器。
+- 演练对象为**空库**（无业务数据）：目标是在隔离环境验证 0011→0021 的迁移链、`pg_dump --format=custom --no-owner` 备份、`pg_restore` 恢复到独立库、以及恢复库再次升级的能力。
+
+### 6.2 步骤与实测结果
+
+| 步骤 | 命令 | 结果 | 判定 |
+| --- | --- | --- | --- |
+| 建 0011 基线 | `alembic upgrade 0011_observability` | revision=`0011_observability`，public 表 29 | PASS |
+| 备份 0011 | `pg_dump -Fc --no-owner` | 92,584 bytes（空库 schema） | PASS |
+| 升级到 HEAD | `alembic upgrade head` | revision=`0021_media_tasks`，public 表 72，约 1 s | PASS |
+| 恢复到独立库 | `createdb langchat_restored` + `pg_restore --no-owner`（dump 经 stdin 流入容器） | 退出 0；revision=`0011_observability`，public 表 29 | PASS |
+| 恢复库再升级 | `alembic upgrade head`（指向恢复库） | revision=`0021_media_tasks`，public 表 72 | PASS |
+
+> 说明：首次执行时 `pg_restore` 误把宿主路径传给容器内进程，导致“文件不存在”、恢复库为空；改为通过 stdin 流式恢复后通过。该问题是演练脚本路径问题，不是产品缺陷，已修正并复跑成功。本报告采用修正后的结果。
+
+### 6.3 数据级一致性核对
+
+空库演练**无法**验证真实数据的行数/引用/代际一致性。逐项如实记录：
+
+| 核对项 | 本轮结果 | 判定 | 原因 |
+| --- | --- | --- | --- |
+| media/workspace OSS 对象引用 | 未验证 | **SKIP** | `LANGCHAT_FILE_STORAGE=LOCAL`，无真实 S3，且演练库无媒体/工作区产物 |
+| memory 向量一致性 | 未验证 | **SKIP** | 无真实 embedding 服务，`memory_embedding_model_id`/维度未配置 |
+| checkpoint 表可用性 | schema 存在（`0021` 表 72 含 checkpoint 表） | **PASS**（schema）/ **SKIP**（数据） | 无真实 run/checkpoint 行 |
+| Job 状态一致性 | schema 存在 | **PASS**（schema）/ **SKIP**（在途） | 演练库无运行中 Job |
+| 逐表行数与代际核对 | 0 行 vs 0 行 | 不适用 | 空库 |
+
+**不得**用 2026-12-02 的 18 MB/32 表/逐表行数冒充本轮结果；那组数据对应 0011 历史演练，与本轮 0011→0021 schema 演练是两件事。
+
+### 6.4 结论
+
+- **schema 级 0011→0021 升级 + 备份 + 恢复回环：PASS**（空库、隔离环境）。
+- **数据级/向量/OSS/在途 Job 一致性：SKIP**（无真实数据与外部服务）。
+- 若 owner 启用 IdP，需另做 0022 的升级/恢复演练；当前默认无 `0022_federated_identity`。

@@ -14,6 +14,8 @@ class AgentDTO(PlatformDTO):
     avatar: str | None = None
     status: str = 'DRAFT'
     visibility: str = 'PRIVATE'
+    app_type: str = 'CHAT'
+    workflow_revision_id: str | None = None
     system_prompt: str = ''
     reasoning_model_id: str | None = None
     knowledge_ids: str = '[]'
@@ -39,6 +41,11 @@ class AgentInput(PlatformDTO):
     avatar: str | None = Field(default=None, max_length=500)
     status: str | None = Field(default=None, max_length=20)
     visibility: str | None = Field(default=None, max_length=20)
+    app_type: str | None = Field(default=None, max_length=20)
+    workflow_revision_id: str | None = Field(default=None, max_length=50)
+    # Transient: when set, the created agent embeds the prompt template revision it was
+    # instantiated from. Never persisted as an Agent column; recorded in the revision.
+    template_revision_id: str | None = Field(default=None, max_length=50)
     system_prompt: str | None = None
     reasoning_model_id: str | None = Field(default=None, max_length=50)
     knowledge_ids: str | list[str] | None = None

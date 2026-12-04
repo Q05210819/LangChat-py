@@ -18,6 +18,7 @@ class McpServer(Identity, Audit, Base):
     organization_id: Mapped[str] = mapped_column(
         ForeignKey('organizations.id'), index=True,
     )
+    department_id: Mapped[str | None] = mapped_column(String(50), index=True)
     uuid: Mapped[str | None] = mapped_column(String(100))
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str | None] = mapped_column(Text)

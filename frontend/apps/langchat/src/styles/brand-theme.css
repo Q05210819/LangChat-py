@@ -1,0 +1,124 @@
+/*
+ * brand-theme.css — LangChat 二期品牌主题
+ *
+ * 唯一来源：docs/phase2-brand-tokens.json。
+ * 约束（WS12 红线）：
+ *   - 仅消费设计系统 CSS 变量（var(--primary) / var(--border) / var(--radius) / var(--vxe-ui-status-*) 等），
+ *     不硬编码零散色值，不新建品牌组件库，不改任何页面模板或业务逻辑。
+ *   - 复用现有布局与 Naive / vxe 组件；本文件只做品牌色/表面/边框/强调的“token 消费层”。
+ *   - 覆盖三域：登录(views/_core/authentication/login.vue → .login-background)、
+ *     工作台/概览(views/explore/index.vue → LcCard=.lc-card)、市场(views/market/{index,card,chat}.vue → .market-*)。
+ *   - 暗色选择器 .dark：@core/preferences update-css-variables.ts 在 document.documentElement 上 toggle('dark')。
+ *   - 接入位置：frontend/apps/langchat/src/main.ts 于 import './styles/index.scss'; 之后引入。
+ *
+ * 颜色均以 HSL 分量存储于 --primary 等变量，故一律写作 hsl(var(--x)) / hsl(var(--x) / <alpha>)，
+ * 与 index.scss 现有 hsl(var(--primary)) 写法保持一致，不破坏既有 border/vxe 覆盖语义。
+ * 暗色下的 --background/--card/--popover/--foreground/--border/--muted-foreground 由 design-tokens/dark.css
+ * 重定义，品牌别名沿用同名 token，自动随主题切换。
+ */
+
+/* =========================================================================
+ * 1) 品牌 token 别名层（浅色）
+ * ========================================================================= */
+#app {
+  --brand-font-family: var(--font-family);
+  --brand-radius: var(--radius);
+  --brand-space-unit: 4px;
+
+  --brand-primary: var(--primary);
+  --brand-primary-foreground: var(--primary-foreground);
+
+  --brand-background: var(--background);
+  --brand-surface: var(--card);
+  --brand-surface-raised: var(--popover);
+  --brand-foreground: var(--foreground);
+  --brand-muted-foreground: var(--muted-foreground);
+  --brand-border: var(--border);
+
+  --brand-status-success: var(--vxe-ui-status-success-color);
+  --brand-status-warning: var(--vxe-ui-status-warning-color);
+  --brand-status-error: var(--vxe-ui-status-error-color);
+
+  /* 品牌强调透明层（浅色弱化） */
+  --brand-accent-weak: hsl(var(--primary) / 0.06);
+  --brand-accent-soft: hsl(var(--primary) / 0.12);
+  --brand-accent-ring: hsl(var(--primary) / 0.28);
+}
+
+/* =========================================================================
+ * 2) 暗色映射（强调层加深，主色与状态色沿用 token）
+ * ========================================================================= */
+.dark #app,
+.dark[data-theme='default'] #app {
+  --brand-accent-weak: hsl(var(--primary) / 0.16);
+  --brand-accent-soft: hsl(var(--primary) / 0.22);
+  --brand-accent-ring: hsl(var(--primary) / 0.42);
+}
+
+/* =========================================================================
+ * 3) 登录域 —— views/_core/authentication/login.vue
+ *    认证布局右/背景装饰块 .login-background；表单与按钮由 Naive/vben 组件消费品牌 token。
+ * ========================================================================= */
+#app .login-background {
+  background-image:
+    radial-gradient(1100px 460px at 82% -12%, var(--brand-accent-soft), transparent 62%),
+    radial-gradient(820px 400px at 0% 112%, var(--brand-accent-weak), transparent 58%);
+}
+
+/* =========================================================================
+ * 4) 工作台 / 概览域 —— views/explore/index.vue
+ *    指标卡使用 LcCard 组件（根类 .lc-card）；横幅/图表容器使用 Tailwind token 工具类，
+ *    其 bg-primary/10、text-primary、border-primary/20、bg-card、border-border、text-foreground
+ *    均来自本层同源 token，自动获得品牌一致性。
+ * ========================================================================= */
+#app .lc-card {
+  border-color: var(--brand-border);
+  border-radius: var(--brand-radius);
+  background-color: var(--brand-surface);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+#app .lc-card:hover {
+  border-color: var(--brand-accent-ring);
+  box-shadow: 0 8px 24px -12px hsl(var(--primary) / 0.25);
+}
+
+/* =========================================================================
+ * 5) 市场域 —— views/market/{index,card,chat}.vue
+ *    根容器 .market-page；装饰层 .market-hero / .market-grid / .market-glow；搜索框 .market-search。
+ * ========================================================================= */
+#app .market-page .market-hero {
+  border-color: var(--brand-border);
+  border-radius: var(--brand-radius);
+  background-color: var(--brand-surface);
+}
+
+#app .market-page .market-glow {
+  background-color: var(--brand-accent-soft);
+  filter: blur(64px);
+}
+
+/* 装饰网格：用品牌边框色的半透明层绘制，不引入独立色值 */
+#app .market-page .market-grid {
+  background-image:
+    linear-gradient(to right, hsl(var(--primary) / 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, hsl(var(--primary) / 0.06) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: radial-gradient(ellipse at top left, black 10%, transparent 70%);
+}
+
+/* 市场搜索框聚焦使用品牌描边，保持与 Naive Input 一致的圆角/边框 */
+#app .market-page .market-search .n-input {
+  border-radius: var(--brand-radius);
+}
+
+#app .market-page .market-search .n-input.n-input--focus {
+  border-color: var(--brand-primary);
+  box-shadow: 0 0 0 2px var(--brand-accent-ring);
+}
+
+/* 市场应用卡片容器（MarketCard → AigcAgentCard）随市场页继承品牌表面/边框 token，
+ * 卡片本身使用 bg-card / border-border 工具类，无需额外覆盖业务样式。 */
+
+/* 会话域（market/chat.vue）同样以 bg-background / bg-card / border-border / text-foreground 等
+ * token 工具类构建，由本层统一供给品牌值，不单独硬编码。 */

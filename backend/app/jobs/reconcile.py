@@ -16,8 +16,12 @@ import asyncio
 import logging
 
 from app.db import Database
+from app.files.factory import create_storage
 from app.jobs import leases
+from app.jobs.dispatch import JobDispatcher
 from app.knowledge.indexing import IndexingService
+from app.knowledge.ingest import enqueue_dirty_reparses
+from app.knowledge.reparse import REPARSE_JOB_KIND, ReparseJobHandler
 from app.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -30,9 +34,21 @@ async def reconcile_once(
         recovered = await leases.reconcile_jobs(
             db, stale_after_ms=settings.job_stale_seconds * 1000,
         )
+        # A parser/model version change makes documents dirty; queue their reparses.
+        await enqueue_dirty_reparses(db, settings, limit=max(1, limit))
+
+    # Reparse first; its handler only queues the follow-up index job, which the index
+    # runner below picks up on this tick (or the next one if it was just created).
+    dispatcher = JobDispatcher(settings, database)
+    dispatcher.registry.register(
+        REPARSE_JOB_KIND,
+        ReparseJobHandler(settings, database, create_storage(settings), schedule=None),
+    )
+    reparsed = await dispatcher.run_due(worker_id, limit=limit)
+
     service = IndexingService(settings, database)
     results = await service.run_due(worker_id, limit=limit)
-    return recovered, len(results)
+    return recovered, len(reparsed) + len(results)
 
 
 async def reconcile_loop(
