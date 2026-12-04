@@ -1,7 +1,16 @@
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import BigInteger, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -22,9 +31,18 @@ class Audit:
     update_time: Mapped[int] = mapped_column(BigInteger, default=now_ms, onupdate=now_ms)
 
 
-class Organization(Identity, Base):
+class Organization(Identity, Audit, Base):
     __tablename__ = 'organizations'
     name: Mapped[str] = mapped_column(String(200))
+    slug: Mapped[str | None] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(20), default='ACTIVE')
+    owner_account_id: Mapped[str | None] = mapped_column(ForeignKey('accounts.id'))
+    plan_id: Mapped[str | None] = mapped_column(String(50))
+    trial_ends_at: Mapped[int | None] = mapped_column(BigInteger)
+    suspended_at: Mapped[int | None] = mapped_column(BigInteger)
+    deleted_at: Mapped[int | None] = mapped_column(BigInteger)
+    data_region: Mapped[str] = mapped_column(String(32), default='default')
+    settings_json: Mapped[str] = mapped_column(Text, default='{}')
 
 
 class User(Identity, Audit, Base):
@@ -40,6 +58,7 @@ class User(Identity, Audit, Base):
     avatar: Mapped[str | None] = mapped_column(String(2000))
     dept_id: Mapped[str | None] = mapped_column(String(50))
     status: Mapped[int] = mapped_column(Integer, default=1)
+    account_id: Mapped[str | None] = mapped_column(ForeignKey('accounts.id'))
 
 
 class Role(Identity, Audit, Base):
@@ -176,3 +195,54 @@ class BusinessPermissionMap(Identity, Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     creator: Mapped[str | None] = mapped_column(String(50))
     create_time: Mapped[int] = mapped_column(BigInteger, default=now_ms)
+
+
+class Account(Identity, Audit, Base):
+    """Global identity table, not tenant-scoped."""
+
+    __tablename__ = 'accounts'
+    email: Mapped[str] = mapped_column(String(254), unique=True)
+    password_hash: Mapped[str] = mapped_column(Text)
+    email_verified_at: Mapped[int | None] = mapped_column(BigInteger)
+    status: Mapped[int] = mapped_column(Integer, default=1)
+    last_login_at: Mapped[int | None] = mapped_column(BigInteger)
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    locked_until: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class UserOrganization(Base):
+    __tablename__ = 'user_organizations'
+    __table_args__ = (
+        UniqueConstraint('account_id', 'organization_id'),
+        Index('ix_user_organizations_organization_id', 'organization_id'),
+        Index('ix_user_organizations_account_id', 'account_id'),
+    )
+
+    id: Mapped[str] = mapped_column(String(50), primary_key=True, default=lambda: uuid4().hex)
+    account_id: Mapped[str] = mapped_column(
+        ForeignKey('accounts.id', ondelete='CASCADE')
+    )
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id', ondelete='CASCADE')
+    )
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id'))
+    status: Mapped[str] = mapped_column(String(20), default='ACTIVE')
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    role_rank: Mapped[int | None] = mapped_column(Integer)
+    joined_at: Mapped[int] = mapped_column(BigInteger, default=now_ms)
+    invited_by: Mapped[str | None] = mapped_column(String(50))
+
+
+class AccountTrialGrant(Identity, Base):
+    __tablename__ = 'account_trial_grants'
+    __table_args__ = (
+        UniqueConstraint('account_id', 'plan_code'),
+    )
+
+    account_id: Mapped[str] = mapped_column(
+        ForeignKey('accounts.id', ondelete='CASCADE')
+    )
+    plan_code: Mapped[str] = mapped_column(String(100))
+    granted_at: Mapped[int] = mapped_column(BigInteger, default=now_ms)
+    revoked_at: Mapped[int | None] = mapped_column(BigInteger)
+    reason: Mapped[str | None] = mapped_column(String(200))
