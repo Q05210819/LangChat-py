@@ -216,16 +216,27 @@ def test_0022_backfills_accounts_memberships_and_slugs(tmp_path):
     engine = create_engine(sqlite_url(database, 'sqlite'))
     try:
         with engine.begin() as connection:
+            # Three organizations, one of which (org-2) will have two users.
             connection.exec_driver_sql(
                 "INSERT INTO organizations (id, name) VALUES "
-                "('org_default', 'Default Org'), ('org-2', 'Second Org')"
+                "('org_default', 'Default Org'), "
+                "('org-2', 'Second Org'), "
+                "('org-3', 'Third Org')"
             )
+            # Users:
+            # - u-alice in org_default with email Alice@Example.com
+            # - u-bob in org-2 with no email → placeholder
+            # - u-carol in org-2 with email identical to alice but different case (aliCe@example.com)
+            #   → duplicate email detection, should get placeholder
+            # - u-dave in org-3 with normal email dave@example.com
             connection.exec_driver_sql(
                 "INSERT INTO users (id, organization_id, username, password_hash, email, "
                 "status, create_time, update_time) VALUES "
                 "('u-alice', 'org_default', 'alice', 'hash-alice', 'Alice@Example.com', 1, "
                 "111, 111), "
-                "('u-bob', 'org-2', 'bob', 'hash-bob', NULL, 1, 222, 222)"
+                "('u-bob', 'org-2', 'bob', 'hash-bob', NULL, 1, 222, 222), "
+                "('u-carol', 'org-2', 'carol', 'hash-carol', 'aliCe@example.com', 1, 333, 333), "
+                "('u-dave', 'org-3', 'dave', 'hash-dave', 'dave@example.com', 1, 444, 444)"
             )
     finally:
         engine.dispose()
@@ -256,28 +267,66 @@ def test_0022_backfills_accounts_memberships_and_slugs(tmp_path):
     finally:
         engine.dispose()
 
-    # Every user got exactly one account, with lowercased email or a unique placeholder.
-    assert len(accounts) == 2
+    # Every user got exactly one account.
+    assert len(accounts) == 4
+    # alice@example.com (lowercased)
     assert accounts[0][1] == 'alice@example.com'
     assert accounts[0][2] == 'hash-alice'
-    assert accounts[1][1] == 'u-bob@org_default.invalid'
-    assert accounts[1][2] == 'hash-bob'
+    # dave@example.com
+    assert accounts[1][1] == 'dave@example.com'
+    assert accounts[1][2] == 'hash-dave'
+    # u-bob@org_default.invalid (no email)
+    assert accounts[2][1] == 'u-bob@org_default.invalid'
+    assert accounts[2][2] == 'hash-bob'
+    # u-carol@org_default.invalid (duplicate email after lowercasing)
+    assert accounts[3][1] == 'u-carol@org_default.invalid'
+    assert accounts[3][2] == 'hash-carol'
 
     # users.account_id points at those accounts.
-    assert [row[0] for row in user_links] == ['u-alice', 'u-bob']
-    assert user_links[0][1] and user_links[1][1]
-    assert user_links[0][1] != user_links[1][1]
+    assert [row[0] for row in user_links] == ['u-alice', 'u-bob', 'u-carol', 'u-dave']
+    assert all(row[1] is not None for row in user_links)
+    # All account IDs must be distinct
+    account_ids = [row[1] for row in user_links]
+    assert len(set(account_ids)) == 4
+    # Emails match
     assert user_links[0][2] == 'alice@example.com'
     assert user_links[1][2] == 'u-bob@org_default.invalid'
+    assert user_links[2][2] == 'u-carol@org_default.invalid'
+    assert user_links[3][2] == 'dave@example.com'
 
-    # Active default membership rows, one per user, in the user's own organization.
-    assert [(row[1], row[3], row[4]) for row in memberships] == [
-        ('org_default', 'ACTIVE', 1), ('org-2', 'ACTIVE', 1),
-    ]
-    assert [row[0] for row in memberships] == [row[1] for row in user_links]
+    # Active default membership rows, one per user.
+    # Verify membership ties the correct account_id to the correct user_id and organization.
+    membership_by_user = {row[2]: row for row in memberships}
+    assert len(membership_by_user) == 4
+    # alice → org_default
+    assert membership_by_user['u-alice'][0] == user_links[0][1]
+    assert membership_by_user['u-alice'][1] == 'org_default'
+    assert membership_by_user['u-alice'][3] == 'ACTIVE'
+    assert membership_by_user['u-alice'][4] == 1  # is_default
+    # bob → org-2
+    assert membership_by_user['u-bob'][0] == user_links[1][1]
+    assert membership_by_user['u-bob'][1] == 'org-2'
+    assert membership_by_user['u-bob'][3] == 'ACTIVE'
+    assert membership_by_user['u-bob'][4] == 1
+    # carol → also org-2 (two users in same org)
+    assert membership_by_user['u-carol'][0] == user_links[2][1]
+    assert membership_by_user['u-carol'][1] == 'org-2'
+    assert membership_by_user['u-carol'][3] == 'ACTIVE'
+    assert membership_by_user['u-carol'][4] == 1
+    # dave → org-3
+    assert membership_by_user['u-dave'][0] == user_links[3][1]
+    assert membership_by_user['u-dave'][1] == 'org-3'
+    assert membership_by_user['u-dave'][3] == 'ACTIVE'
+    assert membership_by_user['u-dave'][4] == 1
+    # Two different account_ids for the same org-2 (bob and carol)
+    assert membership_by_user['u-bob'][0] != membership_by_user['u-carol'][0]
 
     # Slugs are unique: the legacy org keeps 'default', the rest derive from their id.
-    assert slugs == {'org_default': 'default', 'org-2': 'org-org-2'}
+    assert slugs == {
+        'org_default': 'default',
+        'org-2': 'org-org-2',
+        'org-3': 'org-org-3',
+    }
 
     # NOT NULL organization columns fall back to their server defaults.
     assert org_defaults == [('ACTIVE', 'default', '{}')]
@@ -445,6 +494,33 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'CREATE INDEX ix_aigc_media_task_owner_status '
         'ON aigc_media_task (owner_id, status)',
         'CREATE INDEX ix_aigc_media_task_job_id ON aigc_media_task (job_id)',
+        # 0022 accounts and organization membership DDL
+        'CREATE TABLE accounts',
+        'CREATE TABLE user_organizations',
+        'CREATE TABLE account_trial_grants',
+        'CONSTRAINT accounts_pkey PRIMARY KEY (id)',
+        'UNIQUE (email)',
+        'password_hash TEXT NOT NULL',
+        'CONSTRAINT user_organizations_pkey PRIMARY KEY (id)',
+        'CONSTRAINT account_trial_grants_pkey PRIMARY KEY (id)',
+        'CONSTRAINT user_organizations_account_id_fkey FOREIGN KEY(account_id) '
+        'REFERENCES accounts (id) ON DELETE CASCADE',
+        'CONSTRAINT user_organizations_organization_id_fkey FOREIGN KEY(organization_id) '
+        'REFERENCES organizations (id) ON DELETE CASCADE',
+        'CONSTRAINT uq_user_organizations_account_org UNIQUE (account_id, organization_id)',
+        'CONSTRAINT uq_account_trial_grants_account_plan UNIQUE (account_id, plan_code)',
+        'CREATE INDEX ix_user_organizations_organization_id',
+        'CREATE INDEX ix_user_organizations_account_id',
+        'ALTER TABLE users ADD COLUMN account_id VARCHAR(50)',
+        'ALTER TABLE users ADD CONSTRAINT users_account_id_fkey FOREIGN KEY(account_id) '
+        'REFERENCES accounts (id)',
+        'ALTER TABLE organizations ADD COLUMN slug VARCHAR(80)',
+        "ALTER TABLE organizations ADD COLUMN status VARCHAR(20) DEFAULT 'ACTIVE' NOT NULL",
+        'ALTER TABLE organizations ADD COLUMN owner_account_id VARCHAR(50)',
+        "ALTER TABLE organizations ADD COLUMN data_region VARCHAR(32) "
+        "DEFAULT 'default' NOT NULL",
+        "ALTER TABLE organizations ADD COLUMN settings_json TEXT DEFAULT '{}' NOT NULL",
+        'ALTER TABLE organizations ADD CONSTRAINT organizations_owner_account_id_fkey',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout
