@@ -1,14 +1,31 @@
-# 集成矩阵（T13 / M7）
+# 集成矩阵（M8 / WS12）
 
-状态：代码实现与受控上游自动验证完成；2026-12-02 已在真实 MinIO、Milvus、Docling、MySQL、Oracle 上完成联调（5 passed），SQL Server 因缺少 `aioodbc`/ODBC Driver 18 明确跳过，LibreOffice 因本机无 `soffice` 明确跳过。真实模型供应商仍无凭据，保持待配置。逐项证据见下表与第 5 节。
+状态（本轮 M8 / WS12，2026-12-04）：后端全量回归 **345 passed / 10 skipped / 1 failed**（失败项为 `tests/integration/test_auth_policy.py::test_crud_routes_menu_tree_and_cross_org_relations`，属 M7 新增 `/studio` 菜单与旧断言不一致，非 WS12 改动引入，详见第 2 节）；连接器自动验证 **80 passed / 6 skipped**；前端 `typecheck` 与 `build` 均通过。真实外部服务（MinIO/Milvus/Docling/MySQL/Oracle）在 **2026-12-02** 曾完成联调（5 passed），该结果本轮**未复验**，仅作历史证据。真实模型供应商仍无凭据，保持待配置。媒体/OCR/MinerU/信创库/IdP 本轮全部无真实环境，统一记 SKIP 并注明原因。
 
-本矩阵对应 `docs/07-claude-execution-plan.md` 的 T13/M7 与 `docs/06-implementation-tasks.md` 的 M7：每种连接都记录实现、自动验证、真实联调三栏；没有凭据或测试库的项明确列为待联调，不视为完全验收。
+本矩阵对应 `docs/07-claude-execution-plan.md` 的 T13/M7、`docs/06-implementation-tasks.md` 的 M7 与二期 M8/WS12。状态判定统一使用 **PASS / SKIP / FAIL / BLOCK**；一期分节保留的历史描述（如“通过”）仅作背景，不替代本轮判定。
+
+> 口径约定：**SKIP ≠ PASS**。没有真实服务/凭据/数据时一律 SKIP，并写明原因与所需前置；不得用“部分通过”代替状态词。
 
 ## 状态口径
 
 - **代码实现**：生产代码路径存在，且接入既有的权限/状态流程（不绕过知识库可见性、文件权限或只读 SQL 策略）。
 - **自动验证**：在 `backend/` 运行 `uv run pytest tests/connectors -q`，以 `httpx.MockTransport` 或注入 runner 模拟受控上游，断言请求形状、认证、错误映射与失败语义。当前 **80 passed，6 skipped**；6 个跳过项均为显式 `external_service` 标记，未设置环境变量时以中文原因跳过。
-- **真实联调**：需要真实服务/凭据。2026-12-02 本机 Docker 启动了 MinIO、Milvus standalone、MySQL 8.4、Docling serve、Oracle XE 21c，并运行 `backend/tests/connectors/test_real_services.py -m external_service`：**5 passed，1 skipped**（SQL Server 缺驱动）。真实模型供应商 Key 不在本轮范围，全部保持“待配置”。
+- **真实联调**：需要真实服务/凭据。2026-12-02 本机 Docker 启动了 MinIO、Milvus standalone、MySQL 8.4、Docling serve、Oracle XE 21c，并运行 `backend/tests/connectors/test_real_services.py -m external_service`：历史结果 5 passed、1 skipped（SQL Server 缺驱动）。**该项为历史证据，M8 本轮（2026-12-04）未复跑**；本轮该套件因未设置任何 `LANGCHAT_TEST_*`，结果为 **6 skipped**。
+
+## 2. 本轮回归结果（2026-12-04，M8 / WS12）
+
+| 项 | 命令 | 结果 | 判定 |
+| --- | --- | --- | --- |
+| 后端全量 | `cd backend && uv run pytest -q` | 345 passed, 10 skipped, 1 failed（257.71s） | **FAIL**（见下） |
+| 连接器自动验证 | `uv run pytest tests/connectors -q -rs` | 80 passed, 6 skipped | **PASS**（skip 为未配置真实服务） |
+| 真实外部服务 | `uv run pytest tests/connectors/test_real_services.py -q -m external_service -rs` | 6 skipped（全部缺 `LANGCHAT_TEST_*`） | **SKIP** |
+| 前端类型检查 | `pnpm --filter @vben/web-naive typecheck` | 退出 0 | **PASS** |
+| 前端构建 | `pnpm --filter @vben/web-naive build` | 通过，6.97s，产出 dist.zip | **PASS** |
+| 隔离库升级/恢复演练 | 见 `docs/phase2-upgrade-runbook.md` §4.1 | 0011(29 表)→0021(72 表)，dump/restore 回环通过 | **PASS**（schema 级空库） |
+
+**唯一失败项**：`tests/integration/test_auth_policy.py::test_crud_routes_menu_tree_and_cross_org_relations`，断言 `all(route['path'] != '/studio' for route in routes)` 失败。原因：M7 提交 `f6a1d9d chore(seed): M7 菜单与角色授权` 在 `backend/app/auth/seed.py:45-48` 新增了 `/studio` 目录及其子菜单，而该测试自基线 `fb7dbfa` 起一直断言不存在 `/studio`。属**既有测试与后来代码漂移**，与 WS12（仅文档/品牌 CSS）无关；WS12 红线禁止改后端代码，故本轮**如实报告失败、不修改**，列为未决项交 owner 处理（见 `docs/implementation-progress.md`）。
+
+**10 个 skipped 原因**：均为未配置外部服务/可选能力（`external_service` 标记或环境依赖缺失），逐项原因见第 7 节；skip 不等于通过。
 
 ## 模型供应商
 
@@ -95,7 +112,9 @@ uv run pytest tests/connectors/test_real_services.py -q -m external_service
 | Oracle | `LANGCHAT_TEST_ORACLE_URL` | 只读测试账号 |
 | SQL Server | `LANGCHAT_TEST_SQLSERVER_URL` | 只读测试账号与 ODBC Driver 18 |
 
-## 5. 2026-12-02 真实联调记录
+## 5. 历史证据：2026-12-02 真实联调记录（本轮未复验）
+
+> 以下为 2026-12-02 的历史结果，**仅作历史证据**；M8 本轮（2026-12-04）未重新启动这些外部服务，未复验。
 
 环境：Docker Desktop（`desktop-linux`），仅操作本项目的 `langchat` 资源；其他项目容器未停止、未删除。
 
@@ -128,3 +147,54 @@ uv run pytest tests/connectors/test_real_services.py -q -m external_service -rs
 ## 可选服务默认状态
 
 `compose.yaml` 只包含一期必需服务（PostgreSQL + pgvector、Redis、迁移/初始化、API、Nginx）。Milvus、S3/MinIO、Docling、LibreOffice、额外数据库驱动均**不在默认启动集合**内；启用方式、环境变量与真实连接步骤见 `deploy/optional-services.md`。这与 `docs/03-local-capacity.md` 的“重组件按需或外接运行”一致。
+
+## 6. 二期能力域接口联调状态（M8 本轮，2026-12-04）
+
+二期前端页面已交付（路由/视图见 `docs/phase2-user-guide.md` 的实际路径表）。下列能力域以**自动测试 + 隔离库**判定；“真实外部服务”栏在没有真实依赖时一律 SKIP。
+
+| 能力域 | API 前缀（OpenAPI） | 自动验证 | 真实外部服务 | 判定 | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| 工作区 workspace | `/api/v1/aigc/workspace` | `tests/integration/test_phase2_m6_*` 覆盖 | LOCAL 文件卷；无 S3 | **PASS**（自动）/ **SKIP**（S3 一致性） | 文件树 + 沙箱记录；S3 未启用 |
+| 沙箱 sandbox | `/api/v1/aigc/sandbox` | 拒绝路径/资源上限测试 | `LANGCHAT_SANDBOX_ENABLED=False` | **SKIP** | 无真实 Docker 执行环境与 seccomp/镜像白名单，测试用例显式跳过 |
+| 长期记忆 memory | `/api/v1/aigc/memory` | 记忆抽取/摘要/预算测试 | 无真实 embedding 服务 | **PASS**（自动）/ **SKIP**（真实向量） | `memory_embedding_model_id`/维度未配真实模型 |
+| 治理 governance | `/api/v1/aigc/governance`、`/api/v1/monitor` | 路由/配额/审核/成本测试 | 外部审核 URL 空；无 PG 并发环境 | **PASS**（自动）/ **SKIP**（并发） | `test_phase2_m5_governance.py:359` 跳过真实并发 |
+| 连接器 connectors | `/api/v1/aigc/connectors` | `tests/connectors` 80 passed | 见第 7 节 | **PASS**（自动）/ **SKIP**（真实服务） | OpenAPI/A2A/MCP |
+| 工作流 workflow | `/api/v1/aigc/workflows` | 校验/运行/checkpoint 测试 | 无外部依赖 | **PASS** | checkpoint 保留 7d |
+| 知识/检索 knowledge | `/api/v1/aigc/knowledge` | 解析/检索/向量测试 | pgvector 默认；Milvus 未启用 | **PASS**（pgvector）/ **SKIP**（Milvus） | 无真实 embedding |
+| 语义模型/问数 analysis | `/api/v1/aigc/analysis` | 方言/只读策略/审核测试 | 无 MySQL/Oracle/SQL Server 实例 | **PASS**（自动）/ **SKIP**（信创库） | 见第 8 节 |
+| 媒体 media | `/api/v1/aigc/media` | 状态机/失败语义测试 | 无真实媒体供应商 | **SKIP** | 见第 8 节 |
+| 文件/OSS files | `/api/v1/aigc/oss` | LOCAL 路径测试 | 无 S3 | **PASS**（LOCAL）/ **SKIP**（S3） | 历史 S3 联调见第 5 节 |
+
+## 7. external_service 与真实环境用例逐项状态（统一口径）
+
+本轮（2026-12-04）执行 `uv run pytest -q -rs`，10 个 skip 的逐项信息如下。**全部为 SKIP，不记为 PASS。**
+
+| 用例（文件:行） | 状态 | 实际数据源 | 服务版本 | 执行时间 | SKIP 原因 | 所需环境变量/前置 | owner |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `test_real_services.py:28` Milvus | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGCHAT_TEST_MILVUS_URI` | 可写 Milvus 实例 + URI/可选 token | 后端/运维 |
+| `test_real_services.py:39` S3/MinIO | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGCHAT_TEST_S3_*` | endpoint/bucket/access/secret | 后端/运维 |
+| `test_real_services.py:65` Docling | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGCHAT_TEST_DOCLING_URL` | docling-serve 地址/可选 key | 后端/运维 |
+| `test_real_services.py:72` MySQL | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGCHAT_TEST_MYSQL_URL` | 只读账号连接串 | 后端/DBA |
+| `test_real_services.py:79` Oracle | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGCHAT_TEST_ORACLE_URL` | 只读账号连接串 | 后端/DBA |
+| `test_real_services.py:86` SQL Server | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGCHAT_TEST_SQLSERVER_URL` | 只读账号 + ODBC Driver 18 | 后端/DBA |
+| `test_phase2_m5_analysis.py:649` MySQL 真实连接 | SKIP | 无 | — | 2026-12-04 | 无独立服务器且未配 `M5_MYSQL_DSN`；信创数据库 owner 未指定，驱动未启用 | MySQL 实例或信创库 + 驱动 | 业务 owner/ DBA |
+| `test_phase2_m5_governance.py:359` 并发 | SKIP | SQLite（单写锁） | — | 2026-12-04 | 未设置 `LANGCHAT_TEST_POSTGRES_URL`，SQLite 无法复现并发 | 真实 PostgreSQL | 后端 |
+| `test_phase2_m6_media.py:347` 媒体适配器 | SKIP | 无 | — | 2026-12-04 | 未配置真实媒体供应商 `LANGCHAT_MEDIA_TEST_PROVIDER` | 媒体 provider + 凭据 | 业务 owner |
+| `test_phase2_m6_sandbox.py:242` 容器执行 | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGCHAT_SANDBOX_TEST_IMAGE` / 有效 `LANGCHAT_SANDBOX_TEST_SECCOMP` | Docker + 镜像 + seccomp | 运维/安全 |
+
+历史 2026-12-02 的 5 passed（MinIO/Milvus/Docling/MySQL/Oracle）见第 5 节，**本轮未复验**。
+
+## 8. 媒体 / OCR / MinerU / 信创库 / IdP 专项状态
+
+| 能力 | 代码/接口 | 本轮状态 | SKIP 原因 | 所需前置 | owner |
+| --- | --- | --- | --- | --- | --- |
+| 媒体 图片生成 | `/api/v1/aigc/media`，`media.entities`，`0021_media_tasks` | **SKIP** | `LANGCHAT_MEDIA_ENABLED=False`，无 provider/模型；`test_phase2_m6_media.py:347` 跳过 | 注册 `MediaAdapter` + provider 凭据 | 业务 owner |
+| 媒体 视频生成 | 同上（video task） | **SKIP** | 同上；无真实视频供应商 | provider + 存储 | 业务 owner |
+| OCR | `LANGCHAT_OCR_URL` / `REMOTE_OCR_URL` | **SKIP** | 两个 URL 均未配置；无 OCR 服务 | OCR 服务地址 + key | 运维 |
+| MinerU | `LANGCHAT_MINERU_URL` | **SKIP** | 未部署 MinerU；`local_docling`/`mineru` 选择会显式失败 | MinerU 服务 + key | 运维 |
+| 信创库 达梦 DM | `app/analysis/drivers.py`（未启用） | **SKIP** | 驱动未安装、owner 未指定 | DM 实例 + 驱动 + 只读账号 | 业务 owner / DBA |
+| 信创库 人大金仓 Kingbase | 同上 | **SKIP** | 同上 | Kingbase 实例 + 驱动 | 业务 owner / DBA |
+| 信创库 OceanBase | 同上 | **SKIP** | 同上 | OceanBase 实例 + 驱动 | 业务 owner / DBA |
+| IdP / 联邦身份 | 仅规划；**无 `0022_federated_identity`** | **SKIP** | 无 IdP、无迁移；默认单链 HEAD=0021 | IdP 选型 + owner 签收后才建 0022 | 产品 owner / 安全 |
+
+> 以上 SKIP 项均在 `docs/phase2-customization-package.md` 的“未决项”中登记，状态为“未决/待 owner”，**未伪装为已批准或已实现**。

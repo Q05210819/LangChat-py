@@ -150,3 +150,76 @@ uv run python tests/load/scenarios.py \
 ```
 
 20,000 分段与监控聚合脚本位于 `.local/accept/`（本机验收辅助脚本，未纳入产品代码）：`load_20k.py`、`monitor_perf.py`、`cancel_check.py`、`summarize_capacity.py`。容器 CPU/RAM 由 `docker stats --no-stream` 每秒采样后汇总。
+
+## 11. 二期容量补充（M8 / WS12，2026-12-04）
+
+> 第 3–10 节为 2026-12-02 的真实测量。以下二期项**多数未做针对性压测**，仅依据配置与既有测量做预算说明；无测量处明确标“未测”。
+
+### 11.1 Job worker 并发
+
+| 项 | 实际配置/事实 | 含义 |
+| --- | --- | --- |
+| `LANGCHAT_JOBS_INLINE_WORKER` | `True`（`settings.py`） | Job 在 API 进程内执行，无独立 worker |
+| `LANGCHAT_JOB_INLINE_CONCURRENCY` | `2` | 单 API 进程最多 2 个内联 Job 并发 |
+| `LANGCHAT_CELERY_ENABLED` | `False` | 未启用 Celery/外部队列 worker |
+| API 进程数 | `--workers "1"`（`compose.yaml:118`） | 全栈仅 1 个 API worker |
+| 租约/心跳/超时 | `job_lease_seconds=120`、`job_heartbeat_seconds=15`、`job_soft_timeout_seconds=540`、`job_hard_timeout_seconds=600` | 回收与超时边界 |
+| 结论 | 重任务（索引、媒体、沙箱）与聊天**同进程竞争 CPU/内存** | 与 §5 并行索引实测一致：聊天吞吐下降约 53% |
+
+**未测**：多 Job 并发下的 API 吞吐/延迟曲线；独立 worker 扩容后的线性度。生产建议：将索引/媒体等重任务迁到独立 worker，或至少限制内联并发。
+
+### 11.2 沙箱资源预算
+
+`sandbox_enabled=False`（默认关闭，owner 决策）。启用时的**预算上限**（非实测）：
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `sandbox_cpu_limit` | `1.0` | 单次执行 CPU 核数上限 |
+| `sandbox_memory_limit` | `256m` | 内存上限 |
+| `sandbox_pids_limit` | `64` | 进程数上限 |
+| `sandbox_disk_limit_mb` | `64` | 磁盘上限 |
+| `sandbox_timeout_seconds` | `60` | 墙钟超时 |
+| `sandbox_output_limit_bytes` / `sandbox_max_log_bytes` | 1 MiB / 1 MiB | 输出与日志上限 |
+| `sandbox_max_script_bytes` | 256 KiB | 脚本大小上限 |
+
+这些是**防护上限**，不是“已验承载量”。当前无真实 Docker 执行环境与 seccomp/镜像白名单，`test_phase2_m6_sandbox.py:242` 跳过。
+
+### 11.3 重型解析器（Docling / MinerU）部署上限
+
+- 测量环境 Docker 可用内存 **7.653 GiB**，且测量期间未运行重型解析器。
+- **不能**把“7.653 GiB 可用内存”当作 Docling/MinerU 的已验上限；两者需独立部署并与 API 争内存。
+- 预算假设（**未测**）：Docling/MinerU 单实例建议预留 2–4 GiB；GPU 场景另计显存。OCR 同理。
+- 待测项：单文档大文件（>100 MB）、并发解析、解析失败回退（当前 `AUTO` 只在可用性错误回退，认证/格式错误不回退）。
+
+### 11.4 向量 / checkpoint 增长
+
+| 对象 | 真实数据 | 量级估算 |
+| --- | --- | --- |
+| pgvector，20,000 分段 | 4,920 kB（堆 3,408 + 主键 1,472），无 HNSW/IVF | 约 **0.25 kB/段**（含索引）；精确扫描，规模上升后检索延迟会线性增长 |
+| 20k 分段时数据库 | 约 398 MB（含历史数据） | 向量占比小，正文/分段为主 |
+| checkpoint | 无本轮实测 | 保留 `workflow_checkpoint_retention_seconds=7d`；按每 run 若干 checkpoint × 节点数估算，需以真实 run 采样后补测 |
+| memory 向量 | 无真实 embedding | 依赖 `memory_embedding_dimension`；未配置真实模型，无法估算 |
+| 监控 10 万行 | 约 410 MB（灌入合成行时） | 冷查询 8.5 s / 热 2.3 s（§7），属已知性能缺口 |
+
+### 11.5 保留策略矩阵
+
+| 数据 | 环境变量 | 默认 | 来源 |
+| --- | --- | --- | --- |
+| 运行事件 | `LANGCHAT_RUN_EVENT_RETENTION_SECONDS` | 90 天 | `settings.py` |
+| 工作流 checkpoint | `LANGCHAT_WORKFLOW_CHECKPOINT_RETENTION_SECONDS` | 7 天 | `settings.py` |
+| 长期记忆 | `LANGCHAT_MEMORY_DEFAULT_RETENTION_DAYS` | 180 天 | `settings.py` |
+| 安全审计事件 | `LANGCHAT_SECURITY_EVENT_RETENTION_SECONDS` | 365 天 | `settings.py` |
+| 内容标记 | `LANGCHAT_CONTENT_FLAG_RETENTION_SECONDS` | 7 天 | `settings.py` |
+| workspace/media/OSS artifact | 90 天 | 计划 §5 默认矩阵（**未在代码中强制**） | `docs/08-phase2-plan.md` |
+| 备份保留 | 30 天 | 计划 §5 默认矩阵（**运维约定**） | `docs/08-phase2-plan.md` |
+
+> “约 3 GiB”若在其他材料出现，属**预算假设**，非本轮实测；本轮可复用的真实内存数字是 §2 的“Docker 可用 7.653 GiB”与流式负载 API 峰值 238–248 MiB。
+
+### 11.6 本轮未测清单
+
+- 多 Job 并发、独立 worker 扩容；
+- 沙箱真实执行的资源占用与隔离效果；
+- Docling/MinerU/OCR 真实解析吞吐与内存；
+- 大规模向量检索延迟（无 ANN 索引）；
+- checkpoint/memory 在真实 run 下的增长速度；
+- S3/MinIO 大对象传输与并发。
