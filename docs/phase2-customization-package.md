@@ -221,7 +221,7 @@ PostgreSQL 16 + pgvector  ←→  Redis（租约/心跳）
 
 已知风险：
 
-- 后端全量回归当前 **1 failed**（`test_crud_routes_menu_tree_and_cross_org_relations`，M7 `/studio` 菜单与旧断言冲突），WS12 未改后端，列为未决；不影响本次文档/品牌交付，但**不能宣称后端全绿**。
+- 后端全量回归 **346 passed / 10 skipped / 0 failed**（2026-12-04 修复后复跑；同轮首跑曾 1 failed：`test_crud_routes_menu_tree_and_cross_org_relations` 的 `/studio` 旧断言，经 owner 批准仅改测试后转绿，历史见 `docs/integration-matrix.md`）。
 - 无 ANN 向量索引，大规模检索延迟线性增长（见 `docs/capacity-report.md`）。
 - 重任务与 API 同进程（单 worker、内联 Job 并发 2），索引会拖慢聊天（实测吞吐 -53%）。
 - 前端 E2E 仅覆盖一期页面与部分二期菜单，二期深层页面未做逐页权限回归。

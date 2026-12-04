@@ -1,6 +1,6 @@
 # 集成矩阵（M8 / WS12）
 
-状态（本轮 M8 / WS12，2026-12-04）：后端全量回归 **345 passed / 10 skipped / 1 failed**（失败项为 `tests/integration/test_auth_policy.py::test_crud_routes_menu_tree_and_cross_org_relations`，属 M7 新增 `/studio` 菜单与旧断言不一致，非 WS12 改动引入，详见第 2 节）；连接器自动验证 **80 passed / 6 skipped**；前端 `typecheck` 与 `build` 均通过。真实外部服务（MinIO/Milvus/Docling/MySQL/Oracle）在 **2026-12-02** 曾完成联调（5 passed），该结果本轮**未复验**，仅作历史证据。真实模型供应商仍无凭据，保持待配置。媒体/OCR/MinerU/信创库/IdP 本轮全部无真实环境，统一记 SKIP 并注明原因。
+状态（本轮 M8 / WS12，2026-12-04）：后端全量回归 **346 passed / 10 skipped / 0 failed**（修复后复跑 263.50s）；此前同轮首次为 345 passed / 10 skipped / 1 failed，失败项为 `tests/integration/test_auth_policy.py::test_crud_routes_menu_tree_and_cross_org_relations` 的 `/studio` 旧断言，经 owner 批准后已仅改测试修正并复跑转绿（历史保留，详见第 2 节）；连接器自动验证 **80 passed / 6 skipped**；前端 `typecheck` 与 `build` 均通过。真实外部服务（MinIO/Milvus/Docling/MySQL/Oracle）在 **2026-12-02** 曾完成联调（5 passed），该结果本轮**未复验**，仅作历史证据。真实模型供应商仍无凭据，保持待配置。媒体/OCR/MinerU/信创库/IdP 本轮全部无真实环境，统一记 SKIP 并注明原因。
 
 本矩阵对应 `docs/07-claude-execution-plan.md` 的 T13/M7、`docs/06-implementation-tasks.md` 的 M7 与二期 M8/WS12。状态判定统一使用 **PASS / SKIP / FAIL / BLOCK**；一期分节保留的历史描述（如“通过”）仅作背景，不替代本轮判定。
 
@@ -16,14 +16,14 @@
 
 | 项 | 命令 | 结果 | 判定 |
 | --- | --- | --- | --- |
-| 后端全量 | `cd backend && uv run pytest -q` | 345 passed, 10 skipped, 1 failed（257.71s） | **FAIL**（见下） |
+| 后端全量 | `cd backend && uv run pytest -q` | **346 passed, 10 skipped, 0 failed（263.50s，2026-12-04 修复后复跑）**；同轮首跑 345 passed, 10 skipped, 1 failed（257.71s，已修复） | **PASS**（首跑失败项已修正，见下） |
 | 连接器自动验证 | `uv run pytest tests/connectors -q -rs` | 80 passed, 6 skipped | **PASS**（skip 为未配置真实服务） |
 | 真实外部服务 | `uv run pytest tests/connectors/test_real_services.py -q -m external_service -rs` | 6 skipped（全部缺 `LANGCHAT_TEST_*`） | **SKIP** |
 | 前端类型检查 | `pnpm --filter @vben/web-naive typecheck` | 退出 0 | **PASS** |
 | 前端构建 | `pnpm --filter @vben/web-naive build` | 通过，6.97s，产出 dist.zip | **PASS** |
 | 隔离库升级/恢复演练 | 见 `docs/phase2-upgrade-runbook.md` §4.1 | 0011(29 表)→0021(72 表)，dump/restore 回环通过 | **PASS**（schema 级空库） |
 
-**唯一失败项**：`tests/integration/test_auth_policy.py::test_crud_routes_menu_tree_and_cross_org_relations`，断言 `all(route['path'] != '/studio' for route in routes)` 失败。原因：M7 提交 `f6a1d9d chore(seed): M7 菜单与角色授权` 在 `backend/app/auth/seed.py:45-48` 新增了 `/studio` 目录及其子菜单，而该测试自基线 `fb7dbfa` 起一直断言不存在 `/studio`。属**既有测试与后来代码漂移**，与 WS12（仅文档/品牌 CSS）无关；WS12 红线禁止改后端代码，故本轮**如实报告失败、不修改**，列为未决项交 owner 处理（见 `docs/implementation-progress.md`）。
+**已修复项（历史保留）**：`tests/integration/test_auth_policy.py::test_crud_routes_menu_tree_and_cross_org_relations` 原断言 `all(route['path'] != '/studio' for route in routes)` 与 M7 提交 `f6a1d9d`（`backend/app/auth/seed.py:45-48` 将 `menu_studio` 及 `menu_studio_image`/`menu_studio_ocr` 改为显示并新增 `menu_studio_video`）冲突，属**测试断言过期**而非后端缺陷。经 owner 批准（2026-12-04），仅修改测试：改为断言管理员路由包含 `/studio` 及子页 `/studio/image-generation`、`/studio/ocr`、`/studio/video`，并新增“普通用户可见 `/studio` 但不可见 `/governance`、`/permissions`”的越权检查；未改 `seed.py`、后端业务代码或迁移。单测通过，全量复跑 **346 passed / 10 skipped / 0 failed**。
 
 **10 个 skipped 原因**：均为未配置外部服务/可选能力（`external_service` 标记或环境依赖缺失），逐项原因见第 7 节；skip 不等于通过。
 

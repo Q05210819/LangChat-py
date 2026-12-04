@@ -4,7 +4,7 @@ import secrets
 import httpx
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import String, func, select
+from sqlalchemy import String, delete, func, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.api.errors import PlatformError
@@ -145,7 +145,28 @@ async def test_crud_routes_menu_tree_and_cross_org_relations(auth_app):
     admin = {'Authorization': (await login(client, 'admin', password))['tokenValue']}
     routes = (await client.get('/api/v1/auth/access-routes', headers=admin)).json()['data']
     assert any(route['path'] == '/permissions' for route in routes)
-    assert all(route['path'] != '/studio' for route in routes)
+    # M7 (f6a1d9d) 决定 studio 菜单默认显示并给 role_user；管理员路由应包含 /studio 及其子页。
+    studio = next(route for route in routes if route['path'] == '/studio')
+    assert {'/studio/image-generation', '/studio/ocr', '/studio/video'} <= {
+        child['path'] for child in studio['children']
+    }
+    # 保留"不越权暴露"语义：普通用户可用 /studio，但看不到治理/系统管理菜单。
+    async with database.sessions.begin() as db:
+        viewer = User(organization_id='org_default', username='viewer', status=1,
+                      password_hash=(await db.get(User, 'user_admin')).password_hash)
+        db.add(viewer)
+        await db.flush()
+        viewer_id = viewer.id
+        db.add(UserRole(user_id=viewer_id, role_id='role_user'))
+    viewer_headers = {'Authorization': (await login(client, 'viewer', password))['tokenValue']}
+    viewer_routes = (await client.get('/api/v1/auth/access-routes', headers=viewer_headers)).json()['data']
+    viewer_paths = {route['path'] for route in viewer_routes}
+    assert '/studio' in viewer_paths
+    assert '/governance' not in viewer_paths
+    assert '/permissions' not in viewer_paths
+    async with database.sessions.begin() as db:
+        await db.execute(delete(UserRole).where(UserRole.user_id == viewer_id))
+        await db.execute(delete(User).where(User.id == viewer_id))
     tree = (await client.get('/api/v1/auth/menus/tree', params={'keyword': '用户管理'}, headers=admin)).json()['data']
     assert tree[0]['id'] == 'menu_permissions'
     assert tree[0]['children'][0]['id'] == 'menu_users'

@@ -67,7 +67,7 @@
 1. 后端：`cd backend && uv run pytest -q -rs`；外部服务用 marker `external_service`，需 `LANGCHAT_TEST_*` 环境变量。
 2. 连接器子集：`uv run pytest tests/connectors -q -rs`。
 3. 前端类型检查/构建：`pnpm --filter @vben/web-naive typecheck` / `build`。
-4. 已知：当前全量回归 **1 failed**（`test_crud_routes_menu_tree_and_cross_org_relations`，`/studio` 菜单断言与 M7 seed 冲突，属既有漂移），改动前请知悉。
+4. 已知：早前全量回归曾有 **1 failed**（`test_crud_routes_menu_tree_and_cross_org_relations` 的 `/studio` 旧断言），已于 2026-12-04 仅改测试修正并复跑转绿（346 passed / 10 skipped / 0 failed），详见 `docs/integration-matrix.md`。
 
 ## 4. 演示脚本（可复演）
 
@@ -103,7 +103,7 @@ cd backend && uv run python -c \
 | D5 | SSRF 防护 | 内网地址被拒 | 明确报错 | ☐ |
 | D6 | 扩展点切换 | `VECTOR_BACKEND`/`FILE_STORAGE` 生效 | 重启后路径正确 | ☐ |
 | D7 | 迁移单 head | `alembic heads` 仅 `0021_media_tasks` | 无多 head | ☐ |
-| D8 | 后端回归 | 345 passed / 10 skipped / 1 failed | 与 `docs/integration-matrix.md` 一致 | ☐ |
+| D8 | 后端回归 | 346 passed / 10 skipped / 0 failed | 与 `docs/integration-matrix.md` 一致 | ☐ |
 | D9 | 前端构建 | typecheck/build 退出 0 | 产物可加载 | ☐ |
 
 > 真实外部服务（模型/OCR/MinerU/信创库/IdP/媒体）本机未配置为 SKIP；详见 `docs/integration-matrix.md` 与 `docs/capacity-report.md`。
