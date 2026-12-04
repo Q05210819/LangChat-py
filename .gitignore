@@ -31,3 +31,7 @@
 *.log
 .DS_Store
 Thumbs.db
+
+# OpenIDEA (l0ng-ai/openidea) IDE workspace metadata
+/.openidea/
+.openidea/
