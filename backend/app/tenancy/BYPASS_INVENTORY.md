@@ -114,6 +114,9 @@ without a `TenantContext` raises `TENANCY_CONTEXT_MISSING`. The only sanctioned 
 | `app/billing/manual.py` | `grant_plan` | Operator/CLI plan grant resolves the target tenant before any request context exists, then writes only that one organization's subscription. |
 | `app/billing/reconcile_billing.py` | `reconcile_billing` | Read-only reconciliation of the usage ledger against counters/invoices; must span tenants and mutates nothing. |
 | `app/billing/router.py` | `billing_webhook` | Provider delivery is authenticated by HMAC, not a tenant request; the signed event itself carries the `organization_id`. |
+| `app/tenancy/purge.py` | `PurgeJobHandler._run` | A tenant-deletion purge job must reach every table of that one organization, including rows the acting request scope cannot see; the job payload carries the target `organizationId` and every step constrains its deletes to it. |
+| `app/tenancy/router.py` | `export_account` | Account-level DSAR export resolves the global account row plus its organization memberships before any single tenant context applies; the caller is authenticated and only their own `account_id` is read. |
+| `app/tenancy/router.py` | `erase_account` | Account erasure anonymises the global account row and every organization's `users` rows for that account; the caller is authenticated and only their own `account_id` is touched. |
 
 Runtime PostgreSQL RLS is *also* bypassed for these paths: `app/db.py` sets the transaction-local
 GUC `app.tenant_bypass` to `on` whenever `current().is_bypass` is true, and each RLS policy on the

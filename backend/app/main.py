@@ -76,7 +76,9 @@ from app.settings import Settings
 from app.skills.router import router as skills_router
 from app.tenancy.context import reset_context
 from app.tenancy.filter import install_tenant_filter
+from app.tenancy.purge import PURGE_JOB_KIND, PurgeJobHandler
 from app.tenancy.registry import startup_registration
+from app.tenancy.router import router as tenancy_router
 from app.workflows.execution import JOB_KIND as RUN_JOB_KIND
 from app.workflows.execution import RunExecuteHandler, WorkflowRunService
 from app.workflows.router import router as workflows_router
@@ -201,6 +203,9 @@ def create_app(settings: Settings) -> FastAPI:
         dispatcher.registry.register(
             RETENTION_JOB_KIND, RetentionCleanupJobHandler(settings, database),
         )
+        dispatcher.registry.register(
+            PURGE_JOB_KIND, PurgeJobHandler(settings, database),
+        )
         if settings.sandbox_enabled:
             # Owner decision 3: the handler is only wired when execution is explicitly on, so
             # a ``sandbox.exec`` job can never be dispatched while the feature is disabled.
@@ -290,6 +295,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(monitor_router)
     app.include_router(explore_router)
     app.include_router(billing_router)
+    app.include_router(tenancy_router)
 
     @app.get("/health/live")
     async def live():

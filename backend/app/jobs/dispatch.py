@@ -20,10 +20,10 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.api.errors import PlatformError
-from app.auth.entities import now_ms
+from app.auth.entities import Organization, now_ms
 from app.billing import entitlements, limiter
 from app.billing.entities import METRIC_JOB_CONCURRENCY, OVERAGE_HARD_BLOCK
 from app.db import Database
@@ -33,6 +33,8 @@ from app.jobs.registry import JOB_KIND_UNSUPPORTED, JobContext, JobRegistry
 from app.knowledge.indexing import JOB_KIND as INDEX_JOB_KIND
 from app.settings import Settings
 from app.tenancy import context as tenancy
+from app.tenancy.entities import LIFECYCLE_ACTIVE
+from app.tenancy.purge import PURGE_JOB_KIND
 
 logger = logging.getLogger(__name__)
 
@@ -200,11 +202,27 @@ class JobDispatcher:
                 if owner != tenant.organization_id:
                     logger.warning('refusing to run job %s outside its tenant', job_id)
                     return None
-            lease = await leases.claim_job(db, job_id, worker_id, lease_ms=lease_ms)
-            if lease is None:
-                return None
             job = await db.get(Job, job_id)
             if job is None:
+                return None
+            # Lifecycle gate at dispatch time: an organization that is DEACTIVATED or
+            # PENDING_DELETION must not spend on any job except its own purge. Such a
+            # queued job is failed rather than retried, so it never burns the plan's
+            # concurrency forever. The purge kind is exempt because it must run to
+            # completion even while the organization is pending deletion.
+            if job.kind != PURGE_JOB_KIND:
+                lifecycle_state = await db.scalar(
+                    select(Organization.lifecycle_state).where(
+                        Organization.id == job.organization_id,
+                    ),
+                )
+                if lifecycle_state != LIFECYCLE_ACTIVE:
+                    await db.execute(update(Job).where(Job.id == job_id).values(
+                        status='failed', error='ORGANIZATION_INACTIVE',
+                    ))
+                    return None
+            lease = await leases.claim_job(db, job_id, worker_id, lease_ms=lease_ms)
+            if lease is None:
                 return None
             context = JobContext(
                 job_id=job.id,

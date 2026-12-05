@@ -34,6 +34,7 @@ from app.auth.schemas import (
 )
 from app.billing import entitlements
 from app.features.resolver import resolve_features
+from app.tenancy import lifecycle_gate
 from app.tenancy.context import set_context
 
 router = APIRouter(prefix='/api/v1/auth', tags=['identity'])
@@ -75,6 +76,14 @@ async def current_identity(request: Request):
                 db, request.app.state.rate_limiter, identity.principal.organization_id,
                 enabled=request.app.state.settings.rate_limit_enabled,
             )
+            # Lifecycle gate: a DEACTIVATED or PENDING_DELETION organization may only reach
+            # the allowlisted lifecycle/session/billing endpoints. This uses the new
+            # ``lifecycle_state`` column, never the billing ``status`` (SUSPENDED stays
+            # read-only and must keep working on /billing/usage and /billing/subscription).
+            if not lifecycle_gate.path_allowed(request.url.path):
+                await lifecycle_gate.enforce_active(
+                    db, identity.principal.organization_id,
+                )
     # Set tenant context for the remainder of the request
     if identity and identity.principal:
         set_context(identity.principal.organization_id, identity.principal.account_id or '')

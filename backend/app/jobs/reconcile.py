@@ -24,6 +24,7 @@ from app.knowledge.indexing import IndexingService
 from app.knowledge.ingest import enqueue_dirty_reparses
 from app.knowledge.reparse import REPARSE_JOB_KIND, ReparseJobHandler
 from app.settings import Settings
+from app.tenancy.purge import PURGE_JOB_KIND, PurgeJobHandler
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,11 @@ async def reconcile_once(
     dispatcher.registry.register(
         REPARSE_JOB_KIND,
         ReparseJobHandler(settings, database, create_storage(settings), schedule=None),
+    )
+    # Tenant purge is a durable, multi-step job; the standalone reconciler must be able to
+    # resume it across ticks (the API process only runs jobs it schedules inline).
+    dispatcher.registry.register(
+        PURGE_JOB_KIND, PurgeJobHandler(settings, database),
     )
     reparsed = await dispatcher.run_due(worker_id, limit=limit)
 

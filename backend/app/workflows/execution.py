@@ -56,6 +56,7 @@ from app.runtime.types import (
     RunInput,
 )
 from app.settings import Settings
+from app.tenancy.entities import CheckpointThread
 from app.workflows.compiler import WorkflowRuntime, compile_workflow
 from app.workflows.entities import Workflow, WorkflowRevision
 from app.workflows.schemas import (
@@ -277,6 +278,16 @@ class WorkflowRunService:
             'usedApprovalKeys': [],
         }, ensure_ascii=False)
         db.add(run)
+        # Record the checkpoint thread in a mapping table that survives the run row, so a
+        # tenant purge can still locate and drop the LangGraph saver rows after runs are
+        # cascade-deleted. The thread id is unique per run; a resume reuses the same run.
+        db.add(CheckpointThread(
+            organization_id=principal.organization_id,
+            thread_id=run.checkpoint_thread_id,
+            run_id=run.id,
+            scope='WORKFLOW',
+            created_at=now,
+        ))
         job = self._job(principal, run.id, 'start')
         db.add(job)
         await db.flush()

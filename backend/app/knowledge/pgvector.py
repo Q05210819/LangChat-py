@@ -28,6 +28,20 @@ from app.knowledge.entities import (
 _TABLE_NAME = re.compile(r'^[A-Za-z_][A-Za-z0-9_]{0,62}$')
 
 
+async def drop_collection(db: AsyncSession, collection: str) -> None:
+    """Drop one vector collection table (PostgreSQL only).
+
+    SQLite has no pgvector collections, so the call is a no-op there. The identifier is
+    validated with the same strict pattern ``VectorStore._table`` uses; a name that fails
+    it is rejected rather than interpolated into DDL.
+    """
+    if db.get_bind().dialect.name != 'postgresql':
+        return
+    if not _TABLE_NAME.match(collection or ''):
+        raise ValueError(f'Invalid vector collection name: {collection!r}')
+    await db.execute(text(f'DROP TABLE IF EXISTS {collection}'))
+
+
 @dataclass(frozen=True)
 class VectorHit:
     segment_id: str
