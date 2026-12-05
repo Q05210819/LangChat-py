@@ -1,0 +1,784 @@
+"""SaaS Wave 5 acceptance matrix: tenant lifecycle, purge, export and erasure.
+
+Everything runs on SQLite with the real application wiring. External object storage and
+vector backends are not configured in these tests; the purge steps therefore exercise
+their no-work path (no ``aigc_oss`` / ``aigc_index_generation`` rows), so no network or
+credential is involved. The Wave 4 SUSPENDED regression is asserted here because the
+lifecycle gate must never be confused with billing status.
+"""
+
+import json
+import secrets
+from uuid import uuid4
+
+import httpx
+import pytest
+from pydantic import SecretStr
+from sqlalchemy import func, select
+
+import app.main  # noqa: F401  (register every ORM model before create_all)
+from app.api.errors import PlatformError
+from app.auth.entities import (
+    Account,
+    Organization,
+    Session,
+    User,
+    UserOrganization,
+    now_ms,
+)
+from app.auth.seed import BOOTSTRAP_ADMIN_USER_ID, seed
+from app.billing import entitlements
+from app.billing.entities import Plan, PlanQuota, Subscription
+from app.db import Base
+from app.jobs.entities import Job
+from app.jobs.registry import JobContext
+from app.main import create_app
+from app.settings import Settings
+from app.tenancy.context import tenant_bypass
+from app.tenancy.entities import (
+    DELETION_CANCELED,
+    DELETION_COMPLETED,
+    DELETION_FAILED,
+    DELETION_SCHEDULED,
+    LIFECYCLE_ACTIVE,
+    LIFECYCLE_DEACTIVATED,
+    LIFECYCLE_PENDING_DELETION,
+    CheckpointThread,
+    TenantDeletion,
+    TenantDeletionStep,
+    TenantLifecycleEvent,
+)
+from app.tenancy.export import export_stream
+from app.tenancy.purge import (
+    KEEP_TABLES,
+    PURGE_JOB_KIND,
+    STEP_FUNCTIONS,
+    STEP_ORDER,
+    PurgeContext,
+    PurgeJobHandler,
+)
+
+DAY = 86_400_000
+BASE = 1_700_000_000_000
+EXPORT_SECRET = '[REDACTED]'
+
+
+@pytest.fixture
+async def lifecycle_app(tmp_path):
+    password = secrets.token_urlsafe(20)
+    settings = Settings(
+        _env_file=None,
+        database_url=f'sqlite+aiosqlite:///{tmp_path / "lifecycle.db"}',
+        bootstrap_admin_password=SecretStr(password),
+        rate_limit_enabled=False,
+        billing_provider='fake',
+        billing_webhook_secret=SecretStr('webhook-test-secret'),
+        # A large step budget keeps the purge within one handler invocation in tests.
+        tenant_purge_step_budget_seconds=600,
+        tenant_deletion_grace_days=30,
+    )
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        database = app.state.database
+        async with database.engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        async with database.sessions.begin() as db:
+            await seed(db, settings)
+            _seed_suspended_subscription(db, settings.default_organization_id)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url='http://test',
+        ) as client:
+            yield client, database, settings, password
+    await app.state.database.close()
+
+
+def _seed_suspended_subscription(db, organization_id: str) -> None:
+    # Wave 4 scenario: billing status SUSPENDED, lifecycle state untouched (ACTIVE).
+    db.add(Plan(id='plan_pro', code='PRO', name='Pro', price=0))
+    db.add(PlanQuota(
+        plan_id='plan_pro', metric='run', limit_value=1000,
+        window_kind='MONTH', overage_policy='HARD_BLOCK',
+    ))
+    db.add(Subscription(
+        organization_id=organization_id, plan_id='plan_pro', status='SUSPENDED',
+        current_period_start=BASE, current_period_end=BASE + 30 * DAY,
+    ))
+
+
+async def _login(client, password: str, slug: str | None = None):
+    payload = {'username': 'admin', 'password': password}
+    if slug is not None:
+        payload['organizationSlug'] = slug
+    response = await client.post('/api/v1/auth/login', json=payload)
+    assert response.status_code == 200, response.text
+    data = response.json()['data']
+    return {'Authorization': data['tokenValue']}, data
+
+
+async def _switch(client, headers, slug: str, organization_id: str):
+    response = await client.post(
+        '/api/v1/auth/switch-organization', headers=headers,
+        json={'organizationSlug': slug},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()['data']['tenantId'] == organization_id
+
+
+async def _admin_account_id(database) -> str:
+    async with database.sessions() as db:
+        user = await db.get(User, BOOTSTRAP_ADMIN_USER_ID)
+        assert isinstance(await db.get(Account, user.account_id), Account)
+        return user.account_id
+
+
+async def _create_org(
+    database, account_id: str, slug: str = 'acme', username: str = 'admin',
+) -> str:
+    organization_id = uuid4().hex
+    async with database.sessions.begin() as db:
+        db.add(Organization(
+            id=organization_id, name=slug.title(), slug=slug,
+            owner_account_id=account_id,
+        ))
+        await db.flush()
+        user = User(
+            id=uuid4().hex, organization_id=organization_id, username=username,
+            email=None, status=1, account_id=account_id, real_name=f'{slug} owner',
+        )
+        db.add(user)
+        await db.flush()
+        db.add(UserOrganization(
+            account_id=account_id, organization_id=organization_id, user_id=user.id,
+            status='ACTIVE', is_default=False,
+        ))
+    return organization_id
+
+
+async def _organization(database, organization_id: str):
+    async with database.sessions() as db:
+        return await db.get(Organization, organization_id)
+
+
+async def _deletion(database, organization_id: str):
+    with tenant_bypass('test: read the deletion ledger'):
+        async with database.sessions() as db:
+            return await db.scalar(
+                select(TenantDeletion)
+                .where(TenantDeletion.organization_id == organization_id)
+                .order_by(TenantDeletion.requested_at.desc()),
+            )
+
+
+async def _steps(database, deletion_id: str) -> dict[str, TenantDeletionStep]:
+    with tenant_bypass('test: read the deletion step ledger'):
+        async with database.sessions() as db:
+            rows = list(await db.scalars(
+                select(TenantDeletionStep)
+                .where(TenantDeletionStep.deletion_id == deletion_id),
+            ))
+    return {row.step_key: row for row in rows}
+
+
+async def _events(database, organization_id: str) -> list[TenantLifecycleEvent]:
+    with tenant_bypass('test: read the lifecycle audit ledger'):
+        async with database.sessions() as db:
+            return list(await db.scalars(select(TenantLifecycleEvent).where(
+                TenantLifecycleEvent.organization_id == organization_id,
+            )))
+
+
+async def _jobs(database, organization_id: str, kind: str) -> list[Job]:
+    async with database.sessions() as db:
+        return list(await db.scalars(select(Job).where(
+            Job.organization_id == organization_id, Job.kind == kind,
+        )))
+
+
+async def _purge(settings, database, organization_id: str, deletion_id: str):
+    handler = PurgeJobHandler(settings, database)
+    context = JobContext(
+        job_id=f'job-{deletion_id}',
+        organization_id=organization_id,
+        kind=PURGE_JOB_KIND,
+        payload={'deletionId': deletion_id, 'organizationId': organization_id},
+        attempt=1,
+        worker_id='test-worker',
+        attempt_token='test-token',
+        deadline=now_ms() + 600_000,
+    )
+    return await handler(context, database)
+
+
+# --------------------------------------------------------------- deactivate/reactivate
+
+
+async def test_deactivate_gates_sessions_and_fails_queued_jobs(lifecycle_app):
+    client, database, settings, password = lifecycle_app
+    headers, data = await _login(client, password)
+    account_id = await _admin_account_id(database)
+    organization_id = await _create_org(database, account_id)
+    await _switch(client, headers, 'acme', organization_id)
+
+    async with database.sessions.begin() as db:
+        db.add(Job(organization_id=organization_id, kind='index.document', status='queued'))
+
+    response = await client.post(
+        f'/api/v1/organizations/{organization_id}/deactivate',
+        headers={**headers, 'Idempotency-Key': 'deact-1'},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()['data']['lifecycleState'] == LIFECYCLE_DEACTIVATED
+    assert response.json()['data']['deactivatedAt']
+
+    organization = await _organization(database, organization_id)
+    assert organization.lifecycle_state == LIFECYCLE_DEACTIVATED
+    assert organization.status == 'ACTIVE'  # billing status is untouched
+
+    async with database.sessions() as db:
+        live = await db.scalar(select(func.count()).select_from(Session).where(
+            Session.organization_id == organization_id,
+            Session.revoked_at.is_(None),
+        ))
+    assert live == 0
+    jobs = await _jobs(database, organization_id, 'index.document')
+    assert jobs and all(job.status == 'failed' for job in jobs)
+    assert all(job.error == 'ORGANIZATION_INACTIVE' for job in jobs)
+
+    # The pre-deactivation token is invalid immediately (session revoked).
+    assert (await client.get('/api/v1/auth/me', headers=headers)).status_code == 401
+    # Health is not gated.
+    assert (await client.get('/health/live')).status_code == 200
+
+    # Login is allowlisted, so an owner can get back in; a valid session still hits the
+    # lifecycle gate on every product endpoint with the documented 403 envelope.
+    fresh_headers, _ = await _login(client, password, slug='acme')
+    gated = await client.get('/api/v1/auth/me', headers=fresh_headers)
+    assert gated.status_code == 403, gated.text
+    assert gated.json()['code'] == 'ORGANIZATION_INACTIVE'
+    assert gated.json()['requestId']
+
+    # Repeating deactivate is idempotent: no second lifecycle event, still 200.
+    again = await client.post(
+        f'/api/v1/organizations/{organization_id}/deactivate',
+        headers={**fresh_headers, 'Idempotency-Key': 'deact-1'},
+    )
+    assert again.status_code == 200, again.text
+
+    reactivated = await client.post(
+        f'/api/v1/organizations/{organization_id}/reactivate', headers=fresh_headers,
+    )
+    assert reactivated.status_code == 200, reactivated.text
+    assert reactivated.json()['data']['lifecycleState'] == LIFECYCLE_ACTIVE
+    assert reactivated.json()['data']['deactivatedAt'] is None
+    # The fresh session was never revoked and product access resumes.
+    assert (await client.get('/api/v1/auth/me', headers=fresh_headers)).status_code == 200
+
+    events = await _events(database, organization_id)
+    actions = [event.action for event in events]
+    assert actions.count('ORGANIZATION_DEACTIVATED') == 1
+    assert actions.count('ORGANIZATION_REACTIVATED') == 1
+
+
+async def test_reactivate_requires_deactivated_state(lifecycle_app):
+    client, database, _settings, password = lifecycle_app
+    headers, _data = await _login(client, password)
+    account_id = await _admin_account_id(database)
+    organization_id = await _create_org(database, account_id)
+    await _switch(client, headers, 'acme', organization_id)
+
+    response = await client.post(
+        f'/api/v1/organizations/{organization_id}/reactivate', headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()['data']['lifecycleState'] == LIFECYCLE_ACTIVE
+    assert await _events(database, organization_id) == []
+
+
+# --------------------------------------------------------------------- soft delete/cancel
+
+
+async def test_soft_delete_schedules_purge_and_can_be_cancelled(lifecycle_app):
+    client, database, settings, password = lifecycle_app
+    headers, _data = await _login(client, password)
+    account_id = await _admin_account_id(database)
+    organization_id = await _create_org(database, account_id)
+    await _switch(client, headers, 'acme', organization_id)
+
+    response = await client.post(
+        f'/api/v1/organizations/{organization_id}/delete',
+        headers={**headers, 'Idempotency-Key': 'delete-1'},
+        json={'mode': 'SOFT_DELETE', 'confirm': 'acme'},
+    )
+    assert response.status_code == 200, response.text
+    deletion = response.json()['data']
+    assert deletion['status'] == DELETION_SCHEDULED
+    now = now_ms()
+    assert now + 29 * DAY <= deletion['scheduledFor'] <= now + 31 * DAY
+
+    organization = await _organization(database, organization_id)
+    assert organization.lifecycle_state == LIFECYCLE_PENDING_DELETION
+    assert organization.deleted_at is not None
+
+    # One purge job, scheduled for the end of the grace window.
+    jobs = await _jobs(database, organization_id, PURGE_JOB_KIND)
+    assert len(jobs) == 1
+    assert jobs[0].status == 'queued'
+    assert jobs[0].available_at == deletion['scheduledFor']
+    assert json.loads(jobs[0].payload) == {
+        'deletionId': deletion['deletionId'], 'organizationId': organization_id,
+    }
+
+    # The gate is immediately active for a still-authenticated fresh session. The delete
+    # revoked every pre-existing session, so a retry (replay) must re-authenticate first.
+    fresh_headers, _ = await _login(client, password, slug='acme')
+    replay = await client.post(
+        f'/api/v1/organizations/{organization_id}/delete',
+        headers={**fresh_headers, 'Idempotency-Key': 'delete-1'},
+        json={'mode': 'SOFT_DELETE', 'confirm': 'acme'},
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json()['data']['deletionId'] == deletion['deletionId']
+    assert len(await _jobs(database, organization_id, PURGE_JOB_KIND)) == 1
+    with tenant_bypass('test: count deletion ledger rows'):
+        async with database.sessions() as db:
+            total = await db.scalar(select(func.count()).select_from(TenantDeletion).where(
+                TenantDeletion.organization_id == organization_id,
+            ))
+    assert total == 1
+
+    blocked = await client.get('/api/v1/auth/me', headers=fresh_headers)
+    assert blocked.status_code == 403
+    assert blocked.json()['code'] == 'ORGANIZATION_INACTIVE'
+
+    cancelled = await client.post(
+        f'/api/v1/organizations/{organization_id}/delete/cancel', headers=fresh_headers,
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()['data']['deletion']['status'] == DELETION_CANCELED
+    organization = await _organization(database, organization_id)
+    assert organization.lifecycle_state == LIFECYCLE_ACTIVE
+    assert organization.deleted_at is None
+
+    jobs = await _jobs(database, organization_id, PURGE_JOB_KIND)
+    assert jobs[0].status == 'failed'
+    assert jobs[0].error == 'DELETION_CANCELED'
+
+    # Cancelling restores normal access for the surviving session.
+    assert (await client.get('/api/v1/auth/me', headers=fresh_headers)).status_code == 200
+
+    actions = [event.action for event in await _events(database, organization_id)]
+    assert actions.count('ORGANIZATION_DELETION_REQUESTED') == 1
+    assert actions.count('ORGANIZATION_DELETION_CANCELED') == 1
+
+
+async def test_delete_requires_exact_slug_confirmation(lifecycle_app):
+    client, database, _settings, password = lifecycle_app
+    headers, _data = await _login(client, password)
+    account_id = await _admin_account_id(database)
+    organization_id = await _create_org(database, account_id)
+    await _switch(client, headers, 'acme', organization_id)
+
+    response = await client.post(
+        f'/api/v1/organizations/{organization_id}/delete',
+        headers=headers,
+        json={'mode': 'HARD_DELETE', 'confirm': 'not-acme'},
+    )
+    assert response.status_code == 400, response.text
+    assert await _deletion(database, organization_id) is None
+
+
+# --------------------------------------------------------------------------- purge
+
+
+async def _tenant_row_counts(database, organization_id: str) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    with tenant_bypass('test: count every tenant table'):
+        async with database.sessions() as db:
+            for table in Base.metadata.sorted_tables:
+                if 'organization_id' not in table.c or table.name in KEEP_TABLES:
+                    continue
+                counts[table.name] = int(await db.scalar(
+                    select(func.count()).select_from(table).where(
+                        table.c.organization_id == organization_id,
+                    ),
+                ) or 0)
+    return counts
+
+
+async def test_erasure_purges_every_tenant_table_and_keeps_the_ledger(lifecycle_app):
+    client, database, settings, password = lifecycle_app
+    headers, _data = await _login(client, password)
+    account_id = await _admin_account_id(database)
+    organization_id = await _create_org(database, account_id)
+    await _switch(client, headers, 'acme', organization_id)
+
+    async with database.sessions.begin() as db:
+        db.add(CheckpointThread(
+            organization_id=organization_id, thread_id=uuid4().hex,
+            run_id=None, scope='WORKFLOW', created_at=now_ms(),
+        ))
+
+    response = await client.post(
+        f'/api/v1/organizations/{organization_id}/delete',
+        headers={**headers, 'Idempotency-Key': 'erase-1'},
+        json={'mode': 'ERASURE', 'confirm': 'acme', 'reason': 'subject request'},
+    )
+    assert response.status_code == 200, response.text
+    deletion = await _deletion(database, organization_id)
+    assert deletion is not None and deletion.status == DELETION_SCHEDULED
+    assert deletion.mode == 'ERASURE'
+    assert deletion.scheduled_for <= now_ms()
+
+    result = await _purge(settings, database, organization_id, deletion.id)
+    assert result.status == 'succeeded'
+
+    # Organization row physically gone, every tenant table empty.
+    assert await _organization(database, organization_id) is None
+    counts = await _tenant_row_counts(database, organization_id)
+    assert counts, 'expected tenant-scoped tables'
+    assert all(count == 0 for count in counts.values()), {
+        name: count for name, count in counts.items() if count
+    }
+
+    # The purge job itself cascaded with the organization.
+    assert await _jobs(database, organization_id, PURGE_JOB_KIND) == []
+
+    # Ledger and audit survive (no FK) and remain readable under bypass.
+    deletion = await _deletion(database, organization_id)
+    assert deletion.status == DELETION_COMPLETED
+    assert deletion.completed_at is not None
+    steps = await _steps(database, deletion.id)
+    assert list(steps) == list(STEP_ORDER)
+    assert all(step.status == 'DONE' for step in steps.values())
+    assert all(step.attempt == 1 for step in steps.values())
+    assert all(step.detail_json for step in steps.values())
+
+    events = await _events(database, organization_id)
+    actions = [event.action for event in events]
+    assert actions.count('ORGANIZATION_DELETION_REQUESTED') == 1
+    assert actions.count('ORGANIZATION_ERASED') == 1
+    assert actions.count('ORGANIZATION_PURGE_STEP') == len(STEP_ORDER)
+    erased = next(event for event in events if event.action == 'ORGANIZATION_ERASED')
+    assert json.loads(erased.detail_json) == {'erasure': True}
+
+    # Running the same job again is a no-op: the completed ledger is terminal.
+    before = len(await _events(database, organization_id))
+    replay = await _purge(settings, database, organization_id, deletion.id)
+    assert replay.status == 'succeeded'
+    assert len(await _events(database, organization_id)) == before
+
+
+async def test_purge_steps_are_idempotent(lifecycle_app):
+    client, database, settings, password = lifecycle_app
+    headers, _data = await _login(client, password)
+    account_id = await _admin_account_id(database)
+    organization_id = await _create_org(database, account_id)
+    await _switch(client, headers, 'acme', organization_id)
+
+    response = await client.post(
+        f'/api/v1/organizations/{organization_id}/delete',
+        headers={**headers, 'Idempotency-Key': 'idem-steps'},
+        json={'mode': 'HARD_DELETE', 'confirm': 'acme'},
+    )
+    assert response.status_code == 200, response.text
+    deletion = await _deletion(database, organization_id)
+
+    # The delete revoked the original session; open a live one so the step has work to do.
+    await _login(client, password, slug='acme')
+    with tenant_bypass('test: run a step twice'):
+        async with database.sessions.begin() as db:
+            context = PurgeContext(
+                settings=settings, organization_id=organization_id, deletion=deletion,
+            )
+            first = await STEP_FUNCTIONS['revoke_and_cancel'](db, context)
+            second = await STEP_FUNCTIONS['revoke_and_cancel'](db, context)
+    assert first['sessionsRevoked'] >= 1
+    assert second['sessionsRevoked'] == 0
+    assert second['jobsCanceled'] == 0
+    # The deletion can then run to completion from that already-advanced state.
+    result = await _purge(settings, database, organization_id, deletion.id)
+    assert result.status == 'succeeded'
+    assert await _organization(database, organization_id) is None
+
+
+async def test_failed_deletion_can_resume_from_failed_step(lifecycle_app):
+    client, database, settings, password = lifecycle_app
+    headers, _data = await _login(client, password)
+    account_id = await _admin_account_id(database)
+    organization_id = await _create_org(database, account_id)
+    await _switch(client, headers, 'acme', organization_id)
+
+    response = await client.post(
+        f'/api/v1/organizations/{organization_id}/delete',
+        headers={**headers, 'Idempotency-Key': 'resume-1'},
+        json={'mode': 'HARD_DELETE', 'confirm': 'acme'},
+    )
+    assert response.status_code == 200, response.text
+    deletion = await _deletion(database, organization_id)
+
+    # Simulate a terminal failure at one step and a completed earlier step.
+    with tenant_bypass('test: inject a failed step'):
+        async with database.sessions.begin() as db:
+            deletion_row = await db.get(TenantDeletion, deletion.id)
+            deletion_row.status = DELETION_FAILED
+            deletion_row.last_error = 'S3Unavailable: simulated'
+            done = await db.scalar(select(TenantDeletionStep).where(
+                TenantDeletionStep.deletion_id == deletion.id,
+                TenantDeletionStep.step_key == 'revoke_and_cancel',
+            ))
+            done.status = 'DONE'
+            done.attempt = 1
+            failed = await db.scalar(select(TenantDeletionStep).where(
+                TenantDeletionStep.deletion_id == deletion.id,
+                TenantDeletionStep.step_key == 'object_storage',
+            ))
+            failed.status = 'FAILED'
+            failed.attempt = 2
+            failed.last_error = 'S3Unavailable: simulated'
+
+    # Operator retries through the documented path: same Idempotency-Key reopens the
+    # failed steps and queues one new purge job without creating a second deletion.
+    fresh_headers, _ = await _login(client, password, slug='acme')
+    retried = await client.post(
+        f'/api/v1/organizations/{organization_id}/delete',
+        headers={**fresh_headers, 'Idempotency-Key': 'resume-1'},
+        json={'mode': 'HARD_DELETE', 'confirm': 'acme'},
+    )
+    assert retried.status_code == 200, retried.json()
+    assert retried.json()['data']['deletionId'] == deletion.id
+    assert retried.json()['data']['status'] == DELETION_SCHEDULED
+
+    steps = await _steps(database, deletion.id)
+    assert steps['revoke_and_cancel'].status == 'DONE'  # completed work is not redone
+    assert steps['object_storage'].status == 'PENDING'
+    assert steps['object_storage'].attempt == 0
+    assert all(steps[key].status == 'PENDING' for key in STEP_ORDER[2:])
+    assert len(await _jobs(database, organization_id, PURGE_JOB_KIND)) == 2
+
+    result = await _purge(settings, database, organization_id, deletion.id)
+    assert result.status == 'succeeded'
+    assert await _organization(database, organization_id) is None
+    deletion = await _deletion(database, organization_id)
+    assert deletion.status == DELETION_COMPLETED
+
+
+async def test_expired_storage_backend_fails_closed(tmp_path):
+    """An S3-only object row on a LOCAL deployment must fail the step, not orphan data."""
+    from app.files.entities import StoredFile
+
+    settings = Settings(
+        _env_file=None,
+        database_url=f'sqlite+aiosqlite:///{tmp_path / "storage.db"}',
+    )
+    from app.db import Database
+
+    database = Database(settings)
+    try:
+        async with database.engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        async with database.sessions.begin() as db:
+            db.add(Organization(id='org_s3', name='S3', slug='s3'))
+            db.add(Account(id='acc_s3', email='s3@example.test', password_hash='x'))
+            await db.flush()
+            db.add(User(
+                id='user_s3', organization_id='org_s3', username='s3',
+                account_id='acc_s3', status=1,
+            ))
+            await db.flush()
+            db.add(StoredFile(
+                organization_id='org_s3', owner_id='user_s3', purpose='upload',
+                object_key='tenant/file.bin', original_filename='file.bin',
+                media_type='application/octet-stream', size=1, sha256='0' * 64,
+                platform='S3',
+            ))
+        async with database.sessions.begin() as db:
+            deletion = TenantDeletion(
+                organization_id='org_s3', idempotency_key='storage-1',
+                status=DELETION_SCHEDULED, mode='HARD_DELETE',
+                requested_at=now_ms(), scheduled_for=now_ms(),
+            )
+            db.add(deletion)
+            await db.flush()
+            context = PurgeContext(
+                settings=settings, organization_id='org_s3', deletion=deletion,
+            )
+            with tenant_bypass('test: missing storage backend'):
+                with pytest.raises(PlatformError) as missing:
+                    await STEP_FUNCTIONS['object_storage'](db, context)
+        assert missing.value.code == 'FILE_STORAGE_NOT_CONFIGURED'
+        assert missing.value.http_status == 503
+    finally:
+        await database.close()
+
+
+# --------------------------------------------------------------------------- export
+
+
+async def test_organization_export_is_scoped_redacted_and_stable(lifecycle_app):
+    client, database, settings, password = lifecycle_app
+    headers, data = await _login(client, password)
+    organization_id = data['tenantId']
+    account_id = await _admin_account_id(database)
+    other_organization = await _create_org(
+        database, account_id, slug='acme', username='beta',
+    )
+
+    response = await client.get(
+        f'/api/v1/organizations/{organization_id}/export', headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers['content-type'].startswith('application/x-ndjson')
+
+    documents = [json.loads(line) for line in response.text.splitlines()]
+    assert documents[0]['type'] == 'manifest'
+    assert documents[0]['organizationId'] == organization_id
+    assert documents[0]['schemaVersion'] == 1
+    assert documents[0]['alembicRevision'] == '0033_tenant_lifecycle'
+    assert documents[0]['redactedColumns']
+
+    rows = [document for document in documents[1:] if document['type'] == 'table']
+    assert rows
+    for document in rows:
+        row = document['row']
+        if document['table'] == 'organizations':
+            assert row['id'] == organization_id
+        elif 'organization_id' in row:
+            assert row['organization_id'] == organization_id
+
+    # Secret columns never leave the server; the raw session token is absent.
+    session_rows = [row for row in rows if row['table'] == 'sessions']
+    assert session_rows
+    assert all(row['row']['token_hash'] == EXPORT_SECRET for row in session_rows)
+    assert data['tokenValue'] not in response.text
+    # No row, id or PII of the other organization leaks into the bundle.
+    assert other_organization not in response.text
+    assert '"beta"' not in response.text
+
+    # The export is audited with table names and counts only, never content.
+    exported = [event for event in await _events(database, organization_id)
+                if event.action == 'ORGANIZATION_EXPORTED']
+    assert len(exported) == 1
+    detail = json.loads(exported[0].detail_json)
+    assert detail['tables'] and all('name' in item and 'count' in item for item in detail['tables'])
+    assert 'sessions' in {item['name'] for item in detail['tables']}
+
+    # Two direct streams of unchanged data are identical apart from the manifest clock.
+    async def _lines():
+        return [json.loads(line) async for line in export_stream(
+            settings, database, organization_id,
+        )]
+
+    first = await _lines()
+    second = await _lines()
+    first[0].pop('generatedAt')
+    second[0].pop('generatedAt')
+    assert first == second
+
+
+async def test_account_export_lists_identity_and_memberships(lifecycle_app):
+    client, database, _settings, password = lifecycle_app
+    headers, data = await _login(client, password)
+
+    response = await client.get('/api/v1/account/export', headers=headers)
+    assert response.status_code == 200, response.text
+    payload = response.json()['data']
+    assert payload['account']['email'] == 'admin@langchat.local'
+    assert payload['account']['status'] == 1
+    assert data['tenantId'] in {item['organizationId'] for item in payload['memberships']}
+
+
+# --------------------------------------------------------------------- account erasure
+
+
+async def test_account_erase_anonymises_user_and_revokes_sessions(lifecycle_app):
+    client, database, _settings, password = lifecycle_app
+    headers, data = await _login(client, password)
+    account_id = await _admin_account_id(database)
+
+    response = await client.post('/api/v1/account/erase', headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()['data'] == {'accountId': account_id, 'erased': True}
+
+    async with database.sessions() as db:
+        account = await db.get(Account, account_id)
+        user = await db.get(User, BOOTSTRAP_ADMIN_USER_ID)
+        live_sessions = await db.scalar(select(func.count()).select_from(Session).where(
+            Session.account_id == account_id, Session.revoked_at.is_(None),
+        ))
+    assert account.email == f'deleted+{account_id}@invalid'
+    assert account.password_hash == '!'
+    assert account.email_verified_at is None
+    assert account.last_login_at is None
+    assert account.status == 0
+    assert user.username == f'deleted-{BOOTSTRAP_ADMIN_USER_ID}'
+    assert user.real_name is None and user.phone is None and user.email is None
+    assert live_sessions == 0
+
+    # The old token no longer authenticates and the old handle no longer signs in.
+    assert (await client.get('/api/v1/auth/me', headers=headers)).status_code == 401
+    old_login = await client.post('/api/v1/auth/login', json={
+        'username': 'admin', 'password': password,
+    })
+    assert old_login.status_code == 401
+
+    events = await _events(database, data['tenantId'])
+    assert [event.action for event in events].count('ACCOUNT_ERASED') == 1
+    erased = next(event for event in events if event.action == 'ACCOUNT_ERASED')
+    assert json.loads(erased.detail_json) == {'accountId': account_id}
+
+
+async def test_account_erase_requires_ownership_transfer(lifecycle_app):
+    client, database, _settings, password = lifecycle_app
+    headers, _data = await _login(client, password)
+    account_id = await _admin_account_id(database)
+    # Give the account an organization it owns with a second member.
+    organization_id = await _create_org(database, account_id, slug='owned')
+    async with database.sessions.begin() as db:
+        db.add(Account(id='acc_other', email='other@example.test', password_hash='x'))
+        await db.flush()
+        db.add(User(
+            id='user_other', organization_id=organization_id, username='other',
+            account_id='acc_other', status=1,
+        ))
+        await db.flush()
+        db.add(UserOrganization(
+            account_id='acc_other', organization_id=organization_id,
+            user_id='user_other', status='ACTIVE', is_default=False,
+        ))
+
+    response = await client.post('/api/v1/account/erase', headers=headers)
+    assert response.status_code == 409, response.text
+    assert response.json()['code'] == 'OWNER_TRANSFER_REQUIRED'
+    async with database.sessions() as db:
+        assert (await db.get(Account, account_id)).status == 1
+
+
+# ------------------------------------------------------- Wave 4 SUSPENDED regression
+
+
+async def test_suspended_organization_reads_billing_but_spend_stays_402(lifecycle_app):
+    client, database, settings, password = lifecycle_app
+    headers, _data = await _login(client, password)
+
+    subscription = await client.get('/api/v1/billing/subscription', headers=headers)
+    assert subscription.status_code == 200, subscription.text
+    assert subscription.json()['data']['status'] == 'SUSPENDED'
+    assert subscription.json()['data']['plan']['code'] == 'PRO'
+
+    usage = await client.get('/api/v1/billing/usage', headers=headers)
+    assert usage.status_code == 200, usage.text
+    metrics = {item['metric'] for item in usage.json()['data']['items']}
+    assert 'run' in metrics
+
+    # The spend gate is Wave 4's 402, not the lifecycle 403.
+    async with database.sessions() as db:
+        with pytest.raises(PlatformError) as blocked:
+            await entitlements.status_gate(db, settings.default_organization_id)
+    assert blocked.value.code == 'SUBSCRIPTION_INACTIVE'
+    assert blocked.value.http_status == 402
+
+    # The webhook path is authentication-free and never lifecycle-gated: a missing
+    # signature yields the provider's 401, not ORGANIZATION_INACTIVE.
+    webhook = await client.post('/api/v1/billing/webhook', content=b'{}')
+    assert webhook.status_code == 401, webhook.text
+    assert webhook.json()['code'] != 'ORGANIZATION_INACTIVE'

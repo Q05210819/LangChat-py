@@ -16,9 +16,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import smtplib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from email.message import EmailMessage
 
+from app.governance.content import redact_text
 from app.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -28,7 +29,7 @@ logger = logging.getLogger(__name__)
 class MailMessage:
     to: str
     subject: str
-    body: str
+    body: str = field(repr=False)
 
 
 class Mailer:
@@ -44,9 +45,11 @@ class LogMailer(Mailer):
 
     async def send(self, message: MailMessage) -> None:
         self.outbox.append(message)
+        # Bodies carry verification/invitation tokens and signed URLs; logs only ever get
+        # the redacted head of the body, never the raw text.
         logger.info(
             'mail (LOG backend) to=%s subject=%s body=%s',
-            message.to, message.subject, message.body,
+            message.to, message.subject, redact_text(message.body, limit=80),
         )
 
 

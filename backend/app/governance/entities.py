@@ -40,8 +40,11 @@ from app.db import Base
 
 class ModelRoute(Identity, Audit, Base):
     __tablename__ = 'aigc_model_route'
+    __table_args__ = (
+        Index('ix_aigc_model_route_organization_id_id', 'organization_id', 'id'),
+    )
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     department_id: Mapped[str | None] = mapped_column(String(50), index=True)
     scene: Mapped[str] = mapped_column(String(100))
@@ -53,8 +56,11 @@ class ModelRoute(Identity, Audit, Base):
 
 class Quota(Identity, Audit, Base):
     __tablename__ = 'aigc_quota'
+    __table_args__ = (
+        Index('ix_aigc_quota_organization_id_id', 'organization_id', 'id'),
+    )
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     department_id: Mapped[str | None] = mapped_column(String(50), index=True)
     subject_type: Mapped[str] = mapped_column(String(20))
@@ -79,7 +85,7 @@ class QuotaReservation(Identity, Base):
         ),
     )
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'),
+        ForeignKey('organizations.id', ondelete='CASCADE'),
     )
     quota_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_quota.id', ondelete='CASCADE'), index=True,
@@ -99,8 +105,11 @@ class QuotaReservation(Identity, Base):
 
 class CostAlert(Identity, Base):
     __tablename__ = 'aigc_cost_alert'
+    __table_args__ = (
+        Index('ix_aigc_cost_alert_organization_id_id', 'organization_id', 'id'),
+    )
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     department_id: Mapped[str | None] = mapped_column(String(50), index=True)
     name: Mapped[str] = mapped_column(String(200))
@@ -123,7 +132,7 @@ class CostAlertEvent(Identity, Base):
         ),
     )
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'),
+        ForeignKey('organizations.id', ondelete='CASCADE'),
     )
     alert_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_cost_alert.id', ondelete='CASCADE'), index=True,
@@ -138,8 +147,11 @@ class CostAlertEvent(Identity, Base):
 
 class Notification(Identity, Base):
     __tablename__ = 'aigc_notification'
+    __table_args__ = (
+        Index('ix_aigc_notification_organization_id_id', 'organization_id', 'id'),
+    )
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     recipient_user_id: Mapped[str] = mapped_column(
         ForeignKey('users.id'), index=True,
@@ -156,8 +168,11 @@ class Notification(Identity, Base):
 
 class ContentPolicy(Identity, Audit, Base):
     __tablename__ = 'aigc_content_policy'
+    __table_args__ = (
+        Index('ix_aigc_content_policy_organization_id_id', 'organization_id', 'id'),
+    )
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     department_id: Mapped[str | None] = mapped_column(String(50), index=True)
     name: Mapped[str] = mapped_column(String(200))
@@ -172,8 +187,11 @@ class ContentPolicy(Identity, Audit, Base):
 
 class ContentCheck(Identity, Base):
     __tablename__ = 'aigc_content_check'
+    __table_args__ = (
+        Index('ix_aigc_content_check_organization_id_id', 'organization_id', 'id'),
+    )
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     run_id: Mapped[str | None] = mapped_column(
         ForeignKey('aigc_run.id', ondelete='SET NULL'), index=True,
@@ -198,8 +216,11 @@ class ContentCheck(Identity, Base):
 
 class SecurityEvent(Identity, Base):
     __tablename__ = 'aigc_security_event'
+    __table_args__ = (
+        Index('ix_aigc_security_event_organization_id_id', 'organization_id', 'id'),
+    )
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     department_id: Mapped[str | None] = mapped_column(String(50), index=True)
     actor: Mapped[str | None] = mapped_column(String(50))

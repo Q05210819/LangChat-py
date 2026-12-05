@@ -23,7 +23,9 @@ from app.jobs.dispatch import JobDispatcher
 from app.knowledge.indexing import IndexingService
 from app.knowledge.ingest import enqueue_dirty_reparses
 from app.knowledge.reparse import REPARSE_JOB_KIND, ReparseJobHandler
+from app.observability.tenant_metrics import flush_tenant_metrics, purge_tenant_metrics
 from app.settings import Settings
+from app.tenancy.purge import PURGE_JOB_KIND, PurgeJobHandler
 
 logger = logging.getLogger(__name__)
 
@@ -52,10 +54,28 @@ async def reconcile_once(
         REPARSE_JOB_KIND,
         ReparseJobHandler(settings, database, create_storage(settings), schedule=None),
     )
+    # Tenant purge is a durable, multi-step job; the standalone reconciler must be able to
+    # resume it across ticks (the API process only runs jobs it schedules inline).
+    dispatcher.registry.register(
+        PURGE_JOB_KIND, PurgeJobHandler(settings, database),
+    )
     reparsed = await dispatcher.run_due(worker_id, limit=limit)
 
     service = IndexingService(settings, database)
     results = await service.run_due(worker_id, limit=limit)
+
+    # 5-C: drain buffered per-tenant metrics and prune expired windows. Neither a
+    # flush failure nor a retention error may break job reconciliation.
+    try:
+        await flush_tenant_metrics(database)
+    except Exception:
+        logger.warning('tenant metric flush failed', exc_info=True)
+    try:
+        await purge_tenant_metrics(
+            database, retention_days=settings.tenant_metrics_retention_days,
+        )
+    except Exception:
+        logger.warning('tenant metric retention cleanup failed', exc_info=True)
     return recovered, len(reparsed) + len(results)
 
 

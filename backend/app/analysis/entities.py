@@ -25,9 +25,12 @@ from app.db import Base
 
 class Datasource(Identity, Audit, Base):
     __tablename__ = 'aigc_datasource'
+    __table_args__ = (
+        Index('ix_aigc_datasource_organization_id_id', 'organization_id', 'id'),
+    )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     # Added in 0012: datasources did not previously carry an owner. Backfilled from
     # ``creator``; rows that cannot be mapped stay NULL and are not org-wide readable.
@@ -61,7 +64,7 @@ class SemanticModel(Identity, Audit, Base):
     )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     department_id: Mapped[str | None] = mapped_column(String(50), index=True)
     owner_id: Mapped[str | None] = mapped_column(
@@ -92,7 +95,7 @@ class SemanticModelRevision(Identity, Base):
     )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'),
+        ForeignKey('organizations.id', ondelete='CASCADE'),
     )
     semantic_model_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_semantic_model.id', ondelete='CASCADE'), index=True,
@@ -109,9 +112,12 @@ class QueryReview(Identity, Audit, Base):
     """A prepared query snapshot. ``requester_id`` doubles as the owner for ACL checks."""
 
     __tablename__ = 'aigc_query_review'
+    __table_args__ = (
+        Index('ix_aigc_query_review_organization_id_id', 'organization_id', 'id'),
+    )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     department_id: Mapped[str | None] = mapped_column(String(50), index=True)
     datasource_id: Mapped[str] = mapped_column(
@@ -152,7 +158,7 @@ class QueryExecution(Identity, Base):
     )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'),
+        ForeignKey('organizations.id', ondelete='CASCADE'),
     )
     query_review_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_query_review.id', ondelete='CASCADE'), index=True,
@@ -180,7 +186,7 @@ class DatasourceScopeRule(Identity, Audit, Base):
     )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'),
+        ForeignKey('organizations.id', ondelete='CASCADE'),
     )
     scope_grant_id: Mapped[str | None] = mapped_column(
         ForeignKey('aigc_data_scope_grant.id', ondelete='SET NULL'), index=True,
@@ -206,7 +212,7 @@ class BusinessConnector(Identity, Audit, Base):
     )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     department_id: Mapped[str | None] = mapped_column(String(50), index=True)
     owner_id: Mapped[str | None] = mapped_column(

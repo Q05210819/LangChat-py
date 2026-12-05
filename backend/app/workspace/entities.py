@@ -20,6 +20,8 @@ FILE_KINDS = frozenset({'INPUT', 'ARTIFACT'})
 class Workspace(Identity, Audit, Base):
     __tablename__ = 'aigc_workspace'
     __table_args__ = (
+        Index('ix_aigc_workspace_organization_id_id', 'organization_id', 'id'),
+
         UniqueConstraint(
             'conversation_id', 'name',
             name='aigc_workspace_conversation_id_name_key',
@@ -27,7 +29,7 @@ class Workspace(Identity, Audit, Base):
     )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     owner_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
     department_id: Mapped[str | None] = mapped_column(String(50), index=True)
@@ -52,7 +54,7 @@ class WorkspaceFile(Identity, Base):
     )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'),
+        ForeignKey('organizations.id', ondelete='CASCADE'),
     )
     workspace_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_workspace.id', ondelete='CASCADE'), index=True,

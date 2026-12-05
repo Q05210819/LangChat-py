@@ -229,6 +229,23 @@ class Settings(BaseSettings):
     media_poll_interval_seconds: float = Field(default=2, gt=0, le=60)
     media_poll_timeout_seconds: int = Field(default=600, gt=0, le=3600)
 
+    # SaaS Wave 5: tenant lifecycle / GDPR. A soft delete schedules the physical purge
+    # ``tenant_deletion_grace_days`` out so an accidental request can be cancelled; a hard
+    # delete / erasure runs immediately. The purge job works through resumable steps under a
+    # wall-clock budget, retrying a failed step with exponential backoff up to
+    # ``tenant_purge_max_attempts``. Export is chunked and capped so a large tenant streams
+    # instead of buffering everything in memory.
+    tenant_deletion_grace_days: int = Field(default=30, ge=0, le=3650)
+    tenant_purge_step_budget_seconds: int = Field(default=20, gt=0, le=600)
+    tenant_purge_max_attempts: int = Field(default=5, gt=0, le=50)
+    tenant_purge_retry_seconds: int = Field(default=30, gt=0, le=3600)
+    tenant_export_max_rows: int = Field(default=1000, gt=0, le=1_000_000)
+    tenant_export_chunk_rows: int = Field(default=500, gt=0, le=100_000)
+    tenant_metrics_flush_seconds: int = Field(default=30, gt=0, le=3600)
+    tenant_metrics_retention_days: int = Field(default=30, gt=0, le=3650)
+    tenant_backup_chunk_rows: int = Field(default=1000, gt=0, le=1_000_000)
+    tenant_backup_max_seconds: int = Field(default=3600, gt=0, le=86400)
+
     @property
     def skill_root(self) -> Path:
         """Directory holding immutable skill version snapshots."""

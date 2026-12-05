@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from sqlalchemy import Double, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import Double, ForeignKey, Index, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.auth.entities import Audit, Identity
@@ -11,9 +11,12 @@ class Model(Identity, Audit, Base):
     """Organization model catalog; credentials live encrypted in ``credentials``."""
 
     __tablename__ = 'aigc_model'
+    __table_args__ = (
+        Index('ix_aigc_model_organization_id_id', 'organization_id', 'id'),
+    )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     name: Mapped[str] = mapped_column(String(100))
     type: Mapped[str] = mapped_column(String(20))

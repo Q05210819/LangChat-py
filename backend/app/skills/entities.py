@@ -19,9 +19,12 @@ class Skill(Identity, Audit, Base):
     """A skill package. ``current_version_id`` points at an immutable snapshot."""
 
     __tablename__ = 'aigc_skill'
+    __table_args__ = (
+        Index('ix_aigc_skill_organization_id_id', 'organization_id', 'id'),
+    )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     owner_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
     name: Mapped[str] = mapped_column(String(100))
@@ -53,7 +56,7 @@ class SkillVersion(Identity, Audit, Base):
     )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'),
+        ForeignKey('organizations.id', ondelete='CASCADE'),
     )
     skill_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_skill.id', ondelete='CASCADE'), index=True,

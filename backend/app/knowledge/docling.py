@@ -16,6 +16,7 @@ with ``DOC_CONVERTER_UNAVAILABLE`` instead of pretending the file was parsed. Re
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import shlex
 import shutil
@@ -37,6 +38,7 @@ from app.knowledge.parsers import (
     parse_document,
 )
 from app.settings import Settings
+from app.tenancy.subprocess_env import tenant_env
 
 LegacyRunner = Callable[[list[str]], Awaitable[int]]
 
@@ -238,12 +240,13 @@ async def convert_legacy_office(
         '--outdir', str(outdir), str(source),
     ]
 
-    async def run_default() -> int:
+    async def run_default(_argv: list[str]) -> int:
         try:
             process = await asyncio.create_subprocess_exec(
                 *argv,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
+                env={**os.environ, **tenant_env()},
             )
         except OSError as exc:
             raise PlatformError(

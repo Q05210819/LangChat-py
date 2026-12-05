@@ -21,6 +21,7 @@ from uuid import uuid4
 from app.api.errors import PlatformError
 from app.sandbox.egress import parse_egress_allowlist
 from app.settings import Settings
+from app.tenancy.subprocess_env import JOB_ID, ORGANIZATION_ID, tenant_env
 
 DOCKER_BIN = 'docker'
 WORKDIR = '/workspace'
@@ -101,7 +102,7 @@ class ContainerSandboxRunner:
     def _command(self, image: str, name: str) -> list[str]:
         settings = self.settings
         seccomp = (settings.sandbox_seccomp_profile or '').strip()
-        return [
+        command = [
             DOCKER_BIN, 'run', '--rm', '--interactive', '--name', name,
             '--network', 'none',
             '--read-only',
@@ -114,9 +115,16 @@ class ContainerSandboxRunner:
             '--pids-limit', str(settings.sandbox_pids_limit),
             '--memory', settings.sandbox_memory_limit,
             '--cpus', str(settings.sandbox_cpu_limit),
-            '--workdir', WORKDIR,
-            image, 'python', '-',
         ]
+        # Tenant correlation only: an untrusted script must never see the account or
+        # request id, so just these two ids travel into the container environment.
+        context_env = tenant_env()
+        for key in (ORGANIZATION_ID, JOB_ID):
+            value = context_env.get(key)
+            if value:
+                command.extend(['-e', f'{key}={value}'])
+        command.extend(['--workdir', WORKDIR, image, 'python', '-'])
+        return command
 
     async def run(self, *, image: str, script: str) -> SandboxRunResult:
         settings = self.settings

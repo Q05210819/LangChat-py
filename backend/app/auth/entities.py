@@ -46,6 +46,12 @@ class Organization(Identity, Audit, Base):
     plan_id: Mapped[str | None] = mapped_column(String(50))
     trial_ends_at: Mapped[int | None] = mapped_column(BigInteger)
     suspended_at: Mapped[int | None] = mapped_column(BigInteger)
+    # Lifecycle is separate from billing ``status`` (SUSPENDED still means read-only,
+    # spend-blocked). The authority for activation/deletion gating is ``lifecycle_state``.
+    lifecycle_state: Mapped[str] = mapped_column(
+        String(20), default='ACTIVE', server_default='ACTIVE',
+    )
+    deactivated_at: Mapped[int | None] = mapped_column(BigInteger)
     deleted_at: Mapped[int | None] = mapped_column(BigInteger)
     data_region: Mapped[str] = mapped_column(String(32), default='default')
     settings_json: Mapped[str] = mapped_column(Text, default='{}')
@@ -54,7 +60,7 @@ class Organization(Identity, Audit, Base):
 class User(Identity, Audit, Base):
     __tablename__ = 'users'
     __table_args__ = (UniqueConstraint('organization_id', 'username'),)
-    organization_id: Mapped[str] = mapped_column(ForeignKey('organizations.id'), index=True)
+    organization_id: Mapped[str] = mapped_column(ForeignKey('organizations.id', ondelete='CASCADE'), index=True)
     username: Mapped[str] = mapped_column(String(100))
     # Transient bridge for callers that still pass a password while creating a user.
     # It is never stored on ``users``: ``before_flush`` materializes the global
@@ -73,7 +79,7 @@ class User(Identity, Audit, Base):
 class Role(Identity, Audit, Base):
     __tablename__ = 'roles'
     __table_args__ = (UniqueConstraint('organization_id', 'code'),)
-    organization_id: Mapped[str] = mapped_column(ForeignKey('organizations.id'), index=True)
+    organization_id: Mapped[str] = mapped_column(ForeignKey('organizations.id', ondelete='CASCADE'), index=True)
     name: Mapped[str] = mapped_column(String(200))
     code: Mapped[str] = mapped_column(String(100))
     description: Mapped[str | None] = mapped_column(Text)
@@ -82,7 +88,10 @@ class Role(Identity, Audit, Base):
 
 class Menu(Identity, Audit, Base):
     __tablename__ = 'menus'
-    organization_id: Mapped[str] = mapped_column(ForeignKey('organizations.id'), index=True)
+    __table_args__ = (
+        Index('ix_menus_organization_id_id', 'organization_id', 'id'),
+    )
+    organization_id: Mapped[str] = mapped_column(ForeignKey('organizations.id', ondelete='CASCADE'), index=True)
     name: Mapped[str] = mapped_column(String(200))
     parent_id: Mapped[str | None] = mapped_column(ForeignKey('menus.id'))
     path: Mapped[str | None] = mapped_column(String(2000))
@@ -103,7 +112,7 @@ class UserRole(Base):
         Index('ix_user_roles_organization_id_user_id', 'organization_id', 'user_id'),
     )
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'),
+        ForeignKey('organizations.id', ondelete='CASCADE'),
     )
     user_id: Mapped[str] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
     role_id: Mapped[str] = mapped_column(ForeignKey('roles.id', ondelete='CASCADE'), primary_key=True)
@@ -115,7 +124,7 @@ class RoleMenu(Base):
         Index('ix_role_menus_organization_id_role_id', 'organization_id', 'role_id'),
     )
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'),
+        ForeignKey('organizations.id', ondelete='CASCADE'),
     )
     role_id: Mapped[str] = mapped_column(ForeignKey('roles.id', ondelete='CASCADE'), primary_key=True)
     menu_id: Mapped[str] = mapped_column(ForeignKey('menus.id', ondelete='CASCADE'), primary_key=True)
@@ -123,10 +132,13 @@ class RoleMenu(Base):
 
 class Session(Identity, Base):
     __tablename__ = 'sessions'
+    __table_args__ = (
+        Index('ix_sessions_organization_id_id', 'organization_id', 'id'),
+    )
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     user_id: Mapped[str] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), index=True)
     account_id: Mapped[str] = mapped_column(ForeignKey('accounts.id'), index=True)
-    organization_id: Mapped[str] = mapped_column(ForeignKey('organizations.id'), index=True)
+    organization_id: Mapped[str] = mapped_column(ForeignKey('organizations.id', ondelete='CASCADE'), index=True)
     auth_method: Mapped[str] = mapped_column(String(20), default='LOCAL')
     active_org_switched_at: Mapped[int | None] = mapped_column(BigInteger)
     expires_at: Mapped[int] = mapped_column(BigInteger, index=True)
@@ -135,7 +147,10 @@ class Session(Identity, Base):
 
 class Credential(Identity, Audit, Base):
     __tablename__ = 'credentials'
-    organization_id: Mapped[str] = mapped_column(ForeignKey('organizations.id'), index=True)
+    __table_args__ = (
+        Index('ix_credentials_organization_id_id', 'organization_id', 'id'),
+    )
+    organization_id: Mapped[str] = mapped_column(ForeignKey('organizations.id', ondelete='CASCADE'), index=True)
     purpose: Mapped[str] = mapped_column(String(100))
     ciphertext: Mapped[str] = mapped_column(Text)
     key_version: Mapped[str] = mapped_column(String(50))
@@ -153,7 +168,7 @@ class Department(Identity, Audit, Base):
     __table_args__ = (UniqueConstraint('organization_id', 'code'),)
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     name: Mapped[str] = mapped_column(String(200))
     code: Mapped[str | None] = mapped_column(String(100))
@@ -173,7 +188,7 @@ class UserDepartment(Base):
     )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'),
+        ForeignKey('organizations.id', ondelete='CASCADE'),
     )
     user_id: Mapped[str] = mapped_column(
         ForeignKey('users.id', ondelete='CASCADE'), primary_key=True,
@@ -192,9 +207,12 @@ class DataScopeGrant(Identity, Audit, Base):
     """
 
     __tablename__ = 'aigc_data_scope_grant'
+    __table_args__ = (
+        Index('ix_aigc_data_scope_grant_organization_id_id', 'organization_id', 'id'),
+    )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     subject_type: Mapped[str] = mapped_column(String(20))
     subject_id: Mapped[str] = mapped_column(String(50), index=True)
@@ -216,7 +234,7 @@ class BusinessPermissionMap(Identity, Base):
     )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     provider_key: Mapped[str] = mapped_column(String(50))
     local_permission: Mapped[str] = mapped_column(String(100))
@@ -244,6 +262,8 @@ class Account(Identity, Audit, Base):
 class UserOrganization(Base):
     __tablename__ = 'user_organizations'
     __table_args__ = (
+        Index('ix_user_organizations_organization_id_id', 'organization_id', 'id'),
+
         UniqueConstraint('account_id', 'organization_id'),
         Index('ix_user_organizations_organization_id', 'organization_id'),
         Index('ix_user_organizations_account_id', 'account_id'),
@@ -301,6 +321,9 @@ class OrganizationInvitation(Identity, Audit, Base):
     """Invitation for an email to join an organization with a given role code."""
 
     __tablename__ = 'organization_invitations'
+    __table_args__ = (
+        Index('ix_organization_invitations_organization_id_id', 'organization_id', 'id'),
+    )
 
     organization_id: Mapped[str] = mapped_column(
         ForeignKey('organizations.id', ondelete='CASCADE'), index=True,

@@ -34,6 +34,7 @@ import app.prompts.entities  # noqa: F401
 import app.runtime.entities  # noqa: F401
 import app.sandbox.entities  # noqa: F401
 import app.skills.entities  # noqa: F401
+import app.tenancy.entities  # noqa: F401
 import app.workflows.entities  # noqa: F401
 import app.workspace.entities  # noqa: F401
 from app.db import Base
