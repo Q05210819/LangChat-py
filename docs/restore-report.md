@@ -2,6 +2,8 @@
 
 状态（M8 / WS12，2026-12-04）：**已完成 0011→0021 升级与恢复演练（隔离库，schema 级）**，见第 6 节。第 3 节为 **2026-12-02 的 0011 历史演练**，继续作为历史证据保留，**不代表本轮复验结果**。本轮数据级一致性（media/workspace OSS、memory 向量、checkpoint、在途 Job）因无真实 embedding/S3/业务数据，按 SKIP 记录，详见第 6 节。
 
+状态（Wave 5，2026-12-05）：迁移演练已**自动化并覆盖到 `0033_tenant_lifecycle`**，见第 7 节。第 6 节的 0011→0021 手工演练作为历史证据保留，升级回环以第 7 节的自动化演练为准。
+
 历史状态（2026-12-02）：已在本地 Docker 隔离环境完成 0011 演练。演练在独立数据库 `langchat_restore`（完整性校验）与 `langchat_restore_app`（应用功能验证）、独立文件卷 `langchat-restore-files` 和独立 API 容器上进行，未触碰其他项目资源。操作步骤见 `deploy/backup-restore.md`。
 
 ## 1. 结论
@@ -106,3 +108,62 @@
 - **schema 级 0011→0021 升级 + 备份 + 恢复回环：PASS**（空库、隔离环境）。
 - **数据级/向量/OSS/在途 Job 一致性：SKIP**（无真实数据与外部服务）。
 - 若 owner 启用 IdP，需另做 0022 的升级/恢复演练；当前默认无 `0022_federated_identity`。
+
+## 7. 2026-12-05 自动化迁移演练（覆盖到 0033_tenant_lifecycle）
+
+第 6 节的手工 0011→0021 演练由本节的自动化演练取代：它使用真实的 Alembic 迁移链、
+可重复的合成数据，并在同一隔离库里完成 **0032 → 0033 升级 → 回滚 0032 → 再升级 head**
+的完整回环，同时在每个航点做行数/血缘/RLS/`alembic check` 断言。
+
+### 7.1 命令与用途
+
+```bash
+# 需要一个隔离的 PostgreSQL（本地测试容器即可，见 deploy/test-postgres.compose.yaml）
+uv run --project backend python -m app.tenancy.drill \
+  --database-url 'postgresql+psycopg://langchat:langchat@127.0.0.1:55432/langchat_drill_manual' \
+  --scale small
+```
+
+用途：在任何一次涉及租户生命周期迁移（0033 及以后）的发布前，验证迁移链在真实
+PostgreSQL + pgvector 上可升级、可回滚、可再升级，且不丢失各租户数据、不为租户表遗漏
+RLS、不引入新的 autogenerate 漂移。脚本默认 **small**；`--scale medium` 仅在需要更大
+数据量时手动执行；`--scale large` 只在 owner 明确要求时执行。
+
+安全护栏（脚本强制）：
+
+- `--database-url` 必须显式给出，且库名必须以 `langchat_drill_` 开头；
+- 拒绝与 `Settings().database_url`（应用配置库）相同的目标；
+- 拒绝复用已存在的数据库；
+- 结束（成功或失败）时默认 `DROP DATABASE ... WITH (FORCE)`；仅 `--keep` 保留现场。
+
+### 7.2 本次结果（本地隔离容器，pgvector 0.8.0-pg16 / PG 16.10，宿主端口 55432）
+
+| 项目 | small | medium |
+| --- | --- | --- |
+| `seededRows`（合成行） | 2,155 | 69,955 |
+| `upgradeTo0032Seconds` | 3.39 s | 3.58 s |
+| `upgradeSeconds`（0032→0033） | 1.83 s | 1.91 s |
+| `downgradeSeconds`（0033→0032） | 1.62 s | 1.96 s |
+| `reupgradeSeconds`（0032→head） | 1.89 s | 2.20 s |
+| `newTables` | 5 | 5 |
+| `tenantTables`（含 `organization_id NOT NULL`） | 81 | 81 |
+| `rlsPolicies`（`<table>_tenant_isolation`） | 81 | 81 |
+| `compositeIndexes`（`(organization_id, ...)`） | 81 | 81 |
+| `cascadingOrgFks` | 78 | 78 |
+| `alembicCheck` | `stable` | `stable` |
+
+两档均 `passed: true`、`problems: []`：升/降/再升后逐表行数不变，0033 新建的 5 张表与
+其 RLS 策略在回滚后消失、再升级后恢复。
+
+### 7.3 已知限制（如实记录，未记为通过）
+
+- 数据为合成行，不含真实业务数据、真实 embedding 或真实 S3 对象；数据级一致性仍以
+  生产前另做的恢复演练为准。
+- `alembic check` 在本仓库**不可能**做到“零差异”：`checkpoint_*` 四张 saver 表（0014
+  原始 SQL 创建）与 `ix_aigc_segment_search_tsv` 表达式索引（0016）都不是 ORM 对象，
+  autogenerate 必然报告为 removed。演练因此断言 head 差异**是已知漂移集合的子集**，
+  任何集合外的差异才判失败；该已知集合在 `app/tenancy/drill.py` 的
+  `KNOWN_PREEXISTING_DRIFT` 中固定列出。
+- LangGraph saver 表不带 RLS（`AsyncPostgresSaver` 无法设置租户 GUC），checkpoint 的
+  原始 SQL 隔离属已知开放项，见 `tests/integration/test_tenant_penetration_postgres.py`
+  中的显式断言与说明。
