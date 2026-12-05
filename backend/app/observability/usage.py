@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.entities import now_ms
 from app.models.types import Usage
 from app.observability.entities import ModelCall
+from app.observability.metrics import inc_counter
 
 AMOUNT_STEP = Decimal('0.000001')
 
@@ -117,4 +118,15 @@ def record_model_call(
         create_time=now_ms(),
     )
     db.add(row)
+    # Low-cardinality provider metrics (5-C). Only the provider name is a label; no
+    # tenant, model or run id ever reaches the global aggregate.
+    labels = {'provider': provider}
+    inc_counter('provider_calls_total', labels)
+    if usage is not None and usage.total_tokens is not None:
+        inc_counter('provider_tokens_total', labels, amount=float(usage.total_tokens))
+    if amount is not None:
+        inc_counter(
+            'provider_cost_micros_total', labels,
+            amount=float(amount) * 1_000_000,
+        )
     return row

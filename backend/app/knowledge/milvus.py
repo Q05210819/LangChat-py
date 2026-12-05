@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from typing import Any, AsyncIterator, Callable
 
 import httpx
@@ -150,6 +151,17 @@ class MilvusVectorStore:
             )
         await self._create_collection()
         await self._load_collection()
+
+    async def drop_collection(self) -> None:
+        """Drop the collection without recreating it (tenant purge)."""
+        self._require_uri()
+        existing = await self._post(
+            f'{_COLLECTIONS}/has', {'collectionName': self.collection},
+        )
+        if self._has_collection(existing):
+            await self._post(
+                f'{_COLLECTIONS}/drop', {'collectionName': self.collection},
+            )
 
     async def add_many(
         self, items: list[tuple[KnowledgeSegment, tuple[float, ...]]],
@@ -378,3 +390,24 @@ class MilvusVectorStore:
                 yield session
         else:
             yield self.db
+
+
+async def drop_collection(
+    settings: Settings, collection: str, client_factory: ClientFactory | None = None,
+) -> None:
+    """Drop one Milvus collection for the tenant purge path.
+
+    Mirrors :meth:`MilvusVectorStore.drop_collection` without needing a live generation
+    row: purge reads the collection name from ``aigc_index_generation`` and removes it
+    even if the generation row is being deleted in the same step. An unconfigured Milvus
+    raises ``KNOWLEDGE_VECTOR_NOT_CONFIGURED``; the purge step then fails and retries
+    rather than silently skipping the external data.
+    """
+    store = MilvusVectorStore.__new__(MilvusVectorStore)
+    store.db = None
+    store.generation = SimpleNamespace(collection=collection)
+    store.settings = settings
+    store.client_factory = client_factory or (
+        lambda: httpx.AsyncClient(timeout=settings.milvus_timeout_seconds)
+    )
+    await store.drop_collection()

@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, ForeignKey, Integer, Numeric, String
+from sqlalchemy import BigInteger, ForeignKey, Index, Integer, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.auth.entities import Identity, now_ms
@@ -11,12 +11,15 @@ from app.db import Base
 
 class ModelCall(Identity, Base):
     __tablename__ = 'aigc_model_call'
+    __table_args__ = (
+        Index('ix_aigc_model_call_organization_id_id', 'organization_id', 'id'),
+    )
 
     run_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_run.id', ondelete='CASCADE'), index=True,
     )
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     # Dimensions are snapshotted so reports stay truthful after a model is renamed or
     # removed. ``model`` keeps the upstream wire name; ``model_name`` is the catalog name.

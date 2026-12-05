@@ -35,6 +35,18 @@ PORT = 55432
 ADMIN = dict(host='127.0.0.1', port=PORT, user='langchat', password='langchat', dbname='postgres')
 
 
+def require_pg(reason: str = 'PostgreSQL test container not available at 127.0.0.1:55432'):
+    """Skip normally, but fail hard when ``LANGCHAT_REQUIRE_PG=1``.
+
+    PR acceptance runs with ``LANGCHAT_REQUIRE_PG=1`` so a missing container cannot be
+    mistaken for a green run; everyday development still skips (the SQLite suites cover
+    the same rules without a database container).
+    """
+    if os.environ.get('LANGCHAT_REQUIRE_PG') == '1':
+        pytest.fail(f'{reason} (required: LANGCHAT_REQUIRE_PG=1)')
+    pytest.skip(reason)
+
+
 def _admin(dbname: str = 'postgres'):
     return psycopg.connect(
         **{**ADMIN, 'dbname': dbname}, autocommit=True, connect_timeout=3,
@@ -59,7 +71,7 @@ def rls(tmp_path_factory):
     try:
         probe = _admin()
     except psycopg.OperationalError:
-        pytest.skip('PostgreSQL test container not available at 127.0.0.1:55432')
+        require_pg()
     probe.close()
 
     suffix = uuid.uuid4().hex[:8]

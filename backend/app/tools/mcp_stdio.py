@@ -13,13 +13,14 @@ import asyncio
 import json
 import re
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
 from app.api.errors import PlatformError
 from app.mcp.entities import McpServer
 from app.settings import Settings
+from app.tenancy.subprocess_env import JOB_ID, ORGANIZATION_ID, tenant_env
 
 DOCKER_BIN = 'docker'
 MAX_ARGS = 32
@@ -32,8 +33,8 @@ _CONTROL = re.compile(r'[\x00-\x1f\x7f]')
 @dataclass(frozen=True)
 class StdioLaunch:
     command: str
-    args: tuple[str, ...]
-    env: dict[str, str]
+    args: tuple[str, ...] = field(repr=False)
+    env: dict[str, str] = field(repr=False)
     container_name: str
 
 
@@ -47,6 +48,13 @@ def docker_env(settings: Settings) -> dict[str, str]:
         env['DOCKER_TLS_VERIFY'] = '1'
     if settings.mcp_engine_cert_path:
         env['DOCKER_CERT_PATH'] = settings.mcp_engine_cert_path
+    # Correlation ids for tooling/forensics; the MCP container itself does not need the
+    # account or request id, so only these two are propagated.
+    context_env = tenant_env()
+    for key in (ORGANIZATION_ID, JOB_ID):
+        value = context_env.get(key)
+        if value:
+            env[key] = value
     return env
 
 

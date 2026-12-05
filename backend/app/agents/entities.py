@@ -22,6 +22,7 @@ APP_TYPES = ('CHAT', 'WORKFLOW', 'AGENTIC')
 class Agent(Identity, Audit, Base):
     __tablename__ = 'aigc_agent'
     __table_args__ = (
+        Index('ix_aigc_agent_organization_id_id', 'organization_id', 'id'),
         CheckConstraint(
             "app_type IN ('CHAT', 'WORKFLOW', 'AGENTIC')",
             name='aigc_agent_app_type_check',
@@ -29,7 +30,7 @@ class Agent(Identity, Audit, Base):
     )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     owner_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
     department_id: Mapped[str | None] = mapped_column(String(50), index=True)
@@ -69,11 +70,12 @@ class AgentApiKey(Identity, Audit, Base):
 
     __tablename__ = 'aigc_agent_api_key'
     __table_args__ = (
+        Index('ix_aigc_agent_api_key_organization_id_id', 'organization_id', 'id'),
         UniqueConstraint('key_hash', name='uq_aigc_agent_api_key_key_hash'),
     )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     agent_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_agent.id', ondelete='CASCADE'), index=True,
@@ -104,7 +106,7 @@ class AgentRevision(Base):
         String(50), primary_key=True, default=lambda: uuid4().hex,
     )
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'),
+        ForeignKey('organizations.id', ondelete='CASCADE'),
     )
     agent_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_agent.id', ondelete='CASCADE'), index=True,

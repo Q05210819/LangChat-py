@@ -1,0 +1,42 @@
+# Disposable PostgreSQL (+ pgvector) used only by the Wave 5 isolation / migration
+# tests. This file is deliberately separate from the production ``compose.yaml``:
+# nothing here is meant to run alongside the app. Bring it up with:
+#
+#   docker compose -f deploy/test-postgres.compose.yaml up -d
+#
+# and remove it (and its scratch volume) with:
+#
+#   docker compose -f deploy/test-postgres.compose.yaml down -v
+#
+# It listens on host port 55432 so it never collides with a real database on 5432.
+# The image matches ``compose.yaml``'s pgvector tag so vector tests run on identical
+# major/minor versions. Credentials are the throwaway dev defaults used by the tests
+# (langchat/langchat) and must never be reused anywhere real.
+services:
+  langchat-test-pg:
+    image: pgvector/pgvector:0.8.0-pg16
+    container_name: langchat-test-pg
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - max_connections=80
+    environment:
+      POSTGRES_USER: langchat
+      POSTGRES_PASSWORD: langchat
+      POSTGRES_DB: postgres
+    ports:
+      - "55432:5432"
+    volumes:
+      - langchat-test-pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U langchat -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  langchat-test-pg-data:
+    # No explicit ``name:`` so ``down -v`` always targets this throwaway volume and can
+    # never be pointed at a production one.

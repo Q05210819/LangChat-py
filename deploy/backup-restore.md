@@ -50,6 +50,21 @@ tar -tzf langchat-files-*.tar.gz | head            # 能列出文件
 
 至少保留一份异地副本；定期做恢复演练而不是只做备份。
 
+### 5. 迁移演练（自动化，覆盖到 0033）
+
+在真实 PostgreSQL + pgvector 上验证 `0032 → 0033` 升级、回滚、再升级的完整回环，并断言
+各租户数据不丢失、所有租户表都有 RLS 策略、迁移不引入新的 autogenerate 漂移：
+
+```bash
+uv run --project backend python -m app.tenancy.drill \
+  --database-url 'postgresql+psycopg://langchat:langchat@127.0.0.1:55432/langchat_drill_manual' \
+  --scale small
+```
+
+测试容器可用 `docker compose -f deploy/test-postgres.compose.yaml up -d` 启动。脚本拒绝
+目标等于应用配置库、拒绝复用已存在数据库、默认演练结束即删除 scratch 库。结果与限制
+见 `docs/restore-report.md` 第 7 节。
+
 ## 恢复（隔离环境）
 
 > 绝不在生产业务卷上做破坏性演练。以下命令假设新建隔离 Compose 项目名 `langchat-restore` 与独立卷。

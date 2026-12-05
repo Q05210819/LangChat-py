@@ -24,9 +24,12 @@ from app.db import Base
 
 class OpenApiConnector(Identity, Audit, Base):
     __tablename__ = 'aigc_openapi_connector'
+    __table_args__ = (
+        Index('ix_aigc_openapi_connector_organization_id_id', 'organization_id', 'id'),
+    )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     owner_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
     department_id: Mapped[str | None] = mapped_column(String(50), index=True)
@@ -58,7 +61,7 @@ class OpenApiOperation(Identity, Audit, Base):
     )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'),
+        ForeignKey('organizations.id', ondelete='CASCADE'),
     )
     connector_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_openapi_connector.id', ondelete='CASCADE'), index=True,
@@ -77,9 +80,12 @@ class OpenApiOperation(Identity, Audit, Base):
 
 class CustomTool(Identity, Audit, Base):
     __tablename__ = 'aigc_custom_tool'
+    __table_args__ = (
+        Index('ix_aigc_custom_tool_organization_id_id', 'organization_id', 'id'),
+    )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     owner_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
     department_id: Mapped[str | None] = mapped_column(String(50), index=True)

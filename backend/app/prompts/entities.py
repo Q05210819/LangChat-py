@@ -18,9 +18,12 @@ from app.db import Base
 
 class PromptTemplate(Identity, Audit, Base):
     __tablename__ = 'aigc_prompt_template'
+    __table_args__ = (
+        Index('ix_aigc_prompt_template_organization_id_id', 'organization_id', 'id'),
+    )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     owner_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
     department_id: Mapped[str | None] = mapped_column(String(50), index=True)
@@ -47,7 +50,7 @@ class PromptTemplateRevision(Base):
         String(50), primary_key=True, default=lambda: uuid4().hex,
     )
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'),
+        ForeignKey('organizations.id', ondelete='CASCADE'),
     )
     template_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_prompt_template.id', ondelete='CASCADE'), index=True,

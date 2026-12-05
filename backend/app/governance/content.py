@@ -108,12 +108,23 @@ def content_hash(text: str) -> str:
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
 
-def _mask(text: str) -> str:
-    masked = text
-    for pattern in (*_PII_PATTERNS, *_SECRET_PATTERNS):
+def redact_text(text: str, *, limit: int | None = 120, include_pii: bool = True) -> str:
+    """Redact PII/secrets from free text for logs, notifications and audit payloads.
+
+    Shared by the content-safety pipeline, cost alerts and the log mailer so a token that
+    appears in a body never reaches a log line verbatim. ``limit=None`` returns the whole
+    redacted text; callers that log chose a short head instead.
+    """
+    patterns = (*_PII_PATTERNS, *_SECRET_PATTERNS) if include_pii else _SECRET_PATTERNS
+    masked = text or ''
+    for pattern in patterns:
         masked = pattern.sub('***', masked)
     masked = masked.strip()
-    return masked[:120]
+    return masked if limit is None else masked[:limit]
+
+
+def _mask(text: str) -> str:
+    return redact_text(text, limit=120)
 
 
 def _score(category: str, text: str) -> float:

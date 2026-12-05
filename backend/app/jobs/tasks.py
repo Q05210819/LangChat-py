@@ -9,12 +9,19 @@ claimed atomically, and a redelivered or late message simply loses the claim.
 from __future__ import annotations
 
 import asyncio
+import logging
 import sys
+
+from sqlalchemy import select
 
 from app.db import Database
 from app.jobs.celery_app import celery_app
+from app.jobs.entities import Job
 from app.knowledge.indexing import IndexingService
 from app.settings import Settings
+from app.tenancy import context as tenancy
+
+logger = logging.getLogger(__name__)
 
 
 def run_async(coroutine):
@@ -25,8 +32,25 @@ def run_async(coroutine):
 async def _index_document(job_id: str, worker_id: str, settings: Settings) -> dict:
     database = Database(settings)
     try:
+        caller = tenancy.current()
+        # Resolve the job's organization under an explicit bypass: the worker has no
+        # request tenant yet. Every row read afterwards is scoped to that organization.
+        with tenancy.tenant_bypass('celery index task: resolve the job organization'):
+            async with database.sessions() as db:
+                organization_id = await db.scalar(
+                    select(Job.organization_id).where(Job.id == job_id)
+                )
+        if organization_id is None:
+            return {'status': 'skipped', 'reason': 'job not found'}
+        if (
+            caller is not None and not caller.is_bypass
+            and caller.organization_id != organization_id
+        ):
+            logger.warning('refusing to run job %s outside its tenant', job_id)
+            return {'status': 'skipped', 'reason': 'job belongs to another organization'}
         service = IndexingService(settings, database)
-        result = await service.run_job(job_id, worker_id)
+        with tenancy.tenant_scope(organization_id, account_id=''):
+            result = await service.run_job(job_id, worker_id)
         if result is None:
             return {'status': 'skipped', 'reason': 'claimed by another worker'}
         return {

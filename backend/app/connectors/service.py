@@ -39,6 +39,7 @@ from app.connectors.openapi import (
     request_layout,
     spec_hash,
     validate_base_url,
+    validate_url,
 )
 from app.connectors.schemas import (
     A2APeerDTO,
@@ -116,6 +117,74 @@ def _query_value(value: Any) -> Any:
     if isinstance(value, (dict, list)):
         return json.dumps(value, ensure_ascii=False)
     return value
+
+
+_SECRET_NAME_RE = re.compile(
+    r'(api[_-]?key|client[_-]?secret|secret|password|passwd|token|credential'
+    r'|authorization|^auth$)',
+    re.IGNORECASE,
+)
+_SECRET_VALUE_RE = re.compile(
+    r'(\bsk-[A-Za-z0-9]{16,}\b'
+    r'|\bBearer\s+[A-Za-z0-9._-]{10,}'
+    r'|(api[_-]?key|secret|password|token)\s*[=:]\s*\S+)',
+    re.IGNORECASE,
+)
+# OpenAPI security scheme fields that carry a literal secret. These belong in the
+# write-only ``credential`` field / credential store, never in the stored spec snapshot.
+_SPEC_SECRET_FIELDS = ('clientSecret', 'apiKeyValue', 'token')
+
+_SECRET_IN_SPEC = (
+    '规格中含有明文密钥；请改用 credential/header_credentials 保存凭据，'
+    '不要在 securitySchemes 中内嵌 clientSecret/apiKeyValue/token 或在参数 default 中写入密钥'
+)
+
+
+def _spec_has_secret(spec: dict) -> bool:
+    if not isinstance(spec, dict):
+        return False
+    components = spec.get('components')
+    schemes = components.get('securitySchemes') if isinstance(components, dict) else None
+    if not isinstance(schemes, dict):
+        return False
+    for scheme in schemes.values():
+        if not isinstance(scheme, dict):
+            continue
+        for name in _SPEC_SECRET_FIELDS:
+            value = scheme.get(name)
+            if isinstance(value, str) and value.strip():
+                return True
+    return False
+
+
+def _schema_has_secret_default(schema: Any, *, property_name: str | None = None) -> bool:
+    if isinstance(schema, dict):
+        default = schema.get('default')
+        if default not in (None, '', {}, []):
+            text = default if isinstance(default, str) else json.dumps(default, ensure_ascii=False)
+            if _SECRET_VALUE_RE.search(text):
+                return True
+            if property_name is not None and _SECRET_NAME_RE.search(property_name):
+                return True
+        properties = schema.get('properties')
+        if isinstance(properties, dict):
+            for name, child in properties.items():
+                if _schema_has_secret_default(child, property_name=str(name)):
+                    return True
+        for key in ('items', 'additionalProperties', 'allOf', 'anyOf', 'oneOf', 'not'):
+            if _schema_has_secret_default(schema.get(key), property_name=property_name):
+                return True
+    elif isinstance(schema, list):
+        return any(_schema_has_secret_default(item, property_name=property_name)
+                   for item in schema)
+    return False
+
+
+def _reject_plaintext_secret(spec: dict | None = None, schema: dict | None = None) -> None:
+    if (spec is not None and _spec_has_secret(spec)) or (
+        schema is not None and _schema_has_secret_default(schema)
+    ):
+        raise PlatformError('SECRET_IN_SPEC', _SECRET_IN_SPEC, 400)
 
 
 class ConnectorService:
@@ -294,6 +363,7 @@ class ConnectorService:
         if body.credential and body.credential_id:
             _bad('credential 与 credentialId 不能同时提供')
         base_url = validate_base_url(body.base_url)
+        _reject_plaintext_secret(spec=body.spec)
         explicit = body.operation_names or {}
         parsed = parse_operations(body.spec, explicit)
         unknown = set(explicit) - {item.operation_key for item in parsed}
@@ -579,6 +649,7 @@ class ConnectorService:
             ) from exc
         if body.parameters.get('type') != 'object':
             _bad('parameters 必须是对象 schema')
+        _reject_plaintext_secret(schema=body.parameters)
         try:
             parsed = urlsplit(body.url_template.strip())
         except ValueError as exc:
@@ -748,17 +819,18 @@ class ConnectorService:
         credential = body.credential or await self._resolve_credential(
             db, principal, body.credential_id,
         )
+        card_url = validate_url(body.card_url, label='cardUrl')
         card = await self.a2a.fetch_card(
-            body.card_url, credential=credential, timeout_seconds=body.timeout_seconds,
+            card_url, credential=credential, timeout_seconds=body.timeout_seconds,
         )
         allowed = validate_allowed_skills(card, body.allowed_skills)
         now = now_ms()
         row = A2APeer(
             organization_id=principal.organization_id, owner_id=owner_id,
             department_id=await self._primary_department(db, owner_id),
-            name=body.name.strip(), card_url=body.card_url.strip(),
+            name=body.name.strip(), card_url=card_url,
             card_hash=card.card_hash, protocol_version=card.protocol_version,
-            interface_url=card.url, credential_id=None,
+            interface_url=validate_url(card.url, label='interfaceUrl'), credential_id=None,
             allowed_skills_json=canonical_json([item.id for item in allowed]),
             timeout_seconds=body.timeout_seconds or 30,
             enabled=bool(body.enabled), status='ACTIVE',
@@ -787,7 +859,7 @@ class ConnectorService:
         allowed = validate_allowed_skills(card, json.loads(row.allowed_skills_json or '[]'))
         row.card_hash = card.card_hash
         row.protocol_version = card.protocol_version
-        row.interface_url = card.url
+        row.interface_url = validate_url(card.url, label='interfaceUrl')
         row.allowed_skills_json = canonical_json([item.id for item in allowed])
         row.updater = principal.subject_id
         row.update_time = now_ms()

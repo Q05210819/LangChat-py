@@ -84,8 +84,8 @@ class ModelConfig:
     model: str
     base_url: str | None = None
     endpoint: str | None = None
-    api_key: str | None = None
-    secret_key: str | None = None
+    api_key: str | None = field(default=None, repr=False)
+    secret_key: str | None = field(default=None, repr=False)
     timeout_seconds: float | None = None
     temperature: float | None = None
     top_p: float | None = None
