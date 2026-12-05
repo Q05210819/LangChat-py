@@ -306,7 +306,9 @@ class OpenAICompatibleAdapter(_BaseAdapter):
             raise _transport_error(exc) from exc
         await self._raise_for_status(response)
         try:
-            data = response.json().get('data') or []
+            body = response.json()
+            data = body.get('data') or []
+            usage_body = body.get('usage')
         except (json.JSONDecodeError, AttributeError) as exc:
             raise PlatformError('MODEL_EMBEDDING_INVALID', '向量响应格式不合法', 502) from exc
         ordered = sorted(data, key=lambda item: item.get('index', 0))
@@ -315,10 +317,18 @@ class OpenAICompatibleAdapter(_BaseAdapter):
         if len(vectors) != len(texts) or any(not vector for vector in vectors):
             raise PlatformError('MODEL_EMBEDDING_INVALID', '向量数量或内容不完整', 502)
         dimension = self._check_dimension(vectors)
+        usage = None
+        if isinstance(usage_body, dict):
+            usage = Usage(
+                prompt_tokens=_int_or_none(usage_body.get('prompt_tokens')),
+                completion_tokens=_int_or_none(usage_body.get('completion_tokens')),
+                total_tokens=_int_or_none(usage_body.get('total_tokens')),
+            )
         return EmbeddingBatch(
             model_fingerprint=f'{self.provider}:{self.config.model}',
             dimension=dimension,
             vectors=vectors,
+            usage=usage,
         )
 
 

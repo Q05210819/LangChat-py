@@ -70,6 +70,9 @@ class EmbeddingBatch:
     model_fingerprint: str
     dimension: int
     vectors: tuple[tuple[float, ...], ...]
+    # Token usage when the provider reports it; ``None`` means the embedder did not
+    # say, and metering must not treat that as zero.
+    usage: Usage | None = None
 
 
 @dataclass(frozen=True)

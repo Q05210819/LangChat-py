@@ -26,6 +26,7 @@ from app.api.errors import PlatformError
 from app.auth.entities import UserDepartment, now_ms
 from app.auth.policy import ResourceRef, authorize, register_resource
 from app.auth.principal import Principal
+from app.billing.adapters import instrument_media_adapter
 from app.files.entities import StoredFile
 from app.files.service import FileService, UploadMetadata
 from app.governance.content import ContentSafetyService
@@ -86,10 +87,13 @@ class MediaService:
         self.database = database
         self.files = files
         self.content = content
-        self.adapters: dict[str, MediaAdapter] = dict(adapters or {})
+        self.adapters: dict[str, MediaAdapter] = {}
+        for provider, adapter in (adapters or {}).items():
+            self.register_adapter(provider, adapter)
 
     def register_adapter(self, provider: str, adapter: MediaAdapter) -> None:
-        self.adapters[provider.strip()] = adapter
+        # Wrap at the only registration point so image/OCR/video submissions are metered.
+        self.adapters[provider.strip()] = instrument_media_adapter(adapter)
 
     # ---- guards -------------------------------------------------------------
     @staticmethod

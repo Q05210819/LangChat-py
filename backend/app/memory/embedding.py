@@ -20,6 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.errors import PlatformError
 from app.auth.entities import now_ms
 from app.auth.principal import Principal
+from app.billing import metering
+from app.billing.entities import SOURCE_MEMORY_EMBED
 from app.jobs import leases
 from app.jobs.entities import Job
 from app.jobs.registry import JobContext, JobResult
@@ -115,9 +117,19 @@ class MemoryEmbeddingService:
         if adapter is None:
             async with self.client_factory() as client:
                 adapter = await self.adapter_factory(db, model, client)
-                batch = await adapter.embed([memory.content])
+                with metering.metering_context(
+                    organization_id=memory.organization_id,
+                    source=SOURCE_MEMORY_EMBED,
+                    scene='MEMORY_EMBED',
+                ):
+                    batch = await adapter.embed([memory.content])
         else:
-            batch = await adapter.embed([memory.content])
+            with metering.metering_context(
+                organization_id=memory.organization_id,
+                source=SOURCE_MEMORY_EMBED,
+                scene='MEMORY_EMBED',
+            ):
+                batch = await adapter.embed([memory.content])
         if not batch.vectors:
             raise PlatformError('MEMORY_EMBED_FAILED', '记忆向量生成失败', 502)
         vector = list(batch.vectors[0])

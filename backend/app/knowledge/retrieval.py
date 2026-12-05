@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable
+from uuid import uuid4
 
 import httpx
 from sqlalchemy import or_, select
@@ -24,6 +25,8 @@ from sqlalchemy import or_, select
 from app.api.errors import PlatformError
 from app.auth.policy import ResourceRef, authorize
 from app.auth.principal import Principal
+from app.billing import metering
+from app.billing.entities import METRIC_MODEL_CALL, SOURCE_KNOWLEDGE_RERANK
 from app.knowledge.entities import IndexGeneration, KnowledgeBase
 from app.knowledge.hybrid import keyword_search, rrf_scores
 from app.knowledge.reranker import rerank
@@ -190,7 +193,7 @@ class RetrievalService:
             hits = await self._vector_hits(
                 db, knowledge, request, query, limit, required=False,
             )
-            return await self._maybe_rerank(query, hits, config)
+            return await self._maybe_rerank(db, request.principal, query, hits, config)
 
         # Hybrid: each channel produces its own authorized candidate ordering, then RRF
         # fuses them. The channel pool is wider than the final cut so fusion can move a
@@ -213,7 +216,7 @@ class RetrievalService:
                 'reason': 'keyword_unavailable',
             })
             hits = [_replace(hit, retrieval_source='vector') for hit in vector_hits]
-            return await self._maybe_rerank(query, hits, config)
+            return await self._maybe_rerank(db, request.principal, query, hits, config)
         except Exception:
             if config.profile == 'HYBRID_REQUIRED':
                 raise PlatformError(
@@ -226,7 +229,7 @@ class RetrievalService:
                 'reason': 'keyword_unavailable',
             })
             hits = [_replace(hit, retrieval_source='vector') for hit in vector_hits]
-            return await self._maybe_rerank(query, hits, config)
+            return await self._maybe_rerank(db, request.principal, query, hits, config)
 
         vector_ids = [hit.segment_id for hit in vector_hits]
         keyword_ids = [hit.segment_id for hit in keyword.hits]
@@ -282,13 +285,26 @@ class RetrievalService:
             hits.append(base)
         hits.sort(key=lambda hit: (-hit.score, hit.segment_id))
         hits = hits[:channel_limit]
-        return await self._maybe_rerank(query, hits, config)
+        return await self._maybe_rerank(db, request.principal, query, hits, config)
 
     async def _maybe_rerank(
-        self, query: str, hits: list[KnowledgeHit], config: RetrievalConfig,
+        self, db, principal: Principal, query: str, hits: list[KnowledgeHit],
+        config: RetrievalConfig,
     ) -> list[KnowledgeHit]:
         if config.reranker_mode == 'OFF' or not hits:
             return hits
+        # Reranking is a provider egress outside the model adapter, so it is metered
+        # directly here. Reusing the caller's session keeps it in the retrieval
+        # transaction instead of opening a second writer.
+        await metering.record(
+            METRIC_MODEL_CALL,
+            quantity=1,
+            organization_id=principal.organization_id,
+            source=SOURCE_KNOWLEDGE_RERANK,
+            resource_type='rerank',
+            idempotency_key=f'rerank:{uuid4().hex}',
+            db=db,
+        )
         try:
             scores = await rerank(
                 self.settings,

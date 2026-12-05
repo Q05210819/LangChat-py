@@ -25,6 +25,8 @@ from app.api.errors import PlatformError
 from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize
 from app.auth.principal import Principal
+from app.billing import metering
+from app.billing.entities import SOURCE_KNOWLEDGE_EMBED
 from app.jobs import leases
 from app.jobs.entities import Job
 from app.jobs.registry import JobContext, JobResult
@@ -321,7 +323,12 @@ class IndexingService:
         batch_size = self.settings.index_embed_batch_size
         for start in range(0, len(segments), batch_size):
             batch = segments[start:start + batch_size]
-            embedded = await embedder.embed([segment.content for segment in batch])
+            with metering.metering_context(
+                organization_id=document.organization_id,
+                source=SOURCE_KNOWLEDGE_EMBED,
+                scene='KNOWLEDGE_INDEX',
+            ):
+                embedded = await embedder.embed([segment.content for segment in batch])
             if (
                 embedded.model_fingerprint != generation.fingerprint
                 or embedded.dimension != generation.dimension

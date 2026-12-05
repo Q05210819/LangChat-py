@@ -34,6 +34,8 @@ from app.auth import service as auth_service
 from app.auth.entities import User, now_ms
 from app.auth.policy import ResourceRef, authorize
 from app.auth.principal import Principal
+from app.billing import metering
+from app.billing.entities import SOURCE_WORKFLOW
 from app.db import Database
 from app.jobs.entities import Job
 from app.jobs.registry import JobContext, JobResult
@@ -451,11 +453,18 @@ class WorkflowRunService:
                     'configurable': {'thread_id': thread_id},
                     'recursion_limit': self.settings.workflow_max_steps + 2,
                 }
-                await self._drive(
-                    graph, config, sink, cancel, run_id_value, attempt,
-                    definition, state, pending, decision, action, previous,
-                    thread_id,
-                )
+                with metering.metering_context(
+                    organization_id=organization_id,
+                    run_id=run_id_value,
+                    principal_id=principal_id,
+                    source=SOURCE_WORKFLOW,
+                    scene='WORKFLOW',
+                ):
+                    await self._drive(
+                        graph, config, sink, cancel, run_id_value, attempt,
+                        definition, state, pending, decision, action, previous,
+                        thread_id,
+                    )
         except RunCancelled:
             await self._terminal(
                 run_id_value, 'CANCELLED', 'RUN_CANCELLED', '运行已取消',
