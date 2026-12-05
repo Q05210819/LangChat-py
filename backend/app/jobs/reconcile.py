@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from app.billing.lifecycle import run_billing_tick
 from app.db import Database
 from app.files.factory import create_storage
 from app.jobs import leases
@@ -30,6 +31,13 @@ logger = logging.getLogger(__name__)
 async def reconcile_once(
     settings: Settings, database: Database, worker_id: str = 'reconciler', limit: int = 1,
 ) -> tuple[list[str], int]:
+    # Billing Wave 4-C: advance subscription lifecycles on the same durable cadence. The
+    # tick elects one runner through the database watermark and is a no-op when not due,
+    # so calling it from every reconciler is safe even with several processes.
+    billing = await run_billing_tick(database, settings=settings)
+    if billing.get('elected'):
+        logger.info('billing tick: %s', billing)
+
     async with database.sessions.begin() as db:
         recovered = await leases.reconcile_jobs(
             db, stale_after_ms=settings.job_stale_seconds * 1000,
