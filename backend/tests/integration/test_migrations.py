@@ -872,3 +872,91 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
     output = result.stdout + result.stderr
     for fragment in (placeholder, 'placeholder%pw@x', 'placeholder'):
         assert fragment not in output
+
+
+def test_0031_seeds_plans_quotas_and_subscriptions(tmp_path):
+    """0031 seeds the catalogue, mirrors each quota into the plan, and backfills orgs.
+
+    The ``plans.included_*`` columns are UI mirrors: enforcement reads ``plan_quotas``.
+    This test pins them together, so a seed edit that changes only one side is caught.
+    """
+    database = tmp_path / 'billing.db'
+    url = sqlite_url(database).render_as_string()
+    # Stop before 0031 so we can plant organizations, then let 0031 backfill them.
+    alembic(tmp_path, url, 'upgrade', '0030_account_not_null')
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO organizations (id, name) VALUES ('org_default', 'Default')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO organizations (id, name) VALUES ('org_acme', 'Acme')"
+            )
+    finally:
+        engine.dispose()
+    alembic(tmp_path, url, 'upgrade', 'head')
+
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.connect() as connection:
+            plans = {
+                row[0]: row
+                for row in connection.exec_driver_sql(
+                    'SELECT code, id, included_seats, included_tokens, '
+                    'included_storage_bytes, included_vector_bytes, '
+                    'included_knowledge_bases, rate_limit_rpm, features_json '
+                    'FROM plans'
+                )
+            }
+            quotas = [tuple(row) for row in connection.exec_driver_sql(
+                'SELECT plan_id, metric, limit_value FROM plan_quotas'
+            )]
+            subscriptions = [tuple(row) for row in connection.exec_driver_sql(
+                'SELECT organization_id, plan_id, status FROM subscriptions'
+            )]
+            org_plan = dict(tuple(row) for row in connection.exec_driver_sql(
+                'SELECT id, plan_id FROM organizations'
+            ))
+    finally:
+        engine.dispose()
+
+    assert set(plans) == {'FREE', 'TRIAL', 'PRO', 'ENTERPRISE', 'LEGACY'}
+    # FREE narrows the four gated features; every paid tier is the full set.
+    free_json = plans['FREE'][8]
+    assert '"workflows": false' in free_json and '"knowledge": true' in free_json
+
+    # Only the five metrics backed by a ``plans.included_*`` column are mirrored; ``run``
+    # and ``*_concurrency`` quotas have no display column, so they are not compared here.
+    mirror = {
+        'seat': (2, 'included_seats'),
+        'token': (3, 'included_tokens'),
+        'storage_byte': (4, 'included_storage_bytes'),
+        'vector_byte': (5, 'included_vector_bytes'),
+        'knowledge_base': (6, 'included_knowledge_bases'),
+    }
+    by_plan: dict[str, dict[str, int]] = {}
+    for plan_id, metric, limit_value in quotas:
+        by_plan.setdefault(plan_id, {})[metric] = limit_value
+    # Every plan has eight quota rows except LEGACY, whose seats are unlimited (no row).
+    assert len(by_plan['plan_free']) == 8
+    assert len(by_plan['plan_legacy']) == 7 and 'seat' not in by_plan['plan_legacy']
+    # The UI mirror on each plan equals the machine quota row the enforcer reads.
+    for code, (_code, _pid, seats, tokens, storage, vectors, kb, _rpm, _feat) in plans.items():
+        quota_row = by_plan['plan_' + code.lower()]
+        expected = {
+            'included_seats': seats, 'included_tokens': tokens,
+            'included_storage_bytes': storage, 'included_vector_bytes': vectors,
+            'included_knowledge_bases': kb,
+        }
+        for metric, (_idx, column) in mirror.items():
+            if metric in quota_row:  # LEGACY seat is absent; its mirror stays 0
+                assert expected[column] == quota_row[metric], (code, metric)
+    assert plans['LEGACY'][2] == 0  # no seat row -> included_seats mirror is 0
+
+    # Every pre-existing organization got a subscription and a backfilled plan_id:
+    # the bootstrap tenant is LEGACY, any other tenant FREE.
+    assert ('org_default', 'plan_legacy', 'ACTIVE') in subscriptions
+    assert ('org_acme', 'plan_free', 'ACTIVE') in subscriptions
+    assert org_plan.get('org_default') == 'plan_legacy'
+    assert org_plan.get('org_acme') == 'plan_free'
