@@ -8,7 +8,16 @@ from sqlalchemy import String, delete, func, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.api.errors import PlatformError
-from app.auth.entities import Menu, Organization, Role, Session, User, UserRole
+from app.auth.entities import (
+    Account,
+    Menu,
+    Organization,
+    Role,
+    Session,
+    User,
+    UserOrganization,
+    UserRole,
+)
 from app.auth.policy import ResourceRef, authorize, register_resource, resource_predicate
 from app.auth.principal import Principal
 from app.auth.seed import seed
@@ -55,6 +64,39 @@ async def login(client, username, password):
     })
     assert response.status_code == 200, response.text
     return response.json()['data']
+
+
+async def test_login_binds_session_to_account_and_organization(auth_app):
+    client, database, password = auth_app
+    # The seed admin has no account until the first login provisions one.
+    async with database.sessions() as db:
+        assert (await db.get(User, 'user_admin')).account_id is None
+
+    await login(client, 'admin', password)
+
+    async with database.sessions() as db:
+        user = await db.get(User, 'user_admin')
+        account = await db.get(Account, user.account_id)
+        session = await db.scalar(select(Session))
+        memberships = list(await db.scalars(select(UserOrganization)))
+    assert account.email == 'admin@langchat.local'
+    assert session.account_id == account.id
+    assert session.organization_id == user.organization_id == 'org_default'
+    assert session.auth_method == 'LOCAL'
+    assert [(m.account_id, m.organization_id, m.user_id, m.status, m.is_default)
+            for m in memberships] == [
+        (account.id, 'org_default', 'user_admin', 'ACTIVE', True),
+    ]
+
+    # A second login reuses the same account and membership.
+    await login(client, 'admin', password)
+    async with database.sessions() as db:
+        assert await db.scalar(select(func.count()).select_from(Account)) == 1
+        assert await db.scalar(select(func.count()).select_from(UserOrganization)) == 1
+        sessions = list(await db.scalars(select(Session)))
+    assert len(sessions) == 2
+    assert {row.account_id for row in sessions} == {account.id}
+    assert {row.organization_id for row in sessions} == {'org_default'}
 
 
 async def test_raw_token_contract_logout_and_password_secrecy(auth_app):
@@ -166,6 +208,10 @@ async def test_crud_routes_menu_tree_and_cross_org_relations(auth_app):
     assert '/permissions' not in viewer_paths
     async with database.sessions.begin() as db:
         await db.execute(delete(UserRole).where(UserRole.user_id == viewer_id))
+        # Login provisions the viewer's account membership.
+        await db.execute(delete(UserOrganization).where(
+            UserOrganization.user_id == viewer_id,
+        ))
         await db.execute(delete(User).where(User.id == viewer_id))
     tree = (await client.get('/api/v1/auth/menus/tree', params={'keyword': '用户管理'}, headers=admin)).json()['data']
     assert tree[0]['id'] == 'menu_permissions'

@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.engine import URL
+from sqlalchemy.exc import IntegrityError
 
 import app.a2a.entities  # noqa: F401  registers the ORM tables compared below
 import app.agents.entities  # noqa: F401
@@ -37,7 +38,7 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0022_accounts_membership'
+HEAD = '0023_sessions_tenant_binding'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
@@ -330,6 +331,83 @@ def test_0022_backfills_accounts_memberships_and_slugs(tmp_path):
 
     # NOT NULL organization columns fall back to their server defaults.
     assert org_defaults == [('ACTIVE', 'default', '{}')]
+
+
+def test_0023_binds_sessions_to_tenant_and_backfills_accounts(tmp_path):
+    database = tmp_path / 'sessions.db'
+    url = sqlite_url(database).render_as_string()
+
+    alembic(tmp_path, url, 'upgrade', '0022_accounts_membership')
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO organizations (id, name) VALUES "
+                "('org-a', 'Org A'), ('org-b', 'Org B')"
+            )
+            # u-linked already owns an account; u-orphan has none (e.g. created after 0022).
+            connection.exec_driver_sql(
+                "INSERT INTO accounts (id, email, password_hash) VALUES "
+                "('acc-linked', 'linked@example.com', 'hash-linked')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO users (id, organization_id, username, password_hash, email, "
+                "status, create_time, update_time, account_id) VALUES "
+                "('u-linked', 'org-a', 'linked', 'hash-linked', 'linkED@example.com', 1, "
+                "111, 111, 'acc-linked'), "
+                "('u-orphan', 'org-b', 'orphan', 'hash-orphan', 'orphan@example.com', 1, "
+                "222, 222, NULL)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO sessions (id, token_hash, user_id, expires_at) VALUES "
+                "('s-linked', 'tok-1', 'u-linked', 9999999999999), "
+                "('s-orphan-1', 'tok-2', 'u-orphan', 9999999999999), "
+                "('s-orphan-2', 'tok-3', 'u-orphan', 8888888888888)"
+            )
+    finally:
+        engine.dispose()
+
+    alembic(tmp_path, url, 'upgrade', 'head')
+
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.connect() as connection:
+            sessions = [tuple(row) for row in connection.exec_driver_sql(
+                'SELECT sessions.id, sessions.account_id, sessions.organization_id, '
+                'sessions.auth_method, users.account_id, users.organization_id '
+                'FROM sessions JOIN users ON users.id = sessions.user_id '
+                'ORDER BY sessions.id'
+            )]
+            orphan = [tuple(row) for row in connection.exec_driver_sql(
+                "SELECT users.account_id, accounts.email, user_organizations.organization_id, "
+                "user_organizations.status FROM users "
+                "JOIN accounts ON accounts.id = users.account_id "
+                "JOIN user_organizations ON user_organizations.user_id = users.id "
+                "WHERE users.id = 'u-orphan'"
+            )]
+        # NOT NULL is enforced once the backfill has run.
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "INSERT INTO sessions (id, token_hash, user_id, expires_at, "
+                    "account_id, organization_id) VALUES "
+                    "('s-null', 'tok-null', 'u-orphan', 1, NULL, 'org-b')"
+                )
+    finally:
+        engine.dispose()
+
+    # The user that already had an account keeps it; the orphan session inherits the
+    # account created for its user and the user's organization.
+    assert sessions == [
+        ('s-linked', 'acc-linked', 'org-a', 'LOCAL', 'acc-linked', 'org-a'),
+        ('s-orphan-1', orphan[0][0], 'org-b', 'LOCAL', orphan[0][0], 'org-b'),
+        ('s-orphan-2', orphan[0][0], 'org-b', 'LOCAL', orphan[0][0], 'org-b'),
+    ]
+    # The account-less user got an account and an active membership in its organization.
+    assert len(orphan) == 1
+    assert orphan[0][1] == 'orphan@example.com'
+    assert orphan[0][2] == 'org-b'
+    assert orphan[0][3] == 'ACTIVE'
 
 
 def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_path):

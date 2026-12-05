@@ -9,7 +9,17 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import PlatformError
-from app.auth.entities import Menu, Role, RoleMenu, Session, User, UserRole, now_ms
+from app.auth.entities import (
+    Account,
+    Menu,
+    Role,
+    RoleMenu,
+    Session,
+    User,
+    UserOrganization,
+    UserRole,
+    now_ms,
+)
 from app.auth.principal import Principal
 from app.auth.schemas import LoginDTO, ProfileDTO
 from app.settings import Settings
@@ -83,6 +93,53 @@ async def identity(db: AsyncSession, user: User, session: Session | None = None)
     )
 
 
+async def ensure_account_for_user(db: AsyncSession, user: User) -> Account:
+    """Return the global account behind ``user``, creating it when missing.
+
+    Applies the same rules as the 0022 backfill: the email is lowercased, an email
+    already claimed by another user (or an empty email) falls back to the stable
+    placeholder ``<user_id>@org_default.invalid``, and the user's password hash is
+    copied onto the new account. The account's membership row in the user's
+    organization is created when absent. Safe to call on every login.
+    """
+    account = await db.get(Account, user.account_id) if user.account_id else None
+    if account is None:
+        email = (user.email or '').strip().lower()
+        candidate = email
+        if candidate:
+            existing = await db.scalar(select(Account).where(Account.email == candidate))
+            if existing is not None:
+                claimed = await db.scalar(select(User.id).where(
+                    User.account_id == existing.id, User.id != user.id,
+                ).limit(1))
+                if claimed is None:
+                    account = existing
+                else:
+                    candidate = None
+        if account is None:
+            placeholder = f'{user.id}@org_default.invalid'
+            account = await db.scalar(select(Account).where(Account.email == placeholder))
+            if account is None:
+                account = Account(
+                    email=candidate or placeholder, password_hash=user.password_hash,
+                )
+                db.add(account)
+                await db.flush()
+        user.account_id = account.id
+        await db.flush()
+    membership = await db.scalar(select(UserOrganization.id).where(
+        UserOrganization.user_id == user.id,
+        UserOrganization.organization_id == user.organization_id,
+    ).limit(1))
+    if membership is None:
+        db.add(UserOrganization(
+            account_id=account.id, organization_id=user.organization_id,
+            user_id=user.id, status='ACTIVE', is_default=True,
+        ))
+        await db.flush()
+    return account
+
+
 async def login(db: AsyncSession, settings: Settings, username: str, password: str) -> LoginDTO:
     user = await db.scalar(select(User).where(
         User.organization_id == settings.default_organization_id, User.username == username,
@@ -94,9 +151,13 @@ async def login(db: AsyncSession, settings: Settings, username: str, password: s
         raise PlatformError('AUTH_1001', '用户名或密码错误', 401)
     if _password_hasher.check_needs_rehash(user.password_hash):
         user.password_hash = await asyncio.to_thread(hash_password, password)
+    account = await ensure_account_for_user(db, user)
     raw = secrets.token_urlsafe(32)
-    session = Session(token_hash=token_hash(raw), user_id=user.id,
-                      expires_at=now_ms() + settings.session_ttl_seconds * 1000)
+    session = Session(
+        token_hash=token_hash(raw), user_id=user.id, account_id=account.id,
+        organization_id=user.organization_id, auth_method='LOCAL',
+        expires_at=now_ms() + settings.session_ttl_seconds * 1000,
+    )
     db.add(session)
     current = await identity(db, user, session)
     return LoginDTO(**current.profile.model_dump(), token_value=raw)

@@ -8,7 +8,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import PlatformError, ok
 from app.auth import service
-from app.auth.entities import Menu, Role, RoleMenu, Session, User, UserRole, now_ms
+from app.auth.entities import (
+    Menu,
+    Role,
+    RoleMenu,
+    Session,
+    User,
+    UserOrganization,
+    UserRole,
+    now_ms,
+)
 from app.auth.menus import access_routes, menu_tree
 from app.auth.policy import require_permission
 from app.auth.schemas import (
@@ -183,6 +192,12 @@ def register_crud(path: str, model, input_type, dto_type, permission: str):
             if await db.scalar(select(Menu.id).where(Menu.parent_id == entity.id).limit(1)):
                 bad('请先删除子菜单')
             await db.execute(delete(RoleMenu).where(RoleMenu.menu_id == entity.id))
+        if model is User:
+            # Login provisions the account membership; drop it with its user so the
+            # foreign key (no ON DELETE CASCADE in 0022) does not block deletion.
+            await db.execute(delete(UserOrganization).where(
+                UserOrganization.user_id == entity.id,
+            ))
         await db.delete(entity)
         await db.flush()
         return ok(True)
