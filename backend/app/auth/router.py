@@ -51,7 +51,7 @@ async def current_identity(request: Request, db: DB):
     identity = await service.authenticate(db, request.headers.get('Authorization'), request.app.state.settings)
     # Set tenant context for the remainder of the request
     if identity and identity.principal:
-        set_context(identity.principal.organization_id, identity.principal.account_id)
+        set_context(identity.principal.organization_id, identity.principal.account_id or '')
     return identity
 
 
@@ -136,11 +136,9 @@ async def apply_values(db: AsyncSession, current: service.Identity, entity, body
             bad('新建用户必须提供密码')
         # user_admin special-casing removed: ADMIN role is per‑organization.
         if plaintext:
-            # Ensure the user has an account, then set the account's password hash.
-            account = await service.ensure_account_for_user(db, entity)
-            account.password_hash = await asyncio.to_thread(service.hash_password, plaintext)
-            # Also update the user's password_hash for backward compatibility (migration 0022 copies it).
-            entity.password_hash = account.password_hash
+            # users.password_hash stays a mirror until 0028; the account hash is
+            # written after the row is complete (see below).
+            entity.password_hash = await asyncio.to_thread(service.hash_password, plaintext)
             if not creating:
                 await db.execute(update(Session).where(Session.user_id == entity.id).values(revoked_at=now_ms()))
         if values.get('status') == 0 and not creating:
@@ -158,6 +156,12 @@ async def apply_values(db: AsyncSession, current: service.Identity, entity, body
         setattr(entity, key, value)
     entity.updater = current.principal.subject_id
     await db.flush()
+    if isinstance(entity, User) and plaintext:
+        # Provision after the flush: ensure_account_for_user flushes itself and
+        # needs the user's id/email, so a half-filled new row must not reach it.
+        account = await service.ensure_account_for_user(db, entity)
+        account.password_hash = entity.password_hash
+        await db.flush()
 
 
 def register_crud(path: str, model, input_type, dto_type, permission: str):

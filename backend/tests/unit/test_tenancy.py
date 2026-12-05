@@ -189,7 +189,7 @@ def test_shadow_filter_logs_warning():
 
 def test_tenant_context_set_reset():
     """Verify that tenant context can be set and cleared."""
-    from app.tenancy.context import set_context, reset_context, current
+    from app.tenancy.context import current, reset_context, set_context
 
     assert current() is None
     set_context("org-test", "acc-test")

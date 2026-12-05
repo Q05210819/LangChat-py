@@ -21,9 +21,6 @@ from app.api.errors import (
     install_error_handlers,
     ok,
 )
-from app.tenancy.context import set_context, reset_context
-from app.tenancy.filter import install_tenant_filter
-from app.tenancy.registry import startup_registration
 from app.api.openai import router as openai_router
 from app.auth.departments import ext_router as department_ext_router
 from app.auth.departments import router as departments_router
@@ -66,6 +63,9 @@ from app.sandbox.service import (
 )
 from app.settings import Settings
 from app.skills.router import router as skills_router
+from app.tenancy.context import reset_context
+from app.tenancy.filter import install_tenant_filter
+from app.tenancy.registry import startup_registration
 from app.workflows.execution import JOB_KIND as RUN_JOB_KIND
 from app.workflows.execution import RunExecuteHandler, WorkflowRunService
 from app.workflows.router import router as workflows_router

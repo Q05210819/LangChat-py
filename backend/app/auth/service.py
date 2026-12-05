@@ -95,7 +95,8 @@ async def identity(db: AsyncSession, user: User, session: Session | None = None)
         account = await ensure_account_for_user(db, user)
         account_id = account.id
     return Identity(
-        Principal('USER', user.id, user.organization_id, account_id, permissions),
+        Principal('USER', user.id, user.organization_id, user.id, permissions,
+                  account_id=account_id),
         profile, session,
         [menu for menu in menus if menu.id in route_ids and enabled(menu)],
     )

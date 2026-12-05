@@ -39,6 +39,7 @@ from app.models.adapters import ModelAdapter
 from app.models.entities import Model
 from app.models.service import ModelService, parse_config
 from app.settings import Settings
+from app.tenancy.context import tenant_bypass
 
 JOB_KIND = 'knowledge.index'
 RETRYABLE_CODES = frozenset({
@@ -68,6 +69,11 @@ def _payload(job: Job) -> dict:
     except json.JSONDecodeError:
         return {}
     return parsed if isinstance(parsed, dict) else {}
+
+
+def _same_org(job: Job, *rows) -> bool:
+    """Payload ids are untrusted: every row they resolve must share the job's tenant."""
+    return all(row.organization_id == job.organization_id for row in rows)
 
 
 def _fingerprint(model: Model) -> str:
@@ -209,8 +215,12 @@ class IndexingService:
                     generation = await db.get(
                         IndexGeneration, _payload(job).get('generationId', ''),
                     )
+                if generation is not None and not _same_org(job, generation):
+                    generation = None
                 if generation is not None:
                     model = await db.get(Model, generation.embedding_model_id)
+                    if model is not None and not _same_org(job, model):
+                        model = None
                 if model is None:
                     error = '索引版本或向量模型已不存在'
                     await leases.fail_job(db, lease, error, permanent=True)
@@ -233,12 +243,15 @@ class IndexingService:
                     return
 
     async def run_due(self, worker_id: str, limit: int = 1) -> list[IndexBuildResult]:
-        async with self.database.sessions.begin() as db:
-            job_ids = list(await db.scalars(select(Job.id).where(
-                Job.kind == JOB_KIND,
-                Job.status == 'queued',
-                Job.available_at <= now_ms(),
-            ).order_by(Job.available_at, Job.create_time).limit(limit)))
+        # Worker-level scan across tenants; each build checks its rows against the
+        # job's organization (``_same_org``).
+        with tenant_bypass('index worker: scan due index jobs of all tenants'):
+            async with self.database.sessions.begin() as db:
+                job_ids = list(await db.scalars(select(Job.id).where(
+                    Job.kind == JOB_KIND,
+                    Job.status == 'queued',
+                    Job.available_at <= now_ms(),
+                ).order_by(Job.available_at, Job.create_time).limit(limit)))
         results: list[IndexBuildResult] = []
         for job_id in job_ids:
             result = await self.run_job(job_id, worker_id)
@@ -262,7 +275,11 @@ class IndexingService:
         payload = _payload(job)
         generation = await db.get(IndexGeneration, payload.get('generationId', ''))
         document = await db.get(KnowledgeDocument, payload.get('documentId', ''))
-        if generation is None or document is None:
+        if (
+            generation is None or document is None
+            or not _same_org(job, generation, document)
+            or generation.document_id != document.id
+        ):
             error = '索引任务缺少目标文档或版本'
             await leases.fail_job(db, lease, error, permanent=True)
             return IndexBuildResult('failed', error)
@@ -292,6 +309,7 @@ class IndexingService:
     ) -> IndexBuildResult:
         segments = list(await db.scalars(
             select(KnowledgeSegment).where(
+                KnowledgeSegment.organization_id == document.organization_id,
                 KnowledgeSegment.document_id == document.id,
                 KnowledgeSegment.enabled.is_(True),
             ).order_by(KnowledgeSegment.position, KnowledgeSegment.id)
@@ -323,6 +341,7 @@ class IndexingService:
         current_segments = list(await db.scalars(
             select(KnowledgeSegment)
             .where(
+                KnowledgeSegment.organization_id == document.organization_id,
                 KnowledgeSegment.document_id == document.id,
                 KnowledgeSegment.enabled.is_(True),
             )
@@ -340,6 +359,7 @@ class IndexingService:
             return IndexBuildResult('skipped')
 
         await db.execute(update(IndexGeneration).where(
+            IndexGeneration.organization_id == document.organization_id,
             IndexGeneration.document_id == document.id,
             IndexGeneration.status == 'active',
             IndexGeneration.id != generation.id,

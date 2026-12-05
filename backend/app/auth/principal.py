@@ -12,3 +12,5 @@ class Principal:
     # Explicit ``kind:action:id`` grants for non-user principals. API keys receive them
     # from their bound agent revision; user principals never use this field.
     grants: frozenset[str] = frozenset()
+    # Global account behind a USER principal (from the tenant-bound session).
+    account_id: str | None = None

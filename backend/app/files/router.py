@@ -3,7 +3,7 @@ from collections.abc import AsyncIterator
 from fastapi import APIRouter, File, Request, UploadFile
 from starlette.responses import StreamingResponse
 
-from app.api.errors import PlatformError, ok
+from app.api.errors import ok
 from app.auth import service as auth_service
 from app.auth.router import DB, Current
 from app.files.entities import StoredFile
@@ -69,9 +69,7 @@ async def content(
 ):
     files = request.app.state.file_service
     if signature is not None or expires is not None:
-        if not files.verify_signature(file_id, expires, signature):
-            raise PlatformError('FILE_403', '下载链接无效或已过期', 403)
-        row = await files.load_signed(db, file_id)
+        row = await files.load_signed(db, file_id, expires, signature)
         return stream(row, request, signed=True)
 
     identity = await auth_service.authenticate(

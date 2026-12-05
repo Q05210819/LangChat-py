@@ -68,22 +68,22 @@ class FileService:
             )
         return key
 
-    def signature(self, file_id: str, expires: int) -> str:
+    def signature(self, file_id: str, organization_id: str, expires: int) -> str:
         key = self._require_signing_key()
-        return hmac.new(key, f'{file_id}:{expires}'.encode(), hashlib.sha256).hexdigest()
+        return hmac.new(key, f'{file_id}:{organization_id}:{expires}'.encode(), hashlib.sha256).hexdigest()
 
-    def signed_url(self, file_id: str, *, now: int | None = None) -> str:
+    def signed_url(self, file_id: str, organization_id: str, *, now: int | None = None) -> str:
         expires = (now if now is not None else self.now_ms()) + (
             self.settings.file_url_ttl_seconds * 1000
         )
-        signature = self.signature(file_id, expires)
+        signature = self.signature(file_id, organization_id, expires)
         return (
             f'/api/v1/aigc/oss/{file_id}/content'
             f'?expires={expires}&signature={signature}'
         )
 
     def verify_signature(
-        self, file_id: str, expires: int | None, signature: str | None, *,
+        self, file_id: str, organization_id: str, expires: int | None, signature: str | None, *,
         now: int | None = None,
     ) -> bool:
         key = self._signing_key()
@@ -92,7 +92,7 @@ class FileService:
         current = now if now is not None else self.now_ms()
         if current > expires:
             return False
-        expected = hmac.new(key, f'{file_id}:{expires}'.encode(), hashlib.sha256).hexdigest()
+        expected = hmac.new(key, f'{file_id}:{organization_id}:{expires}'.encode(), hashlib.sha256).hexdigest()
         return hmac.compare_digest(expected, signature)
 
     def dto(self, row: StoredFile) -> FileDTO:
@@ -100,7 +100,7 @@ class FileService:
             id=row.id,
             filename=row.object_key,
             original_filename=row.original_filename,
-            url=self.signed_url(row.id),
+            url=self.signed_url(row.id, row.organization_id),
             path=f'/api/v1/aigc/oss/{row.id}/content',
             size=row.size,
             ext=row.ext,
@@ -175,12 +175,22 @@ class FileService:
             raise PlatformError('COMMON_404', '文件不存在', 404)
         return row
 
-    async def load_signed(self, db: AsyncSession, file_id: str) -> StoredFile:
-        row = await db.scalar(select(StoredFile).where(
-            StoredFile.id == file_id,
-            StoredFile.revoked_at.is_(None),
-        ))
-        if row is None:
+    async def load_signed(
+        self, db: AsyncSession, file_id: str, expires: int | None, signature: str | None,
+    ) -> StoredFile:
+        """Resolve a signed download without a platform token.
+
+        The signature is checked against the file's own organization, so a URL
+        signed for another tenant (or for a file that does not exist) is a 403
+        and never reveals whether the id exists. Runs without tenant context;
+        the HMAC is the capability (listed in tenancy/BYPASS_INVENTORY.md).
+        """
+        row = await db.scalar(select(StoredFile).where(StoredFile.id == file_id))
+        if row is None or not self.verify_signature(
+            file_id, row.organization_id, expires, signature,
+        ):
+            raise PlatformError('FILE_403', '下载链接无效或已过期', 403)
+        if row.revoked_at is not None:
             raise PlatformError('COMMON_404', '文件不存在', 404)
         return row
 

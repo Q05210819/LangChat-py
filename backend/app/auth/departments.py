@@ -9,12 +9,13 @@ provider is selected the local RBAC decision stands and the map is never consult
 
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter
 from pydantic import Field
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import PlatformDTO, PlatformError, ok
+from app.auth import service
 from app.auth.data_scope import SCOPE_TYPES
 from app.auth.entities import (
     BusinessPermissionMap,
@@ -23,11 +24,9 @@ from app.auth.entities import (
     Role,
     User,
     UserDepartment,
-    now_ms,
 )
-from app.auth.policy import require_permission
+from app.auth.policy import require_permission, resource_model
 from app.auth.router import DB, Current
-from app.auth import service
 
 router = APIRouter(prefix='/api/v1/departments', tags=['departments'])
 ext_router = APIRouter(prefix='/api/v1/auth', tags=['identity'])
@@ -336,6 +335,26 @@ def _json(raw: str | None) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+async def _reject_foreign_ids(
+    db: AsyncSession, organization_id: str, model, values: list, label: str,
+) -> None:
+    """Reject custom-scope ids that belong to a different organization.
+
+    Persisting a foreign id would otherwise look like a valid grant; the scope
+    predicate also constrains by organization at query time, but configuration
+    must not accept another tenant's ids in the first place.
+    """
+    wanted = {str(value) for value in values if value}
+    if not wanted:
+        return
+    foreign = set(await db.scalars(select(model.id).where(
+        model.id.in_(wanted),
+        model.organization_id != organization_id,
+    )))
+    if foreign:
+        _bad(f'数据范围包含其他组织的{label}: {sorted(foreign)}')
+
+
 @ext_router.put('/roles/{role_id}/data-scopes')
 async def set_role_data_scopes(role_id: str, body: list[DataScopeInput], db: DB, current: Current):
     require_permission(current.principal, 'langchat:role:list')
@@ -345,6 +364,7 @@ async def set_role_data_scopes(role_id: str, body: list[DataScopeInput], db: DB,
     seen: set[str] = set()
     import json
 
+    organization_id = current.principal.organization_id
     for item in body:
         if item.resource_kind not in RESOURCE_KINDS:
             _bad(f'未知资源类型 {item.resource_kind}')
@@ -355,6 +375,14 @@ async def set_role_data_scopes(role_id: str, body: list[DataScopeInput], db: DB,
         seen.add(item.resource_kind)
         if item.scope_type == 'CUSTOM' and not item.custom_scope:
             _bad('CUSTOM 必须提供 customScope')
+        if item.scope_type == 'CUSTOM':
+            departments = item.custom_scope.get('departmentIds')
+            if isinstance(departments, list) and departments:
+                await _reject_foreign_ids(db, organization_id, Department, departments, '部门')
+            ids = item.custom_scope.get('ids')
+            model = resource_model(item.resource_kind)
+            if model is not None and isinstance(ids, list) and ids:
+                await _reject_foreign_ids(db, organization_id, model, ids, '资源')
     await db.execute(delete(DataScopeGrant).where(
         DataScopeGrant.organization_id == current.principal.organization_id,
         DataScopeGrant.subject_type == 'ROLE',

@@ -31,11 +31,10 @@ from app.knowledge.hybrid import (
 )
 from app.knowledge.indexing import enqueue_index
 from app.knowledge.ingest import (
-    REPARSE_JOB_KIND,
     PARSER_PROFILES,
+    REPARSE_JOB_KIND,
     IngestProfile,
     ParseOutcome,
-    chunk_options,
     desired_fingerprint,
     parse_with_profile,
     read_profile,
@@ -472,6 +471,7 @@ class KnowledgeService:
         row = await self._doc(db, principal, knowledge_id, doc_id, write=True)
         await delete_document_search(db, row.id)
         await db.execute(delete(KnowledgeSegment).where(
+            KnowledgeSegment.organization_id == row.organization_id,
             KnowledgeSegment.document_id == row.id,
         ))
         await db.delete(row)
@@ -487,7 +487,10 @@ class KnowledgeService:
         profile = read_profile(doc.ingestion_config, self.settings)
         if doc.oss_id:
             stored = await db.get(StoredFile, doc.oss_id)
-            if stored is None or stored.revoked_at is not None:
+            if (
+                stored is None or stored.revoked_at is not None
+                or stored.organization_id != doc.organization_id
+            ):
                 raise PlatformError('DOC_PARSE_FAILED', '文档文件不存在')
             return await parse_with_profile(
                 self.settings,
@@ -511,9 +514,10 @@ class KnowledgeService:
         raise PlatformError('DOC_PARSE_FAILED', '文档没有可解析的内容')
 
     async def _selected_docs(
-        self, db: AsyncSession, knowledge_id: str, docs_ids: list[str],
+        self, db: AsyncSession, organization_id: str, knowledge_id: str, docs_ids: list[str],
     ) -> list[KnowledgeDocument]:
         query = select(KnowledgeDocument).where(
+            KnowledgeDocument.organization_id == organization_id,
             KnowledgeDocument.knowledge_id == knowledge_id,
         ).order_by(KnowledgeDocument.create_time, KnowledgeDocument.id)
         if docs_ids:
@@ -526,7 +530,9 @@ class KnowledgeService:
         self, db: AsyncSession, principal: Principal, knowledge_id: str, body: IndexInput,
     ) -> dict:
         knowledge = await self.load_owned(db, principal, knowledge_id)
-        docs = await self._selected_docs(db, knowledge_id, body.docs_ids)
+        docs = await self._selected_docs(
+            db, principal.organization_id, knowledge_id, body.docs_ids,
+        )
         options = ParseOptions(chunk_size=body.chunk_size, overlap=body.overlap_size)
         submitted = failed = segment_total = 0
         job_ids: list[str] = []
@@ -634,7 +640,9 @@ class KnowledgeService:
         self, db: AsyncSession, principal: Principal, knowledge_id: str, body: PreviewInput,
     ) -> dict:
         await self.load_visible(db, principal, knowledge_id)
-        docs = await self._selected_docs(db, knowledge_id, body.docs_ids)
+        docs = await self._selected_docs(
+            db, principal.organization_id, knowledge_id, body.docs_ids,
+        )
         options = ParseOptions(chunk_size=body.chunk_size, overlap=body.overlap_size)
         previews = []
         for doc in docs:
@@ -674,7 +682,9 @@ class KnowledgeService:
         docs_ids: list[str] | None = None,
     ) -> dict:
         await self.load_visible(db, principal, knowledge_id)
-        docs = await self._selected_docs(db, knowledge_id, docs_ids or [])
+        docs = await self._selected_docs(
+            db, principal.organization_id, knowledge_id, docs_ids or [],
+        )
         counts = {status: 0 for status in EMBED_STATUSES}
         details = []
         for doc in docs:

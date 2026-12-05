@@ -12,13 +12,12 @@ ORM statements for tenant‑scoped models.
 import logging
 from typing import Any
 
-from sqlalchemy import and_, event, inspect, or_, select
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.query import QueryContext
-from sqlalchemy.orm.session import SessionTransaction
 
 from app.tenancy.context import TenantContext, current
-from app.tenancy.registry import TENANT_MODELS, should_filter_for_context
+from app.tenancy.registry import TENANT_MODELS
 
 logger = logging.getLogger(__name__)
 
