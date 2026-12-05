@@ -3,6 +3,12 @@ name: langchat
 # Single-machine baseline: PostgreSQL 16 + pgvector, Redis (AOF, noeviction),
 # one-shot migrate/init, one FastAPI worker and Nginx. Copy .env.example to .env first.
 # Limits follow docs/03-local-capacity.md (about 3GiB total for the base set).
+#
+# SaaS settings (LANGCHAT_APP_BASE_URL, SIGNUP_ENABLED, TURNSTILE_*, MAIL_BACKEND/SMTP_*,
+# TRIAL_*, BILLING_PROVIDER/WEBHOOK_SECRET/...) are NOT hardcoded here: the api/migrate/init/
+# reconciler services read them from the .env file via `env_file` plus the LANGCHAT_ prefix.
+# Only the core DB/Redis/file-root/HTTP values below are pinned in this file. See .env.example
+# for the full key list and placeholders. Never put real credentials or secrets in this file.
 
 x-backend-env: &backend-env
   LANGCHAT_DATABASE_URL: postgresql+psycopg://langchat:${POSTGRES_PASSWORD:-}@postgres:5432/langchat

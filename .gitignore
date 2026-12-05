@@ -35,3 +35,8 @@ Thumbs.db
 # OpenIDEA (l0ng-ai/openidea) IDE workspace metadata
 /.openidea/
 .openidea/
+
+# Local scratch / planning artifacts: never commit these.
+/_p3scratch/
+backend/_scratch_*.py
+backend/_spec.txt
