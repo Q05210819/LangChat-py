@@ -176,6 +176,30 @@ async def rate_limit_rpm(db, organization_id: str) -> int:
     return int(plan.rate_limit_rpm or 0) if plan is not None else 0
 
 
+async def enforce_rate_limit(
+    db, rate_limiter, organization_id: str, *, enabled: bool, now: int | None = None,
+) -> None:
+    """Apply the plan's per-organization requests-per-minute limit.
+
+    The window is the UTC minute, so instances behind a load balancer share one
+    counter. ``enabled=False`` (the deployment switch) and a ``0`` plan rate both
+    pass through: unlimited deployments behave exactly as before billing existed.
+    """
+    if not enabled:
+        return
+    rpm = await rate_limit_rpm(db, organization_id)
+    if rpm <= 0:
+        return
+    moment = now_ms() if now is None else now
+    window = moment // 60_000
+    if not await rate_limiter.hit(
+        f'org:{organization_id}:rpm:{window}', rpm, 60, enabled=True,
+    ):
+        raise PlatformError(
+            'QUOTA_EXCEEDED', '组织请求频率已达套餐上限，请稍后再试', 429,
+        )
+
+
 # --- Status gate -------------------------------------------------------------
 
 
@@ -444,6 +468,7 @@ __all__ = [
     'check_available',
     'counter_used',
     'current_used',
+    'enforce_rate_limit',
     'ensure_status',
     'get_quota',
     'metric_label',

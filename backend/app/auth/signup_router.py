@@ -34,6 +34,8 @@ from app.auth.schemas import (
     VerifyEmailInput,
 )
 from app.auth.service import hash_password, token_hash
+from app.billing import entitlements
+from app.billing.entities import METRIC_SEAT
 from app.features.gate import deployment_feature_enabled, ensure_feature
 from app.tenancy import provisioning
 from app.tenancy.context import tenant_bypass
@@ -164,11 +166,15 @@ async def create_invitation(body: InvitationCreateInput, request: Request, db: D
     # Invitations are a plan/override-controlled feature for the inviting organization.
     await ensure_feature(db, organization_id, 'invitations')
 
-    if settings.seats_per_organization:
-        members, pending = await provisioning.organization_seat_usage(db, organization_id)
+    members, pending = await provisioning.organization_seat_usage(db, organization_id)
+    if settings.seats_per_organization and members + pending >= settings.seats_per_organization:
         # Pending invitations already occupy seats, so a new invite only fits below the cap.
-        if members + pending >= settings.seats_per_organization:
-            raise PlatformError('ORG_SEATS_EXCEEDED', '已达到席位上限，无法继续邀请', 409)
+        raise PlatformError('ORG_SEATS_EXCEEDED', '已达到席位上限，无法继续邀请', 409)
+    # The plan seat quota sits on top of the deployment-wide hard cap; pending
+    # invitations already occupy a seat, so the live count supplies the used value.
+    await entitlements.check_available(
+        db, organization_id, METRIC_SEAT, 1, used_override=members + pending,
+    )
 
     # The invited role must already exist in this organization.
     role = await db.scalar(select(Role).where(

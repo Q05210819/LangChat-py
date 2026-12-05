@@ -118,8 +118,14 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.turnstile = TurnstileVerifier(settings)
         app.state.rate_limiter = RateLimiter(redis)
         # Billing Wave 3: one metering writer and a cross-instance admission store.
+        # The lease store is only installed when Redis answers at startup; without it
+        # the runtime and job dispatcher use their in-process bounds, so an absent or
+        # unreachable Redis never stalls a run on a connection timeout.
         configure_metering(settings, database)
-        configure_lease_store(RedisLeaseStore(redis))
+        if await check_redis(redis, settings.health_timeout_seconds):
+            configure_lease_store(RedisLeaseStore(redis))
+        else:
+            logger.warning('redis unavailable; distributed admission disabled')
         app.state.run_service = RunService(settings, database)
         app.state.workflow_runs = WorkflowRunService(
             settings, database, app.state.run_service,

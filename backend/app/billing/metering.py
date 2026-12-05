@@ -27,7 +27,7 @@ import uuid
 from collections.abc import Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import NamedTuple
 
@@ -47,13 +47,20 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class MeteringContext:
-    """What a metered call is attributed to. ``organization_id`` is mandatory."""
+    """What a metered call is attributed to. ``organization_id`` is mandatory.
+
+    ``db`` is an optional caller session. When present, the instrumented adapters write
+    usage in *that* transaction instead of opening a second connection: a provider call
+    made while a SQLite session already holds a read/write lock would otherwise hit a
+    ``database is locked`` error from the independent writer.
+    """
 
     organization_id: str
     run_id: str | None = None
     principal_id: str = ''
     source: str = SOURCE_RUNTIME
     scene: str = ''
+    db: object | None = None
 
 
 _context: ContextVar[MeteringContext | None] = ContextVar(
@@ -74,6 +81,7 @@ def metering_context(
     principal_id: str = '',
     source: str = SOURCE_RUNTIME,
     scene: str = '',
+    db=None,
 ):
     """Attribute provider usage recorded inside the block to this run/organization."""
     token = _context.set(MeteringContext(
@@ -82,7 +90,29 @@ def metering_context(
         principal_id=principal_id,
         source=source,
         scene=scene,
+        db=db,
     ))
+    try:
+        yield
+    finally:
+        _context.reset(token)
+
+
+@contextmanager
+def bind_session(db, *, organization_id: str | None = None):
+    """Reuse ``db`` for metering writes made inside the block.
+
+    Clones the active metering context (keeping its organization/run/source) but adds the
+    caller's session, so an instrumented adapter that runs while a transaction is open
+    writes into the same transaction rather than opening a second writer. Falls back to a
+    fresh context keyed on ``organization_id`` when no context is active.
+    """
+    ctx = current_metering()
+    if ctx is not None:
+        cloned = replace(ctx, db=db)
+    else:
+        cloned = MeteringContext(organization_id=organization_id or '', db=db)
+    token = _context.set(cloned)
     try:
         yield
     finally:
@@ -128,6 +158,8 @@ class MeteringService:
         org = organization_id or (ctx.organization_id if ctx else None)
         if not org:
             return False
+        if db is None and ctx is not None:
+            db = ctx.db
         return await self.record_many(
             [UsageSample(
                 metric=metric,
@@ -172,6 +204,8 @@ class MeteringService:
         org = organization_id or (ctx.organization_id if ctx else None)
         if not org:
             return False
+        if db is None and ctx is not None:
+            db = ctx.db
         base = idempotency_key or uuid.uuid4().hex
         amount = call_amount(
             billing_type=billing_type,
@@ -325,6 +359,7 @@ __all__ = [
     'MeteringContext',
     'MeteringService',
     'UsageSample',
+    'bind_session',
     'configure_metering',
     'current_metering',
     'current_service',

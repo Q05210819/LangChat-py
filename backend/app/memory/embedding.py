@@ -121,6 +121,7 @@ class MemoryEmbeddingService:
                     organization_id=memory.organization_id,
                     source=SOURCE_MEMORY_EMBED,
                     scene='MEMORY_EMBED',
+                    db=db,
                 ):
                     batch = await adapter.embed([memory.content])
         else:
@@ -128,6 +129,7 @@ class MemoryEmbeddingService:
                 organization_id=memory.organization_id,
                 source=SOURCE_MEMORY_EMBED,
                 scene='MEMORY_EMBED',
+                db=db,
             ):
                 batch = await adapter.embed([memory.content])
         if not batch.vectors:

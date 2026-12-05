@@ -297,7 +297,7 @@ class RetrievalService:
         # directly here. Reusing the caller's session keeps it in the retrieval
         # transaction instead of opening a second writer.
         await metering.record(
-            METRIC_MODEL_CALL,
+            metric=METRIC_MODEL_CALL,
             quantity=1,
             organization_id=principal.organization_id,
             source=SOURCE_KNOWLEDGE_RERANK,
@@ -351,7 +351,11 @@ class RetrievalService:
 
         async with self.client_factory() as client:
             embedder = await self.adapter_factory(db, model, client)
-            embedded = await embedder.embed([query])
+            # The query embedding is a provider call metered by the instrumented adapter.
+            # Reuse this retrieval transaction so the usage write does not open a second
+            # writer while these rows are still being read (SQLite would lock).
+            with metering.bind_session(db, organization_id=knowledge.organization_id):
+                embedded = await embedder.embed([query])
         if not embedded.vectors:
             return []
         vector = embedded.vectors[0]

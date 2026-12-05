@@ -13,6 +13,12 @@ from app.api.errors import PlatformError
 from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize, register_resource
 from app.auth.principal import Principal
+from app.billing import entitlements, metering
+from app.billing.entities import (
+    METRIC_STORAGE_BYTE,
+    OVERAGE_HARD_BLOCK,
+    SOURCE_FILE,
+)
 from app.files.entities import StoredFile
 from app.files.s3 import S3Storage
 from app.files.schemas import FileDTO
@@ -126,10 +132,32 @@ class FileService:
             or mimetypes.guess_type(original)[0]
             or 'application/octet-stream'
         )[:255]
-        object_key = self.storage.new_object_key(original)
-        size, sha256 = await self.storage.write(
-            object_key, upload, self.settings.max_file_bytes,
+        # A HARD_BLOCK storage quota caps this upload at the remaining bytes, so the
+        # stream is rejected before the excess is ever written.
+        max_bytes = self.settings.max_file_bytes
+        quota = await entitlements.get_quota(
+            db,
+            await entitlements.resolve_plan(db, principal.organization_id),
+            metric=METRIC_STORAGE_BYTE,
         )
+        if (
+            quota is not None
+            and quota.overage_policy == OVERAGE_HARD_BLOCK
+            and quota.limit_value >= 0
+        ):
+            used = await entitlements.current_used(
+                db, principal.organization_id, METRIC_STORAGE_BYTE, quota,
+            )
+            remaining = int(quota.limit_value) - int(used)
+            if remaining <= 0:
+                raise PlatformError(
+                    'QUOTA_EXCEEDED',
+                    f'存储空间已达套餐上限（{int(quota.limit_value)} 字节）',
+                    402,
+                )
+            max_bytes = min(max_bytes, remaining)
+        object_key = self.storage.new_object_key(original)
+        size, sha256 = await self.storage.write(object_key, upload, max_bytes)
         row = StoredFile(
             organization_id=principal.organization_id,
             owner_id=principal.user_id,
@@ -149,6 +177,17 @@ class FileService:
         except BaseException:
             self.storage.delete(object_key)
             raise
+        await metering.record(
+            metric=METRIC_STORAGE_BYTE,
+            quantity=size,
+            organization_id=principal.organization_id,
+            source=SOURCE_FILE,
+            resource_type='file',
+            resource_id=row.id,
+            idempotency_key=f'file:{row.id}:put',
+            db=db,
+            enforce=False,
+        )
         return FileRef(
             id=row.id, object_key=object_key, media_type=media_type, size=size, sha256=sha256,
         )
@@ -220,4 +259,16 @@ class FileService:
         row.updater = principal.user_id
         await db.flush()
         self.storage.delete(row.object_key)
+        # Free the bytes on the ledger; a negative quantity never trips a HARD check.
+        await metering.record(
+            metric=METRIC_STORAGE_BYTE,
+            quantity=-int(row.size),
+            organization_id=principal.organization_id,
+            source=SOURCE_FILE,
+            resource_type='file',
+            resource_id=row.id,
+            idempotency_key=f'file:{row.id}:revoke',
+            db=db,
+            enforce=False,
+        )
         return True

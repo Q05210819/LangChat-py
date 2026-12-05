@@ -225,6 +225,33 @@ class DistributedAdmission:
             for key in keys:
                 await self._renew(key, token)
 
+    @asynccontextmanager
+    async def org_slot(
+        self, *, organization_id: str, scope: str, limit: int,
+    ) -> AsyncIterator[None]:
+        """Hold one organization-scoped lease family, e.g. ``jobs``.
+
+        Jobs do not have a principal dimension, so they use a single key per scope
+        instead of the run admission's principal+organization pair.
+        """
+        if not limit or limit <= 0:
+            yield
+            return
+        key = f'org:{organization_id}:{scope}'
+        token = uuid.uuid4().hex
+        if not await self._try_acquire(key, limit, token):
+            raise PlatformError(
+                'JOBADMISSION_EXCEEDED', '该组织的并发任务数已达上限', 429,
+            )
+        heartbeat = asyncio.create_task(self._heartbeat([key], token))
+        try:
+            yield
+        finally:
+            heartbeat.cancel()
+            with suppress(asyncio.CancelledError):
+                await heartbeat
+            await self._release(key, token)
+
 
 # --- Process-wide store -------------------------------------------------------
 
@@ -244,6 +271,25 @@ def reset_lease_store() -> None:
 
 def lease_store_configured() -> bool:
     return _store is not None
+
+
+@asynccontextmanager
+async def job_admission_slot(
+    *, organization_id: str, limit: int,
+) -> AsyncIterator[None]:
+    """Hold one of the organization's ``job_concurrency`` slots across instances.
+
+    Without a store the dispatcher falls back to its own process-local counter, so a
+    Redis-less deployment still bounds concurrent jobs per organization.
+    """
+    store = _store
+    if store is None or not limit or limit <= 0:
+        yield
+        return
+    async with DistributedAdmission(store).org_slot(
+        organization_id=organization_id, scope='jobs', limit=limit,
+    ):
+        yield
 
 
 @asynccontextmanager
@@ -277,6 +323,7 @@ __all__ = [
     'RedisLeaseStore',
     'admission_slot',
     'configure_lease_store',
+    'job_admission_slot',
     'lease_store_configured',
     'reset_lease_store',
 ]
