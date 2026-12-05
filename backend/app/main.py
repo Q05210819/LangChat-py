@@ -21,6 +21,9 @@ from app.api.errors import (
     install_error_handlers,
     ok,
 )
+from app.tenancy.context import set_context, reset_context
+from app.tenancy.filter import install_tenant_filter
+from app.tenancy.registry import startup_registration
 from app.api.openai import router as openai_router
 from app.auth.departments import ext_router as department_ext_router
 from app.auth.departments import router as departments_router
@@ -186,6 +189,12 @@ def create_app(settings: Settings) -> FastAPI:
         except Exception:
             # The schema may not exist yet (fresh test database); migrations own it.
             logger.warning('stale run interruption skipped: schema not ready')
+
+        # Tenant isolation startup
+        startup_registration()
+        install_tenant_filter()
+        logger.info('Tenant registry and filter installed (shadow mode)')
+
         try:
             yield
         finally:
@@ -196,6 +205,26 @@ def create_app(settings: Settings) -> FastAPI:
     app = FastAPI(title="LangChat Python", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.file_service = FileService(settings, create_storage(settings))
+
+    # Tenant-aware middleware (set/reset tenant context)
+    class TenantContextMiddleware:
+        """Pure ASGI middleware that sets tenant context for the request."""
+        def __init__(self, app):
+            self.app = app
+
+        async def __call__(self, scope, receive, send):
+            if scope["type"] != "http":
+                await self.app(scope, receive, send)
+                return
+
+            # The tenant context will be set later by the authentication dependency.
+            # We only ensure cleanup.
+            try:
+                await self.app(scope, receive, send)
+            finally:
+                reset_context()
+
+    app.add_middleware(TenantContextMiddleware)
     app.add_middleware(RequestTraceMiddleware)
     install_error_handlers(app)
     app.include_router(auth_router)

@@ -31,6 +31,7 @@ from app.auth.schemas import (
     UserInput,
     UserRoleInput,
 )
+from app.tenancy.context import set_context
 
 router = APIRouter(prefix='/api/v1/auth', tags=['identity'])
 
@@ -47,7 +48,11 @@ DB = Annotated[AsyncSession, Depends(transaction, scope='function')]
 
 
 async def current_identity(request: Request, db: DB):
-    return await service.authenticate(db, request.headers.get('Authorization'), request.app.state.settings)
+    identity = await service.authenticate(db, request.headers.get('Authorization'), request.app.state.settings)
+    # Set tenant context for the remainder of the request
+    if identity and identity.principal:
+        set_context(identity.principal.organization_id, identity.principal.account_id)
+    return identity
 
 
 Current = Annotated[service.Identity, Depends(current_identity)]
