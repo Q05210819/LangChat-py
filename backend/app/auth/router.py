@@ -32,6 +32,7 @@ from app.auth.schemas import (
     UserInput,
     UserRoleInput,
 )
+from app.billing import entitlements
 from app.features.resolver import resolve_features
 from app.tenancy.context import set_context
 
@@ -67,6 +68,13 @@ async def current_identity(request: Request):
         identity = await service.authenticate(
             db, request.headers.get('Authorization'), request.app.state.settings,
         )
+        # Per-organization plan RPM, enforced for every authenticated request before the
+        # endpoint's own transaction starts. A plan without a rate passes through.
+        if identity and identity.principal:
+            await entitlements.enforce_rate_limit(
+                db, request.app.state.rate_limiter, identity.principal.organization_id,
+                enabled=request.app.state.settings.rate_limit_enabled,
+            )
     # Set tenant context for the remainder of the request
     if identity and identity.principal:
         set_context(identity.principal.organization_id, identity.principal.account_id or '')
@@ -108,8 +116,14 @@ async def login(body: LoginInput, request: Request, db: LoginDB):
 
 
 @router.get('/me')
-async def me(current: Current):
-    return ok(current.profile)
+async def me(db: DB, current: Current):
+    """Return the caller's profile plus their organization's effective feature map.
+
+    The feature map is resolved through the plan in force (Wave 3 subscriptions), so a
+    plan change is reflected here on the next call without re-login.
+    """
+    features = await resolve_features(db, current.principal.organization_id)
+    return ok({**current.profile.model_dump(), 'features': features})
 
 
 @router.get('/organization-profile')

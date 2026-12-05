@@ -16,12 +16,16 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from contextlib import suppress
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 
 import httpx
 from sqlalchemy import select
 
+from app.api.errors import PlatformError
 from app.auth.entities import now_ms
+from app.billing import entitlements, limiter
+from app.billing.entities import METRIC_JOB_CONCURRENCY, OVERAGE_HARD_BLOCK
 from app.db import Database
 from app.jobs import leases
 from app.jobs.entities import Job
@@ -54,6 +58,9 @@ class JobDispatcher:
         self.registry = registry if registry is not None else JobRegistry()
         self._semaphore = asyncio.Semaphore(settings.job_inline_concurrency)
         self._tasks: set[asyncio.Task] = set()
+        # Per-organization slots for the Redis-less fallback; every access happens on
+        # the one event loop without an intervening await, so no lock is needed.
+        self._org_active: dict[str, int] = {}
 
     async def schedule(self, job_ids: list[str]) -> None:
         if not job_ids:
@@ -107,12 +114,88 @@ class JobDispatcher:
 
     async def run_job(self, job_id: str, worker_id: str = 'inline') -> str | None:
         """Claim and execute one job. Returns the terminal status, or ``None`` if lost."""
+        organization_id = await self._job_organization(job_id)
+        if organization_id is None:
+            return None
+        limit = await self._job_concurrency_limit(organization_id)
+        if not limit:
+            return await self._claim_and_execute(job_id, worker_id)
+        try:
+            async with self._org_slot(organization_id, limit):
+                return await self._claim_and_execute(job_id, worker_id)
+        except PlatformError as exc:
+            if exc.code != 'JOBADMISSION_EXCEEDED':
+                raise
+            # The plan's job_concurrency is full. Leave the job queued rather than
+            # claiming and failing it: a denied admission must not burn an attempt,
+            # and the reconciler retries it once a slot frees up.
+            logger.info(
+                'organization %s has no free job slot; leaving %s queued',
+                organization_id, job_id,
+            )
+            return None
+
+    async def _job_organization(self, job_id: str) -> str | None:
+        """Resolve the job's tenant, refusing a row outside the caller's tenant."""
+        async with self.database.sessions() as db:
+            tenant = tenancy.current()
+            row = (await db.execute(
+                select(Job.organization_id).where(Job.id == job_id)
+            )).first()
+            if row is None:
+                return None
+            if (
+                tenant is not None and not tenant.is_bypass
+                and row.organization_id != tenant.organization_id
+            ):
+                logger.warning('refusing to run job %s outside its tenant', job_id)
+                return None
+            return row.organization_id
+
+    async def _job_concurrency_limit(self, organization_id: str) -> int:
+        """The plan's ``job_concurrency`` HARD limit; ``0`` means unbounded."""
+        async with self.database.sessions() as db:
+            plan = await entitlements.resolve_plan(db, organization_id)
+            quota = await entitlements.get_quota(db, plan, METRIC_JOB_CONCURRENCY)
+        if (
+            quota is None
+            or quota.overage_policy != OVERAGE_HARD_BLOCK
+            or int(quota.limit_value) < 0
+        ):
+            return 0
+        return int(quota.limit_value)
+
+    @asynccontextmanager
+    async def _org_slot(self, organization_id: str, limit: int) -> AsyncIterator[None]:
+        """Hold one organization job slot (distributed when a lease store exists)."""
+        if limiter.lease_store_configured():
+            async with limiter.job_admission_slot(
+                organization_id=organization_id, limit=limit,
+            ):
+                yield
+            return
+        active = self._org_active.get(organization_id, 0)
+        if active >= limit:
+            raise PlatformError(
+                'JOBADMISSION_EXCEEDED', '该组织的并发任务数已达上限', 429,
+            )
+        self._org_active[organization_id] = active + 1
+        try:
+            yield
+        finally:
+            remaining = self._org_active.get(organization_id, 1) - 1
+            if remaining > 0:
+                self._org_active[organization_id] = remaining
+            else:
+                self._org_active.pop(organization_id, None)
+
+    async def _claim_and_execute(self, job_id: str, worker_id: str) -> str | None:
         lease_ms = self.settings.job_lease_seconds * 1000
         async with self.database.sessions.begin() as db:
             tenant = tenancy.current()
             if tenant is not None and not tenant.is_bypass:
-                # Checked before claiming, so a caller in another tenant can neither
-                # run nor disturb this job; the reconciler picks it up as usual.
+                # Re-checked under the claim transaction: the caller in another tenant
+                # can neither run nor disturb this job; the reconciler picks it up.
                 owner = await db.scalar(select(Job.organization_id).where(Job.id == job_id))
                 if owner != tenant.organization_id:
                     logger.warning('refusing to run job %s outside its tenant', job_id)

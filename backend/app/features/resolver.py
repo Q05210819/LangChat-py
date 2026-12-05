@@ -13,6 +13,7 @@ from collections.abc import Iterable, Mapping
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.billing import entitlements
 from app.features.entities import OrganizationFeatureFlag
 
 # Features a fresh deployment exposes unless the plan or operator narrows them.
@@ -87,23 +88,35 @@ class FeatureResolver:
         return self.effective().get(feature_key, False)
 
 
+_UNSET = object()
+
+
 async def resolve_features(
     db: AsyncSession,
     organization_id: str,
     *,
-    plan: Mapping[str, bool] | None = None,
+    plan: Mapping[str, bool] | None | object = _UNSET,
     hard_disabled: Iterable[str] | None = None,
     use_cache: bool = True,
 ) -> dict[str, bool]:
     """Return the effective feature map for ``organization_id``.
 
-    Caching is only safe for the plain (no explicit plan/hard-disable) case that
-    the request path uses; callers passing overrides bypass the cache.
+    When ``plan`` is not supplied the plan in force (Wave 3 subscriptions) is looked up
+    through :func:`app.billing.entitlements.plan_features`, so the two request-path
+    call sites read the tenant's plan without every endpoint doing its own query. The
+    resolved map is cached per organization; a subscription change invalidates it (see
+    ``app.tenancy.provisioning``).
+
+    Caching is only safe for the normal (plan-from-subscription, no hard-disable) path;
+    callers passing an explicit ``plan``/``hard_disabled`` override bypass the cache.
     """
-    cacheable = use_cache and plan is None and hard_disabled is None
+    explicit = plan is not _UNSET
+    cacheable = use_cache and hard_disabled is None and (not explicit or plan is None)
     if cacheable and organization_id in _cache:
         return dict(_cache[organization_id])
 
+    if not explicit:
+        plan = await entitlements.plan_features(db, organization_id)
     flags = list(await db.scalars(select(OrganizationFeatureFlag).where(
         OrganizationFeatureFlag.organization_id == organization_id,
     )))

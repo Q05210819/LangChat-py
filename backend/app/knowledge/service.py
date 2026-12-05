@@ -19,6 +19,8 @@ from app.api.errors import PlatformError
 from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize
 from app.auth.principal import Principal
+from app.billing import entitlements, metering
+from app.billing.entities import METRIC_KNOWLEDGE_BASE, SOURCE_KNOWLEDGE
 from app.files.entities import StoredFile
 from app.files.s3 import S3Storage
 from app.files.storage import LocalStorage
@@ -180,6 +182,9 @@ class KnowledgeService:
     ) -> KnowledgeBase:
         owner_id = _user(principal)
         values = self._validated(body, None)
+        await entitlements.check_available(
+            db, principal.organization_id, METRIC_KNOWLEDGE_BASE, 1,
+        )
         row = KnowledgeBase(
             organization_id=principal.organization_id, owner_id=owner_id,
             creator=principal.subject_id, updater=principal.subject_id,
@@ -188,6 +193,17 @@ class KnowledgeService:
             setattr(row, key, value)
         db.add(row)
         await db.flush()
+        await metering.record(
+            metric=METRIC_KNOWLEDGE_BASE,
+            quantity=1,
+            organization_id=principal.organization_id,
+            source=SOURCE_KNOWLEDGE,
+            resource_type='knowledge',
+            resource_id=row.id,
+            idempotency_key=f'knowledge:{row.id}:create',
+            db=db,
+            enforce=False,
+        )
         return row
 
     async def update(
@@ -214,6 +230,17 @@ class KnowledgeService:
         ))
         await db.delete(row)
         await db.flush()
+        await metering.record(
+            metric=METRIC_KNOWLEDGE_BASE,
+            quantity=-1,
+            organization_id=principal.organization_id,
+            source=SOURCE_KNOWLEDGE,
+            resource_type='knowledge',
+            resource_id=row.id,
+            idempotency_key=f'knowledge:{row.id}:delete',
+            db=db,
+            enforce=False,
+        )
         return True
 
     # -- retrieval configuration -----------------------------------------------------

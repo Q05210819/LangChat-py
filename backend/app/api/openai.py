@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from app.agents.api_keys import AgentApiKeyService, bound_agent_id
 from app.api.errors import PlatformError
+from app.billing import entitlements
 from app.models.types import ModelMessage
 from app.runtime.types import RunEvent, RunInput, RunResult
 
@@ -160,6 +161,15 @@ async def chat_completions(body: ChatCompletionRequest, request: Request):
     principal = await keys.authenticate_agent_key(_bearer(request.headers.get('Authorization')))
     if principal.kind != 'API_KEY':
         raise PlatformError('AUTH_401', '无效的 API Key', 401)
+
+    # API keys are not authenticated through ``current_identity``, so the per-organization
+    # plan RPM is applied here on the short session before a run is admitted.
+    settings = request.app.state.settings
+    async with request.app.state.database.sessions() as db:
+        await entitlements.enforce_rate_limit(
+            db, request.app.state.rate_limiter, principal.organization_id,
+            enabled=settings.rate_limit_enabled,
+        )
 
     # The bound agent is resolved from the authenticated key, never from ``model``.
     run_input = replace(to_run_input(body), agent_id=bound_agent_id(principal))

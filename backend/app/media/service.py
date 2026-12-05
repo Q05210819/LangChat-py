@@ -26,6 +26,8 @@ from app.api.errors import PlatformError
 from app.auth.entities import UserDepartment, now_ms
 from app.auth.policy import ResourceRef, authorize, register_resource
 from app.auth.principal import Principal
+from app.billing import metering
+from app.billing.adapters import instrument_media_adapter
 from app.files.entities import StoredFile
 from app.files.service import FileService, UploadMetadata
 from app.governance.content import ContentSafetyService
@@ -86,10 +88,13 @@ class MediaService:
         self.database = database
         self.files = files
         self.content = content
-        self.adapters: dict[str, MediaAdapter] = dict(adapters or {})
+        self.adapters: dict[str, MediaAdapter] = {}
+        for provider, adapter in (adapters or {}).items():
+            self.register_adapter(provider, adapter)
 
     def register_adapter(self, provider: str, adapter: MediaAdapter) -> None:
-        self.adapters[provider.strip()] = adapter
+        # Wrap at the only registration point so image/OCR/video submissions are metered.
+        self.adapters[provider.strip()] = instrument_media_adapter(adapter)
 
     # ---- guards -------------------------------------------------------------
     @staticmethod
@@ -182,7 +187,8 @@ class MediaService:
             negative_prompt=body.negative_prompt,
         )
         try:
-            result = await adapter.generate_image(request, self._context(principal))
+            with metering.bind_session(db, organization_id=principal.organization_id):
+                result = await adapter.generate_image(request, self._context(principal))
         except MediaError as exc:
             raise PlatformError(exc.code, exc.message, exc.http_status) from exc
         if result.file_id:
@@ -222,10 +228,11 @@ class MediaService:
         if body.prompt:
             await self._content_ok(db, principal, body.prompt)
         try:
-            result = await adapter.recognize_image(OcrRequest(
-                model_id=model, image_bytes=raw, media_type=media_type,
-                prompt=body.prompt,
-            ), self._context(principal))
+            with metering.bind_session(db, organization_id=principal.organization_id):
+                result = await adapter.recognize_image(OcrRequest(
+                    model_id=model, image_bytes=raw, media_type=media_type,
+                    prompt=body.prompt,
+                ), self._context(principal))
         except MediaError as exc:
             raise PlatformError(exc.code, exc.message, exc.http_status) from exc
         if not (result.text and result.text.strip()):

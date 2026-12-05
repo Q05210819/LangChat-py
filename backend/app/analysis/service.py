@@ -30,6 +30,8 @@ from app.analysis.semantic import SemanticModelService, build_field_map
 from app.analysis.structure import ConfiguredTable, parse_structure, schema_prompt
 from app.api.errors import PlatformError
 from app.auth.principal import Principal
+from app.billing import metering
+from app.billing.entities import SOURCE_ANALYSIS
 from app.models.adapters import ModelAdapter
 from app.models.entities import Model
 from app.models.service import ModelService
@@ -236,11 +238,18 @@ class AnalysisService:
         ]
         calls: dict[int, dict[str, str]] = {}
         try:
-            async for chunk in prepared.adapter.stream(ModelRequest(
-                messages=messages, tools=TOOLS, sampling=SamplingParams(),
-            )):
-                if chunk.type == 'TOOL_DELTA' and chunk.tool_call is not None:
-                    self._accumulate(calls, chunk.tool_call)
+            with metering.metering_context(
+                organization_id=prepared.principal.organization_id,
+                run_id=prepared.run_id,
+                principal_id=prepared.principal.subject_id,
+                source=SOURCE_ANALYSIS,
+                scene='ANALYSIS',
+            ):
+                async for chunk in prepared.adapter.stream(ModelRequest(
+                    messages=messages, tools=TOOLS, sampling=SamplingParams(),
+                )):
+                    if chunk.type == 'TOOL_DELTA' and chunk.tool_call is not None:
+                        self._accumulate(calls, chunk.tool_call)
         finally:
             await prepared.client.aclose()
         for call in calls.values():
@@ -309,18 +318,25 @@ class AnalysisService:
             while True:
                 calls: dict[int, dict[str, str]] = {}
                 text_parts: list[str] = []
-                async for chunk in prepared.adapter.stream(ModelRequest(
-                    messages=messages, tools=TOOLS, sampling=SamplingParams(),
-                )):
-                    if chunk.type == 'TEXT' and chunk.text:
-                        text_parts.append(chunk.text)
-                        yield event('message.delta', {'text': chunk.text})
-                    elif chunk.type == 'TOOL_DELTA' and chunk.tool_call is not None:
-                        self._accumulate(calls, chunk.tool_call)
-                    elif chunk.type == 'USAGE' and chunk.usage is not None:
-                        usage = chunk.usage
-                    elif chunk.type == 'FINISH' and chunk.finish_reason:
-                        finish_reason = chunk.finish_reason
+                with metering.metering_context(
+                    organization_id=prepared.principal.organization_id,
+                    run_id=prepared.run_id,
+                    principal_id=prepared.principal.subject_id,
+                    source=SOURCE_ANALYSIS,
+                    scene='ANALYSIS',
+                ):
+                    async for chunk in prepared.adapter.stream(ModelRequest(
+                        messages=messages, tools=TOOLS, sampling=SamplingParams(),
+                    )):
+                        if chunk.type == 'TEXT' and chunk.text:
+                            text_parts.append(chunk.text)
+                            yield event('message.delta', {'text': chunk.text})
+                        elif chunk.type == 'TOOL_DELTA' and chunk.tool_call is not None:
+                            self._accumulate(calls, chunk.tool_call)
+                        elif chunk.type == 'USAGE' and chunk.usage is not None:
+                            usage = chunk.usage
+                        elif chunk.type == 'FINISH' and chunk.finish_reason:
+                            finish_reason = chunk.finish_reason
                 if not calls:
                     break
 

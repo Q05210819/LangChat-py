@@ -27,6 +27,13 @@ from app.auth.credentials import CredentialService
 from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize
 from app.auth.principal import Principal
+from app.billing import entitlements, limiter, metering
+from app.billing.entities import (
+    METRIC_RUN,
+    METRIC_RUN_CONCURRENCY,
+    METRIC_TOKEN,
+    SOURCE_RUNTIME,
+)
 from app.connectors.service import ConnectorService
 from app.db import Database
 from app.governance.alerts import CostAlertService
@@ -68,6 +75,13 @@ class PreparedRun:
     conversation_id: str
     assistant_seq: int
     admission_key: str
+    # Billing admission: the tenant/principal the run belongs to, the concurrency bounds
+    # resolved from the plan at start, and the token estimate to release at finalize.
+    organization_id: str = ''
+    subject_id: str = ''
+    admission_global_limit: int = 0
+    admission_principal_limit: int = 0
+    estimated_tokens: int = 0
 
 
 class RunHandle:
@@ -286,6 +300,41 @@ class RunService:
             # A quota rejection (or a missing price snapshot for a cost cap) refuses the
             # call here rather than overspending later.
             estimated_tokens = sum(estimate_tokens(item.content) for item in messages) + reserved
+
+            # Plan entitlements: refuse a stopped subscription, charge the run count and
+            # hold the token estimate so concurrent admissions cannot both think the
+            # monthly token budget is free. All of this shares the run-creation transaction.
+            await entitlements.status_gate(db, principal.organization_id)
+            plan = await entitlements.resolve_plan(db, principal.organization_id)
+            await entitlements.check_available(
+                db, principal.organization_id, METRIC_RUN, 1, plan=plan,
+            )
+            await entitlements.reserve(
+                db, organization_id=principal.organization_id, metric=METRIC_RUN,
+                quantity=1, idempotency_key=f'run:{run.id}:admit',
+                source=SOURCE_RUNTIME, run_id=run.id,
+                resource_type='run', resource_id=run.id,
+            )
+            await entitlements.check_available(
+                db, principal.organization_id, METRIC_TOKEN, estimated_tokens, plan=plan,
+            )
+            await entitlements.reserve(
+                db, organization_id=principal.organization_id, metric=METRIC_TOKEN,
+                quantity=estimated_tokens,
+                idempotency_key=f'run:{run.id}:token-reserve',
+                source=SOURCE_RUNTIME, run_id=run.id,
+                resource_type='run', resource_id=run.id,
+            )
+            concurrency = await entitlements.get_quota(
+                db, plan, METRIC_RUN_CONCURRENCY,
+            )
+            admission_global_limit = (
+                int(concurrency.limit_value)
+                if concurrency is not None and concurrency.limit_value >= 0
+                else self.settings.global_run_limit
+            )
+
+            # Reserved governance quota stays: it is a separate, operator-defined cap.
             await QuotaService(self.settings, self.database).reserve(
                 db, principal, run_id=run.id,
                 estimated_tokens=estimated_tokens,
@@ -344,6 +393,11 @@ class RunService:
             conversation_id=conversation_id,
             assistant_seq=assistant_seq,
             admission_key=f'{principal.organization_id}:{principal.subject_id}',
+            organization_id=principal.organization_id,
+            subject_id=principal.subject_id,
+            admission_global_limit=admission_global_limit,
+            admission_principal_limit=self.settings.principal_run_limit,
+            estimated_tokens=estimated_tokens,
         )
         return RunHandle(self, run_id, prepared)
 
@@ -354,8 +408,18 @@ class RunService:
     async def execute(self, handle: RunHandle) -> None:
         prepared = handle.prepared
         mcp_run = None
+        if limiter.lease_store_configured():
+            slot = limiter.admission_slot(
+                organization_id=prepared.organization_id,
+                subject_id=prepared.subject_id,
+                global_limit=prepared.admission_global_limit,
+                principal_limit=prepared.admission_principal_limit,
+            )
+        else:
+            # Single process: the in-memory semaphores are the admission bound.
+            slot = self.admission.slot(prepared.admission_key)
         try:
-            async with self.admission.slot(prepared.admission_key):
+            async with slot:
                 context = prepared.context
                 if context.mcp_servers and context.mcp_manager is not None:
                     # Sessions are opened and closed in this task, so a session is never
@@ -368,7 +432,15 @@ class RunService:
                     prepared.context = replace(
                         context, tools=registry, tool_specs=tuple(registry.specs()),
                     )
-                await self._drive(handle, prepared)
+                # Attribute every provider call made by the graph to this run.
+                with metering.metering_context(
+                    organization_id=prepared.organization_id,
+                    run_id=handle.run_id,
+                    principal_id=prepared.subject_id,
+                    source=SOURCE_RUNTIME,
+                    scene='AGENT_CHAT',
+                ):
+                    await self._drive(handle, prepared)
         finally:
             if mcp_run is not None:
                 with suppress(BaseException):
@@ -543,6 +615,19 @@ class RunService:
         try:
             async with self.database.sessions.begin() as governance_db:
                 quotas = QuotaService(self.settings, self.database)
+                # Return the token hold; the adapter already wrote the actual tokens, so
+                # the ledger nets to real usage. A run that never reserved (no plan) is a
+                # silent no-op.
+                await entitlements.release(
+                    governance_db,
+                    organization_id=context.principal.organization_id,
+                    metric=METRIC_TOKEN,
+                    quantity=prepared.estimated_tokens,
+                    reserved_key=f'run:{handle.run_id}:token-reserve',
+                    idempotency_key=f'run:{handle.run_id}:token-reserve-release',
+                    source=SOURCE_RUNTIME, run_id=handle.run_id,
+                    resource_type='run', resource_id=handle.run_id,
+                )
                 if handle.model_called:
                     await quotas.settle(
                         governance_db, run_id=handle.run_id,

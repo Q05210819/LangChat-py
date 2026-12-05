@@ -18,6 +18,7 @@ import app.a2a.entities  # noqa: F401  registers the ORM tables compared below
 import app.agents.entities  # noqa: F401
 import app.analysis.entities  # noqa: F401
 import app.auth.entities  # noqa: F401
+import app.billing.entities  # noqa: F401
 import app.connectors.entities  # noqa: F401
 import app.features.entities  # noqa: F401
 import app.files.entities  # noqa: F401
@@ -39,7 +40,7 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0030_account_not_null'
+HEAD = '0031_billing_entitlements'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
@@ -48,6 +49,7 @@ ORM_MODULES = (
     'app.workflows.entities', 'app.connectors.entities', 'app.a2a.entities',
     'app.memory.entities', 'app.governance.entities', 'app.workspace.entities',
     'app.sandbox.entities', 'app.media.entities', 'app.features.entities',
+    'app.billing.entities',
 )
 
 pytestmark = pytest.mark.skipif(UV is None, reason='uv is required to run the Alembic CLI')
@@ -167,7 +169,9 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'aigc_workspace', 'aigc_workspace_file',
                              'aigc_sandbox_execution', 'aigc_media_task',
                              'email_verification_tokens', 'organization_invitations',
-                             'organization_profiles', 'organization_feature_flags'}
+                             'organization_profiles', 'organization_feature_flags',
+                             'plans', 'plan_quotas', 'subscriptions',
+                             'usage_counters', 'usage_events'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -839,9 +843,120 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'CREATE POLICY "users_tenant_isolation" ON "users"',
         # 0030 tightens the account link
         'ALTER TABLE users ALTER COLUMN account_id SET NOT NULL',
+        # 0031 plans, subscriptions and usage meters
+        'CREATE TABLE plans',
+        'CREATE TABLE plan_quotas',
+        'CREATE TABLE subscriptions',
+        'CREATE TABLE usage_counters',
+        'CREATE TABLE usage_events',
+        'CONSTRAINT uq_plans_code UNIQUE (code)',
+        'CONSTRAINT uq_plan_quotas_plan_id_metric UNIQUE (plan_id, metric)',
+        'CONSTRAINT uq_subscriptions_organization_id UNIQUE (organization_id)',
+        'CONSTRAINT uq_subscriptions_external_ref UNIQUE (external_ref)',
+        'CONSTRAINT uq_usage_counters_org_metric_window '
+        'UNIQUE (organization_id, metric, window_start)',
+        'CONSTRAINT uq_usage_events_idempotency_key UNIQUE (idempotency_key)',
+        'REFERENCES plans (id) ON DELETE CASCADE',
+        'CREATE INDEX ix_subscriptions_organization_id ON subscriptions (organization_id)',
+        'CREATE INDEX ix_subscriptions_status ON subscriptions (status)',
+        'CREATE INDEX ix_usage_counters_organization_id_metric '
+        'ON usage_counters (organization_id, metric)',
+        'CREATE INDEX ix_usage_events_organization_id_metric_create_time '
+        'ON usage_events (organization_id, metric, create_time)',
+        'INSERT INTO plans',
+        'INSERT INTO plan_quotas',
+        'INSERT INTO subscriptions',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout
     output = result.stdout + result.stderr
     for fragment in (placeholder, 'placeholder%pw@x', 'placeholder'):
         assert fragment not in output
+
+
+def test_0031_seeds_plans_quotas_and_subscriptions(tmp_path):
+    """0031 seeds the catalogue, mirrors each quota into the plan, and backfills orgs.
+
+    The ``plans.included_*`` columns are UI mirrors: enforcement reads ``plan_quotas``.
+    This test pins them together, so a seed edit that changes only one side is caught.
+    """
+    database = tmp_path / 'billing.db'
+    url = sqlite_url(database).render_as_string()
+    # Stop before 0031 so we can plant organizations, then let 0031 backfill them.
+    alembic(tmp_path, url, 'upgrade', '0030_account_not_null')
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO organizations (id, name) VALUES ('org_default', 'Default')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO organizations (id, name) VALUES ('org_acme', 'Acme')"
+            )
+    finally:
+        engine.dispose()
+    alembic(tmp_path, url, 'upgrade', 'head')
+
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.connect() as connection:
+            plans = {
+                row[0]: row
+                for row in connection.exec_driver_sql(
+                    'SELECT code, id, included_seats, included_tokens, '
+                    'included_storage_bytes, included_vector_bytes, '
+                    'included_knowledge_bases, rate_limit_rpm, features_json '
+                    'FROM plans'
+                )
+            }
+            quotas = [tuple(row) for row in connection.exec_driver_sql(
+                'SELECT plan_id, metric, limit_value FROM plan_quotas'
+            )]
+            subscriptions = [tuple(row) for row in connection.exec_driver_sql(
+                'SELECT organization_id, plan_id, status FROM subscriptions'
+            )]
+            org_plan = dict(tuple(row) for row in connection.exec_driver_sql(
+                'SELECT id, plan_id FROM organizations'
+            ))
+    finally:
+        engine.dispose()
+
+    assert set(plans) == {'FREE', 'TRIAL', 'PRO', 'ENTERPRISE', 'LEGACY'}
+    # FREE narrows the four gated features; every paid tier is the full set.
+    free_json = plans['FREE'][8]
+    assert '"workflows": false' in free_json and '"knowledge": true' in free_json
+
+    # Only the five metrics backed by a ``plans.included_*`` column are mirrored; ``run``
+    # and ``*_concurrency`` quotas have no display column, so they are not compared here.
+    mirror = {
+        'seat': (2, 'included_seats'),
+        'token': (3, 'included_tokens'),
+        'storage_byte': (4, 'included_storage_bytes'),
+        'vector_byte': (5, 'included_vector_bytes'),
+        'knowledge_base': (6, 'included_knowledge_bases'),
+    }
+    by_plan: dict[str, dict[str, int]] = {}
+    for plan_id, metric, limit_value in quotas:
+        by_plan.setdefault(plan_id, {})[metric] = limit_value
+    # Every plan has eight quota rows except LEGACY, whose seats are unlimited (no row).
+    assert len(by_plan['plan_free']) == 8
+    assert len(by_plan['plan_legacy']) == 7 and 'seat' not in by_plan['plan_legacy']
+    # The UI mirror on each plan equals the machine quota row the enforcer reads.
+    for code, (_code, _pid, seats, tokens, storage, vectors, kb, _rpm, _feat) in plans.items():
+        quota_row = by_plan['plan_' + code.lower()]
+        expected = {
+            'included_seats': seats, 'included_tokens': tokens,
+            'included_storage_bytes': storage, 'included_vector_bytes': vectors,
+            'included_knowledge_bases': kb,
+        }
+        for metric, (_idx, column) in mirror.items():
+            if metric in quota_row:  # LEGACY seat is absent; its mirror stays 0
+                assert expected[column] == quota_row[metric], (code, metric)
+    assert plans['LEGACY'][2] == 0  # no seat row -> included_seats mirror is 0
+
+    # Every pre-existing organization got a subscription and a backfilled plan_id:
+    # the bootstrap tenant is LEGACY, any other tenant FREE.
+    assert ('org_default', 'plan_legacy', 'ACTIVE') in subscriptions
+    assert ('org_acme', 'plan_free', 'ACTIVE') in subscriptions
+    assert org_plan.get('org_default') == 'plan_legacy'
+    assert org_plan.get('org_acme') == 'plan_free'

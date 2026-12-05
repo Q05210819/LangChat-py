@@ -17,6 +17,7 @@ from app.api.errors import PlatformError
 from app.auth.credentials import CredentialService, EncryptedSecret
 from app.auth.entities import Credential
 from app.auth.principal import Principal
+from app.billing.adapters import instrument_adapter
 from app.models.adapters import ModelAdapter, create_adapter
 from app.models.entities import Model
 from app.models.schemas import ModelDTO, ModelInput
@@ -222,7 +223,7 @@ class ModelService:
         self, db: AsyncSession, row: Model, client: httpx.AsyncClient,
     ) -> ModelAdapter:
         secrets = await self.secrets(db, row)
-        return create_adapter(ModelConfig(
+        adapter = create_adapter(ModelConfig(
             provider=row.provider,
             type=row.type,
             model=row.model,
@@ -236,3 +237,14 @@ class ModelService:
             max_tokens=row.max_token,
             config_json=parse_config(row.config_json),
         ), client)
+        # The single metering egress: every adapter handed out is instrumented so no
+        # caller can bypass usage accounting. Prices are snapshotted from the row.
+        return instrument_adapter(
+            adapter,
+            billing_type=row.billing_type,
+            input_price=row.input_price,
+            output_price=row.output_price,
+            times_price=row.times_price,
+            model_id=row.id,
+            model_name=row.name,
+        )

@@ -29,6 +29,9 @@ from app.auth.ratelimit import RateLimiter
 from app.auth.router import router as auth_router
 from app.auth.signup_router import router as signup_router
 from app.auth.turnstile import TurnstileVerifier
+from app.billing.instrumentation_guard import assert_instrumentation
+from app.billing.limiter import RedisLeaseStore, configure_lease_store
+from app.billing.metering import configure_metering, reset_metering
 from app.connectors.router import router as connectors_router
 from app.db import Database
 from app.files.factory import create_storage
@@ -114,6 +117,15 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.mailer = create_mailer(settings)
         app.state.turnstile = TurnstileVerifier(settings)
         app.state.rate_limiter = RateLimiter(redis)
+        # Billing Wave 3: one metering writer and a cross-instance admission store.
+        # The lease store is only installed when Redis answers at startup; without it
+        # the runtime and job dispatcher use their in-process bounds, so an absent or
+        # unreachable Redis never stalls a run on a connection timeout.
+        configure_metering(settings, database)
+        if await check_redis(redis, settings.health_timeout_seconds):
+            configure_lease_store(RedisLeaseStore(redis))
+        else:
+            logger.warning('redis unavailable; distributed admission disabled')
         app.state.run_service = RunService(settings, database)
         app.state.workflow_runs = WorkflowRunService(
             settings, database, app.state.run_service,
@@ -204,10 +216,15 @@ def create_app(settings: Settings) -> FastAPI:
         startup_registration()
         install_tenant_filter()
         logger.info('Tenant registry and filter installed (enforcement mode)')
+        assert_instrumentation()
 
         try:
             yield
         finally:
+            # Do not leave a stale service pointing at a disposed engine for the next
+            # app (tests build several in one process).
+            reset_metering()
+            configure_lease_store(None)
             await app.state.job_dispatcher.drain()
             await redis.aclose()
             await database.close()
