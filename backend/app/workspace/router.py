@@ -51,7 +51,7 @@ async def list_files(
 ):
     svc = service(request)
     rows = await svc.files(db, current.principal, workspace_id, path_prefix)
-    return ok([svc.file_dto(row) for row in rows])
+    return ok([svc.file_dto(row, current.principal.organization_id) for row in rows])
 
 
 @router.post('/workspaces/{workspace_id}/files')
@@ -76,7 +76,7 @@ async def add_file(workspace_id: str, request: Request, db: DB, current: Current
     else:
         body = WorkspaceFileRefInput.model_validate(await request.json())
         row = await svc.add_existing(db, current.principal, workspace_id, body)
-    return ok(svc.file_dto(row))
+    return ok(svc.file_dto(row, current.principal.organization_id))
 
 
 @router.delete('/workspaces/{workspace_id}/files/{file_id}')

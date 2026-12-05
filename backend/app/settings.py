@@ -162,6 +162,46 @@ class Settings(BaseSettings):
     sandbox_output_limit_bytes: int = Field(default=1024 * 1024, gt=0)
     sandbox_max_script_bytes: int = Field(default=256 * 1024, gt=0)
 
+    # SaaS Wave 1-G: self-service signup, invitations and anti-abuse. All switches default
+    # to the safe/offline behaviour a single-node dev deployment needs: no real mail is sent
+    # (LOG backend), Turnstile is dev-permissive only while it is visibly unconfigured, and
+    # seats are unlimited.
+    app_base_url: str = "http://localhost:8000"
+    signup_enabled: bool = True
+    slug_min_length: int = Field(default=3, ge=1, le=80)
+    slug_max_length: int = Field(default=40, ge=1, le=80)
+    seats_per_organization: int = Field(default=0, ge=0)  # 0 = unlimited
+    # Cloudflare Turnstile server-side verification. Empty secret => dev-permissive mode.
+    turnstile_secret: SecretStr | None = None
+    turnstile_verify_url: str = (
+        "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+    )
+    turnstile_timeout_seconds: float = Field(default=5, gt=0, le=30)
+    # Outbound mail. LOG never touches the network; SMTP refuses to drop mail silently.
+    mail_backend: Literal['LOG', 'SMTP'] = 'LOG'
+    mail_from: str = "no-reply@langchat.local"
+    smtp_host: str = ''
+    smtp_port: int = Field(default=587, gt=0, le=65535)
+    smtp_username: str = ''
+    smtp_password: SecretStr | None = None
+    smtp_use_tls: bool = True
+    email_verification_ttl_seconds: int = Field(default=86400, gt=0)
+    invitation_ttl_seconds: int = Field(default=7 * 86400, gt=0)
+    # One-time free trial per account; the (account_id, plan_code) unique constraint is the
+    # hard backstop that makes a second grant impossible even under a race.
+    trial_enabled: bool = True
+    trial_plan_code: str = "TRIAL"
+    trial_days: int = Field(default=14, ge=0, le=365)
+    # Redis-backed fixed-window rate limiting and login lockout.
+    rate_limit_enabled: bool = True
+    signup_rate_limit: int = Field(default=10, gt=0)
+    signup_rate_window_seconds: int = Field(default=3600, gt=0)
+    login_rate_limit: int = Field(default=20, gt=0)
+    login_rate_window_seconds: int = Field(default=300, gt=0)
+    login_max_failed_attempts: int = Field(default=5, gt=0)
+    login_lockout_seconds: int = Field(default=900, gt=0)
+    disposable_email_domains: tuple[str, ...] = ()
+
     # M6 WS4 media generation. Disabled by default with no provider (owner decision 4): the
     # routes return an explicit MEDIA_PROVIDER_UNAVAILABLE/503 instead of fabricating output.
     # Enabling requires a deployment to register a MediaAdapter for the selected provider.

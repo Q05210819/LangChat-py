@@ -208,6 +208,7 @@ class PromptService:
             PromptTemplateRevision.template_id == row.id,
         ))
         revision = PromptTemplateRevision(
+            organization_id=row.organization_id,
             id=uuid4().hex, template_id=row.id, revision_no=(last or 0) + 1,
             schema_version=1, content=content,
             variables_json=json.dumps(variables, ensure_ascii=False),

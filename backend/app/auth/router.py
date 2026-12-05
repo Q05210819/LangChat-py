@@ -8,7 +8,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import PlatformError, ok
 from app.auth import service
-from app.auth.entities import Menu, Role, RoleMenu, Session, User, UserRole, now_ms
+from app.auth.entities import (
+    Menu,
+    Role,
+    RoleMenu,
+    Session,
+    User,
+    UserOrganization,
+    UserRole,
+    now_ms,
+)
 from app.auth.menus import access_routes, menu_tree
 from app.auth.policy import require_permission
 from app.auth.schemas import (
@@ -22,6 +31,7 @@ from app.auth.schemas import (
     UserInput,
     UserRoleInput,
 )
+from app.tenancy.context import set_context
 
 router = APIRouter(prefix='/api/v1/auth', tags=['identity'])
 
@@ -37,18 +47,56 @@ async def transaction(request: Request):
 DB = Annotated[AsyncSession, Depends(transaction, scope='function')]
 
 
+async def plain_session(request: Request):
+    # Login needs to persist the failed-attempt counter before raising, so it manages its
+    # own commit/rollback on a session that is not wrapped in ``sessions.begin()``.
+    async with request.app.state.database.sessions() as db:
+        yield db
+
+
+LoginDB = Annotated[AsyncSession, Depends(plain_session)]
+
+
 async def current_identity(request: Request, db: DB):
-    return await service.authenticate(db, request.headers.get('Authorization'), request.app.state.settings)
+    identity = await service.authenticate(db, request.headers.get('Authorization'), request.app.state.settings)
+    # Set tenant context for the remainder of the request
+    if identity and identity.principal:
+        set_context(identity.principal.organization_id, identity.principal.account_id or '')
+    return identity
 
 
 Current = Annotated[service.Identity, Depends(current_identity)]
 
 
+def _login_rate_key(username: str) -> str:
+    # Usernames may contain arbitrary characters; a bounded, case-folded form keeps
+    # the Redis key stable and short without changing the login lookup itself.
+    return username.strip().lower()[:100]
+
+
 @router.post('/login')
-async def login(body: LoginInput, request: Request, db: DB):
-    return ok(await service.login(
-        db, request.app.state.settings, body.username, body.password.get_secret_value(),
-    ))
+async def login(body: LoginInput, request: Request, db: LoginDB):
+    settings = request.app.state.settings
+    client_ip = request.client.host if request.client else 'unknown'
+    # Rate limiting runs before the database is touched and before the failed-attempt
+    # counter: being throttled must not look like a bad password.
+    limited = await request.app.state.rate_limiter.hit(
+        f'login:ip:{client_ip}:user:{_login_rate_key(body.username)}',
+        settings.login_rate_limit, settings.login_rate_window_seconds,
+        enabled=settings.rate_limit_enabled,
+    )
+    if not limited:
+        raise PlatformError('AUTH_RATE_LIMITED', '登录尝试过于频繁，请稍后再试', 429)
+    try:
+        result = await service.login(
+            db, request.app.state.settings, body.username,
+            body.password.get_secret_value(), body.organization_slug,
+        )
+        await db.commit()
+        return ok(result)
+    except Exception:
+        await db.rollback()
+        raise
 
 
 @router.get('/me')
@@ -120,10 +168,10 @@ async def apply_values(db: AsyncSession, current: service.Identity, entity, body
         plaintext = password.get_secret_value() if password else None
         if creating and not plaintext:
             bad('新建用户必须提供密码')
-        if not creating and entity.id == 'user_admin':
-            if values.get('status', 1) != 1 or values.get('username', entity.username) != entity.username:
-                bad('不能禁用或重命名引导管理员')
+        # user_admin special-casing removed: ADMIN role is per‑organization.
         if plaintext:
+            # users.password_hash stays a mirror until 0028; the account hash is
+            # written after the row is complete (see below).
             entity.password_hash = await asyncio.to_thread(service.hash_password, plaintext)
             if not creating:
                 await db.execute(update(Session).where(Session.user_id == entity.id).values(revoked_at=now_ms()))
@@ -142,6 +190,12 @@ async def apply_values(db: AsyncSession, current: service.Identity, entity, body
         setattr(entity, key, value)
     entity.updater = current.principal.subject_id
     await db.flush()
+    if isinstance(entity, User) and plaintext:
+        # Provision after the flush: ensure_account_for_user flushes itself and
+        # needs the user's id/email, so a half-filled new row must not reach it.
+        account = await service.ensure_account_for_user(db, entity)
+        account.password_hash = entity.password_hash
+        await db.flush()
 
 
 def register_crud(path: str, model, input_type, dto_type, permission: str):
@@ -177,12 +231,18 @@ def register_crud(path: str, model, input_type, dto_type, permission: str):
     async def remove(entity_id: str, db: DB, current: Current):
         require_permission(current.principal, permission)
         entity = await scoped(db, current, model, entity_id)
-        if (model is Role and entity.builtin) or (model is User and entity.id == 'user_admin'):
-            bad('内置角色或引导管理员不可删除')
+        if (model is Role and entity.builtin) or (model is User and entity.id == 'user_admin' and entity.organization_id == current.principal.organization_id):
+            bad('内置角色或本组织的引导管理员不可删除')
         if model is Menu:
             if await db.scalar(select(Menu.id).where(Menu.parent_id == entity.id).limit(1)):
                 bad('请先删除子菜单')
             await db.execute(delete(RoleMenu).where(RoleMenu.menu_id == entity.id))
+        if model is User:
+            # Login provisions the account membership; drop it with its user so the
+            # foreign key (no ON DELETE CASCADE in 0022) does not block deletion.
+            await db.execute(delete(UserOrganization).where(
+                UserOrganization.user_id == entity.id,
+            ))
         await db.delete(entity)
         await db.flush()
         return ok(True)
@@ -217,12 +277,19 @@ async def change_user_role(body: UserRoleInput, db: DB, current: Current, *, rem
     await scoped(db, current, Role, body.role_id)
     relation = await db.get(UserRole, (body.user_id, body.role_id))
     if remove:
+        # Prevent removing the ADMIN role from the bootstrap admin of the current org.
         if body.user_id == 'user_admin' and body.role_id == 'role_admin':
-            bad('不可撤销引导管理员的内置角色')
+            # Verify the user belongs to the current organization
+            user = await scoped(db, current, User, body.user_id)
+            if user.organization_id == current.principal.organization_id:
+                bad('不可撤销本组织引导管理员的内置角色')
         if relation:
             await db.delete(relation)
     elif relation is None:
-        db.add(UserRole(user_id=body.user_id, role_id=body.role_id))
+        db.add(UserRole(
+            organization_id=current.principal.organization_id,
+            user_id=body.user_id, role_id=body.role_id,
+        ))
     await db.flush()
     return ok(True)
 
@@ -252,13 +319,17 @@ async def change_role_menu(body: RoleMenuInput, db: DB, current: Current, *, rem
     require_permission(current.principal, 'langchat:role:list')
     role = await scoped(db, current, Role, body.role_id)
     await scoped(db, current, Menu, body.menu_id)
-    if role.id == 'role_admin':
-        bad('内置管理员的全部权限不可编辑')
+    # Only prevent editing the built‑in ADMIN role of the current organization.
+    if role.id == 'role_admin' and role.organization_id == current.principal.organization_id:
+        bad('本组织内置管理员的全部权限不可编辑')
     relation = await db.get(RoleMenu, (body.role_id, body.menu_id))
     if remove and relation:
         await db.delete(relation)
     elif not remove and relation is None:
-        db.add(RoleMenu(role_id=body.role_id, menu_id=body.menu_id))
+        db.add(RoleMenu(
+            organization_id=role.organization_id,
+            role_id=body.role_id, menu_id=body.menu_id,
+        ))
     await db.flush()
     return ok(True)
 

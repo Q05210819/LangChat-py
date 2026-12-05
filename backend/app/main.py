@@ -24,7 +24,10 @@ from app.api.errors import (
 from app.api.openai import router as openai_router
 from app.auth.departments import ext_router as department_ext_router
 from app.auth.departments import router as departments_router
+from app.auth.ratelimit import RateLimiter
 from app.auth.router import router as auth_router
+from app.auth.signup_router import router as signup_router
+from app.auth.turnstile import TurnstileVerifier
 from app.connectors.router import router as connectors_router
 from app.db import Database
 from app.files.factory import create_storage
@@ -40,6 +43,7 @@ from app.knowledge.indexing import IndexJobHandler
 from app.knowledge.reparse import REPARSE_JOB_KIND, ReparseJobHandler
 from app.knowledge.router import aigc_router as knowledge_aigc_router
 from app.knowledge.router import core_router as knowledge_core_router
+from app.mailer import create_mailer
 from app.mcp.router import router as mcp_router
 from app.mcp.service import McpService
 from app.media.router import router as media_router
@@ -63,6 +67,9 @@ from app.sandbox.service import (
 )
 from app.settings import Settings
 from app.skills.router import router as skills_router
+from app.tenancy.context import reset_context
+from app.tenancy.filter import install_tenant_filter
+from app.tenancy.registry import startup_registration
 from app.workflows.execution import JOB_KIND as RUN_JOB_KIND
 from app.workflows.execution import RunExecuteHandler, WorkflowRunService
 from app.workflows.router import router as workflows_router
@@ -101,6 +108,11 @@ def create_app(settings: Settings) -> FastAPI:
         )
         app.state.database = database
         app.state.redis = redis
+        # Self-service signup dependencies are injectable so tests can substitute a
+        # FakeRedis / ``httpx.MockTransport`` / inspect ``LogMailer.outbox``.
+        app.state.mailer = create_mailer(settings)
+        app.state.turnstile = TurnstileVerifier(settings)
+        app.state.rate_limiter = RateLimiter(redis)
         app.state.run_service = RunService(settings, database)
         app.state.workflow_runs = WorkflowRunService(
             settings, database, app.state.run_service,
@@ -186,6 +198,12 @@ def create_app(settings: Settings) -> FastAPI:
         except Exception:
             # The schema may not exist yet (fresh test database); migrations own it.
             logger.warning('stale run interruption skipped: schema not ready')
+
+        # Tenant isolation startup
+        startup_registration()
+        install_tenant_filter()
+        logger.info('Tenant registry and filter installed (shadow mode)')
+
         try:
             yield
         finally:
@@ -196,9 +214,30 @@ def create_app(settings: Settings) -> FastAPI:
     app = FastAPI(title="LangChat Python", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.file_service = FileService(settings, create_storage(settings))
+
+    # Tenant-aware middleware (set/reset tenant context)
+    class TenantContextMiddleware:
+        """Pure ASGI middleware that sets tenant context for the request."""
+        def __init__(self, app):
+            self.app = app
+
+        async def __call__(self, scope, receive, send):
+            if scope["type"] != "http":
+                await self.app(scope, receive, send)
+                return
+
+            # The tenant context will be set later by the authentication dependency.
+            # We only ensure cleanup.
+            try:
+                await self.app(scope, receive, send)
+            finally:
+                reset_context()
+
+    app.add_middleware(TenantContextMiddleware)
     app.add_middleware(RequestTraceMiddleware)
     install_error_handlers(app)
     app.include_router(auth_router)
+    app.include_router(signup_router)
     app.include_router(department_ext_router)
     app.include_router(departments_router)
     app.include_router(files_router)

@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.engine import URL
+from sqlalchemy.exc import IntegrityError
 
 import app.a2a.entities  # noqa: F401  registers the ORM tables compared below
 import app.agents.entities  # noqa: F401
@@ -37,7 +38,7 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0022_accounts_membership'
+HEAD = '0026_signup_invitations'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
@@ -163,7 +164,8 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'aigc_query_execution', 'aigc_datasource_scope_rule',
                              'aigc_business_connector',
                              'aigc_workspace', 'aigc_workspace_file',
-                             'aigc_sandbox_execution', 'aigc_media_task'}
+                             'aigc_sandbox_execution', 'aigc_media_task',
+                             'email_verification_tokens', 'organization_invitations'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -216,16 +218,27 @@ def test_0022_backfills_accounts_memberships_and_slugs(tmp_path):
     engine = create_engine(sqlite_url(database, 'sqlite'))
     try:
         with engine.begin() as connection:
+            # Three organizations, one of which (org-2) will have two users.
             connection.exec_driver_sql(
                 "INSERT INTO organizations (id, name) VALUES "
-                "('org_default', 'Default Org'), ('org-2', 'Second Org')"
+                "('org_default', 'Default Org'), "
+                "('org-2', 'Second Org'), "
+                "('org-3', 'Third Org')"
             )
+            # Users:
+            # - u-alice in org_default with email Alice@Example.com
+            # - u-bob in org-2 with no email → placeholder
+            # - u-carol in org-2 with email identical to alice but different case (aliCe@example.com)
+            #   → duplicate email detection, should get placeholder
+            # - u-dave in org-3 with normal email dave@example.com
             connection.exec_driver_sql(
                 "INSERT INTO users (id, organization_id, username, password_hash, email, "
                 "status, create_time, update_time) VALUES "
                 "('u-alice', 'org_default', 'alice', 'hash-alice', 'Alice@Example.com', 1, "
                 "111, 111), "
-                "('u-bob', 'org-2', 'bob', 'hash-bob', NULL, 1, 222, 222)"
+                "('u-bob', 'org-2', 'bob', 'hash-bob', NULL, 1, 222, 222), "
+                "('u-carol', 'org-2', 'carol', 'hash-carol', 'aliCe@example.com', 1, 333, 333), "
+                "('u-dave', 'org-3', 'dave', 'hash-dave', 'dave@example.com', 1, 444, 444)"
             )
     finally:
         engine.dispose()
@@ -256,31 +269,352 @@ def test_0022_backfills_accounts_memberships_and_slugs(tmp_path):
     finally:
         engine.dispose()
 
-    # Every user got exactly one account, with lowercased email or a unique placeholder.
-    assert len(accounts) == 2
+    # Every user got exactly one account.
+    assert len(accounts) == 4
+    # alice@example.com (lowercased)
     assert accounts[0][1] == 'alice@example.com'
     assert accounts[0][2] == 'hash-alice'
-    assert accounts[1][1] == 'u-bob@org_default.invalid'
-    assert accounts[1][2] == 'hash-bob'
+    # dave@example.com
+    assert accounts[1][1] == 'dave@example.com'
+    assert accounts[1][2] == 'hash-dave'
+    # u-bob@org_default.invalid (no email)
+    assert accounts[2][1] == 'u-bob@org_default.invalid'
+    assert accounts[2][2] == 'hash-bob'
+    # u-carol@org_default.invalid (duplicate email after lowercasing)
+    assert accounts[3][1] == 'u-carol@org_default.invalid'
+    assert accounts[3][2] == 'hash-carol'
 
     # users.account_id points at those accounts.
-    assert [row[0] for row in user_links] == ['u-alice', 'u-bob']
-    assert user_links[0][1] and user_links[1][1]
-    assert user_links[0][1] != user_links[1][1]
+    assert [row[0] for row in user_links] == ['u-alice', 'u-bob', 'u-carol', 'u-dave']
+    assert all(row[1] is not None for row in user_links)
+    # All account IDs must be distinct
+    account_ids = [row[1] for row in user_links]
+    assert len(set(account_ids)) == 4
+    # Emails match
     assert user_links[0][2] == 'alice@example.com'
     assert user_links[1][2] == 'u-bob@org_default.invalid'
+    assert user_links[2][2] == 'u-carol@org_default.invalid'
+    assert user_links[3][2] == 'dave@example.com'
 
-    # Active default membership rows, one per user, in the user's own organization.
-    assert [(row[1], row[3], row[4]) for row in memberships] == [
-        ('org_default', 'ACTIVE', 1), ('org-2', 'ACTIVE', 1),
-    ]
-    assert [row[0] for row in memberships] == [row[1] for row in user_links]
+    # Active default membership rows, one per user.
+    # Verify membership ties the correct account_id to the correct user_id and organization.
+    membership_by_user = {row[2]: row for row in memberships}
+    assert len(membership_by_user) == 4
+    # alice → org_default
+    assert membership_by_user['u-alice'][0] == user_links[0][1]
+    assert membership_by_user['u-alice'][1] == 'org_default'
+    assert membership_by_user['u-alice'][3] == 'ACTIVE'
+    assert membership_by_user['u-alice'][4] == 1  # is_default
+    # bob → org-2
+    assert membership_by_user['u-bob'][0] == user_links[1][1]
+    assert membership_by_user['u-bob'][1] == 'org-2'
+    assert membership_by_user['u-bob'][3] == 'ACTIVE'
+    assert membership_by_user['u-bob'][4] == 1
+    # carol → also org-2 (two users in same org)
+    assert membership_by_user['u-carol'][0] == user_links[2][1]
+    assert membership_by_user['u-carol'][1] == 'org-2'
+    assert membership_by_user['u-carol'][3] == 'ACTIVE'
+    assert membership_by_user['u-carol'][4] == 1
+    # dave → org-3
+    assert membership_by_user['u-dave'][0] == user_links[3][1]
+    assert membership_by_user['u-dave'][1] == 'org-3'
+    assert membership_by_user['u-dave'][3] == 'ACTIVE'
+    assert membership_by_user['u-dave'][4] == 1
+    # Two different account_ids for the same org-2 (bob and carol)
+    assert membership_by_user['u-bob'][0] != membership_by_user['u-carol'][0]
 
     # Slugs are unique: the legacy org keeps 'default', the rest derive from their id.
-    assert slugs == {'org_default': 'default', 'org-2': 'org-org-2'}
+    assert slugs == {
+        'org_default': 'default',
+        'org-2': 'org-org-2',
+        'org-3': 'org-org-3',
+    }
 
     # NOT NULL organization columns fall back to their server defaults.
     assert org_defaults == [('ACTIVE', 'default', '{}')]
+
+
+def test_0024_adds_nullable_org_columns_and_indexes(tmp_path):
+    database = tmp_path / 'child-org.db'
+    url = sqlite_url(database).render_as_string()
+
+    alembic(tmp_path, url, 'upgrade', '0024_child_org_columns')
+
+    expected = {
+        'aigc_agent_revision': ('ix_aigc_agent_revision_organization_id_agent_id', 'agent_id'),
+        'aigc_datasource_scope_rule': (
+            'ix_aigc_datasource_scope_rule_organization_id_datasource_id', 'datasource_id'),
+        'aigc_query_execution': (
+            'ix_aigc_query_execution_organization_id_query_review_id', 'query_review_id'),
+        'aigc_semantic_model_revision': (
+            'ix_aigc_semantic_model_revision_org_semantic_model_id',
+            'semantic_model_id'),
+        'user_roles': ('ix_user_roles_organization_id_user_id', 'user_id'),
+        'role_menus': ('ix_role_menus_organization_id_role_id', 'role_id'),
+        'user_departments': ('ix_user_departments_organization_id_user_id', 'user_id'),
+        'aigc_openapi_operation': (
+            'ix_aigc_openapi_operation_organization_id_connector_id', 'connector_id'),
+        'aigc_cost_alert_event': (
+            'ix_aigc_cost_alert_event_organization_id_alert_id', 'alert_id'),
+        'aigc_quota_reservation': (
+            'ix_aigc_quota_reservation_organization_id_quota_id', 'quota_id'),
+        'aigc_segment_search': (
+            'ix_aigc_segment_search_organization_id_document_id', 'document_id'),
+        'aigc_segment_vector': (
+            'ix_aigc_segment_vector_organization_id_generation_id', 'generation_id'),
+        'aigc_prompt_template_revision': (
+            'ix_aigc_prompt_template_revision_organization_id_template_id', 'template_id'),
+        'aigc_run_checkpoint_ref': (
+            'ix_aigc_run_checkpoint_ref_organization_id', None),
+        'aigc_skill_version': (
+            'ix_aigc_skill_version_organization_id_skill_id', 'skill_id'),
+        'aigc_workflow_revision': (
+            'ix_aigc_workflow_revision_organization_id_workflow_id', 'workflow_id'),
+        'aigc_workflow_template_revision': (
+            'ix_aigc_workflow_template_revision_organization_id_template_id', 'template_id'),
+        'aigc_workspace_file': (
+            'ix_aigc_workspace_file_organization_id_workspace_id', 'workspace_id'),
+    }
+
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        inspector = inspect(engine)
+        for table, (index_name, filter_column) in expected.items():
+            columns = {column['name']: column for column in inspector.get_columns(table)}
+            assert columns['organization_id']['nullable'] is True
+            foreign = [
+                fk for fk in inspector.get_foreign_keys(table)
+                if fk['constrained_columns'] == ['organization_id']
+            ]
+            assert foreign and foreign[0]['referred_table'] == 'organizations'
+            indexes = {ix['name']: tuple(ix['column_names'])
+                       for ix in inspector.get_indexes(table)}
+            wanted = ('organization_id', filter_column) if filter_column else ('organization_id',)
+            assert indexes[index_name] == wanted
+    finally:
+        engine.dispose()
+
+    # The column is intentionally nullable until 0025 has backfilled the values.
+    alembic(tmp_path, url, 'downgrade', '0023_sessions_tenant_binding')
+    alembic(tmp_path, url, 'upgrade', '0024_child_org_columns')
+
+
+def test_0025_backfills_child_org_ids_and_enforces_not_null(tmp_path):
+    database = tmp_path / 'child-org-backfill.db'
+    url = sqlite_url(database).render_as_string()
+
+    alembic(tmp_path, url, 'upgrade', '0024_child_org_columns')
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO organizations (id, name) VALUES ('org-x', 'Org X')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO users (organization_id, username, password_hash, status, "
+                "id, create_time, update_time) VALUES "
+                "('org-x', 'u1', 'h', 1, 'u1', 0, 0)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO roles (organization_id, name, code, builtin, id, "
+                "create_time, update_time) VALUES ('org-x', 'Role 1', 'R1', 0, 'r1', 0, 0)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO aigc_prompt_template (organization_id, owner_id, name, "
+                "visibility, status, id, create_time, update_time) VALUES "
+                "('org-x', 'u1', 'PT', 'PRIVATE', 'PUBLISHED', 'pt1', 0, 0)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO aigc_workflow (organization_id, owner_id, name, status, "
+                "visibility, id, create_time, update_time) VALUES "
+                "('org-x', 'u1', 'WF', 'DRAFT', 'PRIVATE', 'wf1', 0, 0)"
+            )
+            # Child rows created before 0025 carry no organization_id yet.
+            connection.exec_driver_sql(
+                "INSERT INTO user_roles (user_id, role_id) VALUES ('u1', 'r1')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO aigc_prompt_template_revision ("
+                "id, template_id, revision_no, schema_version, content, variables_json, "
+                "create_time) VALUES ('ptr1', 'pt1', 1, 1, 'hello', '[]', 0)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO aigc_workflow_revision ("
+                "id, workflow_id, revision_no, schema_version, definition_json, "
+                "create_time) VALUES ('wfr1', 'wf1', 1, 1, '{}', 0)"
+            )
+    finally:
+        engine.dispose()
+
+    alembic(tmp_path, url, 'upgrade', 'head')
+
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.connect() as connection:
+            for table in (
+                'user_roles', 'aigc_prompt_template_revision', 'aigc_workflow_revision',
+            ):
+                values = [row[0] for row in connection.exec_driver_sql(
+                    f'SELECT organization_id FROM {table}'
+                )]
+                assert values == ['org-x'], table
+        # NOT NULL is now enforced for every child table.
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "INSERT INTO aigc_prompt_template_revision ("
+                    "id, template_id, revision_no, schema_version, content, "
+                    "variables_json, create_time, organization_id) VALUES "
+                    "('ptr2', 'pt1', 2, 1, 'x', '[]', 0, NULL)"
+                )
+    finally:
+        engine.dispose()
+
+    inspector = inspect(create_engine(sqlite_url(database, 'sqlite')))
+    try:
+        for table in ('user_roles', 'aigc_agent_revision'):
+            columns = {column['name']: column for column in inspector.get_columns(table)}
+            assert columns['organization_id']['nullable'] is False
+    finally:
+        inspector.bind.dispose()
+
+    # Round-trip: downgrade restores the nullable column, re-upgrade re-enforces NOT NULL.
+    alembic(tmp_path, url, 'downgrade', '0024_child_org_columns')
+    alembic(tmp_path, url, 'upgrade', 'head')
+
+
+def test_0026_creates_signup_tables_and_unique_slug(tmp_path):
+    database = tmp_path / 'signup-invitations.db'
+    url = sqlite_url(database).render_as_string()
+
+    alembic(tmp_path, url, 'upgrade', '0025_child_org_backfill')
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO organizations (id, name, slug) VALUES "
+                "('org-a', 'Org A', 'taken'), ('org-b', 'Org B', NULL)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO accounts (id, email, password_hash) VALUES "
+                "('acc-a', 'a@example.com', 'h')"
+            )
+    finally:
+        engine.dispose()
+
+    alembic(tmp_path, url, 'upgrade', 'head')
+
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        # Slugs are the public tenant handle, so a duplicate must be rejected.
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "INSERT INTO organizations (id, name, slug) VALUES "
+                    "('org-c', 'Org C', 'taken')"
+                )
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO email_verification_tokens (id, account_id, email, "
+                "token_hash, expires_at, create_time, update_time) VALUES "
+                "('evt-1', 'acc-a', 'a@example.com', 'hash-1', 9999999999999, 0, 0)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO organization_invitations (id, organization_id, email, "
+                "role_code, token_hash, expires_at, create_time, update_time) VALUES "
+                "('inv-1', 'org-a', 'b@example.com', 'USER', 'hash-2', 9999999999999, 0, 0)"
+            )
+        # A token hash identifies exactly one live link.
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "INSERT INTO email_verification_tokens (id, account_id, email, "
+                    "token_hash, expires_at, create_time, update_time) VALUES "
+                    "('evt-2', 'acc-a', 'a@example.com', 'hash-1', 9999999999999, 0, 0)"
+                )
+    finally:
+        engine.dispose()
+
+    # Round-trip: both tables and the unique slug index are recreated cleanly.
+    alembic(tmp_path, url, 'downgrade', '0025_child_org_backfill')
+    alembic(tmp_path, url, 'upgrade', 'head')
+
+
+def test_0023_binds_sessions_to_tenant_and_backfills_accounts(tmp_path):
+    database = tmp_path / 'sessions.db'
+    url = sqlite_url(database).render_as_string()
+
+    alembic(tmp_path, url, 'upgrade', '0022_accounts_membership')
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO organizations (id, name) VALUES "
+                "('org-a', 'Org A'), ('org-b', 'Org B')"
+            )
+            # u-linked already owns an account; u-orphan has none (e.g. created after 0022).
+            connection.exec_driver_sql(
+                "INSERT INTO accounts (id, email, password_hash) VALUES "
+                "('acc-linked', 'linked@example.com', 'hash-linked')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO users (id, organization_id, username, password_hash, email, "
+                "status, create_time, update_time, account_id) VALUES "
+                "('u-linked', 'org-a', 'linked', 'hash-linked', 'linkED@example.com', 1, "
+                "111, 111, 'acc-linked'), "
+                "('u-orphan', 'org-b', 'orphan', 'hash-orphan', 'orphan@example.com', 1, "
+                "222, 222, NULL)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO sessions (id, token_hash, user_id, expires_at) VALUES "
+                "('s-linked', 'tok-1', 'u-linked', 9999999999999), "
+                "('s-orphan-1', 'tok-2', 'u-orphan', 9999999999999), "
+                "('s-orphan-2', 'tok-3', 'u-orphan', 8888888888888)"
+            )
+    finally:
+        engine.dispose()
+
+    alembic(tmp_path, url, 'upgrade', 'head')
+
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.connect() as connection:
+            sessions = [tuple(row) for row in connection.exec_driver_sql(
+                'SELECT sessions.id, sessions.account_id, sessions.organization_id, '
+                'sessions.auth_method, users.account_id, users.organization_id '
+                'FROM sessions JOIN users ON users.id = sessions.user_id '
+                'ORDER BY sessions.id'
+            )]
+            orphan = [tuple(row) for row in connection.exec_driver_sql(
+                "SELECT users.account_id, accounts.email, user_organizations.organization_id, "
+                "user_organizations.status FROM users "
+                "JOIN accounts ON accounts.id = users.account_id "
+                "JOIN user_organizations ON user_organizations.user_id = users.id "
+                "WHERE users.id = 'u-orphan'"
+            )]
+        # NOT NULL is enforced once the backfill has run.
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "INSERT INTO sessions (id, token_hash, user_id, expires_at, "
+                    "account_id, organization_id) VALUES "
+                    "('s-null', 'tok-null', 'u-orphan', 1, NULL, 'org-b')"
+                )
+    finally:
+        engine.dispose()
+
+    # The user that already had an account keeps it; the orphan session inherits the
+    # account created for its user and the user's organization.
+    assert sessions == [
+        ('s-linked', 'acc-linked', 'org-a', 'LOCAL', 'acc-linked', 'org-a'),
+        ('s-orphan-1', orphan[0][0], 'org-b', 'LOCAL', orphan[0][0], 'org-b'),
+        ('s-orphan-2', orphan[0][0], 'org-b', 'LOCAL', orphan[0][0], 'org-b'),
+    ]
+    # The account-less user got an account and an active membership in its organization.
+    assert len(orphan) == 1
+    assert orphan[0][1] == 'orphan@example.com'
+    assert orphan[0][2] == 'org-b'
+    assert orphan[0][3] == 'ACTIVE'
 
 
 def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_path):
@@ -445,6 +779,49 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'CREATE INDEX ix_aigc_media_task_owner_status '
         'ON aigc_media_task (owner_id, status)',
         'CREATE INDEX ix_aigc_media_task_job_id ON aigc_media_task (job_id)',
+        # 0022 accounts and organization membership DDL
+        'CREATE TABLE accounts',
+        'CREATE TABLE user_organizations',
+        'CREATE TABLE account_trial_grants',
+        'CONSTRAINT accounts_pkey PRIMARY KEY (id)',
+        'UNIQUE (email)',
+        'password_hash TEXT NOT NULL',
+        'CONSTRAINT user_organizations_pkey PRIMARY KEY (id)',
+        'CONSTRAINT account_trial_grants_pkey PRIMARY KEY (id)',
+        'CONSTRAINT user_organizations_account_id_fkey FOREIGN KEY(account_id) '
+        'REFERENCES accounts (id) ON DELETE CASCADE',
+        'CONSTRAINT user_organizations_organization_id_fkey FOREIGN KEY(organization_id) '
+        'REFERENCES organizations (id) ON DELETE CASCADE',
+        'CONSTRAINT uq_user_organizations_account_org UNIQUE (account_id, organization_id)',
+        'CONSTRAINT uq_account_trial_grants_account_plan UNIQUE (account_id, plan_code)',
+        'CREATE INDEX ix_user_organizations_organization_id',
+        'CREATE INDEX ix_user_organizations_account_id',
+        'ALTER TABLE users ADD COLUMN account_id VARCHAR(50)',
+        'ALTER TABLE users ADD CONSTRAINT users_account_id_fkey FOREIGN KEY(account_id) '
+        'REFERENCES accounts (id)',
+        'ALTER TABLE organizations ADD COLUMN slug VARCHAR(80)',
+        "ALTER TABLE organizations ADD COLUMN status VARCHAR(20) DEFAULT 'ACTIVE' NOT NULL",
+        'ALTER TABLE organizations ADD COLUMN owner_account_id VARCHAR(50)',
+        "ALTER TABLE organizations ADD COLUMN data_region VARCHAR(32) "
+        "DEFAULT 'default' NOT NULL",
+        "ALTER TABLE organizations ADD COLUMN settings_json TEXT DEFAULT '{}' NOT NULL",
+        'ALTER TABLE organizations ADD CONSTRAINT organizations_owner_account_id_fkey',
+        # 0026 signup / invitation tables and the unique tenant slug
+        'CREATE TABLE email_verification_tokens',
+        'CREATE TABLE organization_invitations',
+        'CONSTRAINT email_verification_tokens_pkey PRIMARY KEY (id)',
+        'CONSTRAINT organization_invitations_pkey PRIMARY KEY (id)',
+        'CONSTRAINT email_verification_tokens_account_id_fkey FOREIGN KEY(account_id) '
+        'REFERENCES accounts (id) ON DELETE CASCADE',
+        'CONSTRAINT organization_invitations_organization_id_fkey '
+        'FOREIGN KEY(organization_id) REFERENCES organizations (id) ON DELETE CASCADE',
+        'CREATE INDEX ix_email_verification_tokens_account_id '
+        'ON email_verification_tokens (account_id)',
+        'CREATE INDEX ix_organization_invitations_organization_id '
+        'ON organization_invitations (organization_id)',
+        'CREATE INDEX ix_organization_invitations_email '
+        'ON organization_invitations (email)',
+        'CREATE UNIQUE INDEX uq_organizations_slug ON organizations (slug)',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout

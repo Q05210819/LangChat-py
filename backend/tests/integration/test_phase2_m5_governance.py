@@ -121,10 +121,12 @@ async def _seed(db: Database) -> None:
         session.add(Department(id='dept-1', organization_id=ORG, name='研发'))
         await session.flush()
         session.add(UserDepartment(
-            user_id='alice', department_id='dept-1', is_primary=True,
+            organization_id=ORG, user_id='alice', department_id='dept-1',
+            is_primary=True,
         ))
         session.add(UserDepartment(
-            user_id='bob', department_id='dept-1', is_primary=True,
+            organization_id=ORG, user_id='bob', department_id='dept-1',
+            is_primary=True,
         ))
         session.add(Model(
             id='chat-a', organization_id=ORG, name='chat-a', type='CHAT',

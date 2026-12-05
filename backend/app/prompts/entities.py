@@ -8,7 +8,7 @@ revision keeps the exact prompt content it froze at creation time.
 
 from uuid import uuid4
 
-from sqlalchemy import BigInteger, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.auth.entities import Audit, Identity, now_ms
@@ -35,10 +35,19 @@ class PromptTemplateRevision(Base):
     """Append-only snapshot of a template. Never update; add a new revision instead."""
 
     __tablename__ = 'aigc_prompt_template_revision'
-    __table_args__ = (UniqueConstraint('template_id', 'revision_no'),)
+    __table_args__ = (
+        UniqueConstraint('template_id', 'revision_no'),
+        Index(
+            'ix_aigc_prompt_template_revision_organization_id_template_id',
+            'organization_id', 'template_id',
+        ),
+    )
 
     id: Mapped[str] = mapped_column(
         String(50), primary_key=True, default=lambda: uuid4().hex,
+    )
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
     )
     template_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_prompt_template.id', ondelete='CASCADE'), index=True,

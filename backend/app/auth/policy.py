@@ -24,6 +24,11 @@ def register_resource(kind: str, model: type[Base]) -> None:
     _resource_models[kind] = model
 
 
+def resource_model(kind: str) -> type[Base] | None:
+    """Return the mapped model registered for a resource kind, if any."""
+    return _resource_models.get(kind)
+
+
 def _granted_ids(principal: Principal, kind: str, action: str) -> list[str]:
     prefix = f'{kind}:{action}:'
     return [

@@ -95,7 +95,7 @@ class WorkspaceService:
             update_time=row.update_time,
         )
 
-    def file_dto(self, row: WorkspaceFile) -> WorkspaceFileDTO:
+    def file_dto(self, row: WorkspaceFile, organization_id: str) -> WorkspaceFileDTO:
         return WorkspaceFileDTO(
             id=row.id,
             workspace_id=row.workspace_id,
@@ -108,7 +108,7 @@ class WorkspaceService:
             created_by=row.created_by,
             create_time=row.create_time,
             # Signed, short-lived, workspace-authorized download URL only.
-            url=self.file_service.signed_url(row.oss_id),
+            url=self.file_service.signed_url(row.oss_id, organization_id),
         )
 
     # ---- Workspace CRUD -----------------------------------------------------
@@ -213,6 +213,7 @@ class WorkspaceService:
                 'WORKSPACE_ARTIFACT_RUN_REQUIRED', '产物文件必须关联运行', 400,
             )
         row = WorkspaceFile(
+            organization_id=workspace.organization_id,
             workspace_id=workspace.id, oss_id=oss_id, path=path, name=name,
             media_type=media_type, size=size, kind=kind, run_id=run_id,
             created_by=principal.user_id, create_time=now_ms(),

@@ -222,6 +222,7 @@ class CostAlertService:
         if existing is not None:
             return None
         event = CostAlertEvent(
+            organization_id=alert.organization_id,
             alert_id=alert.id,
             window_key=window,
             observed_value=observed,
@@ -294,8 +295,12 @@ class CostAlertEvaluateJobHandler:
                 or job.attempt_token != lease.attempt_token
             ):
                 return JobResult(status='skipped')
-            org = str(context.payload.get('organizationId') or context.organization_id)
-            outcome = await self.service.evaluate(db, org)
+            # The job row's organization is authoritative; a payload naming a
+            # different tenant must not steer evaluation across organizations.
+            requested = context.payload.get('organizationId')
+            if requested and str(requested) != context.organization_id:
+                raise ValueError('organizationId in payload does not match the job organization')
+            outcome = await self.service.evaluate(db, context.organization_id)
             await db.flush()
             await leases.complete_job(db, lease)
             return JobResult(status='handled', detail={

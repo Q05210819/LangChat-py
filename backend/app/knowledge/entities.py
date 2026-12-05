@@ -3,6 +3,7 @@ from sqlalchemy import (
     Boolean,
     Double,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -145,8 +146,17 @@ class SegmentVector(Identity, Audit, Base):
     """
 
     __tablename__ = 'aigc_segment_vector'
-    __table_args__ = (UniqueConstraint('generation_id', 'segment_id'),)
+    __table_args__ = (
+        UniqueConstraint('generation_id', 'segment_id'),
+        Index(
+            'ix_aigc_segment_vector_organization_id_generation_id',
+            'organization_id', 'generation_id',
+        ),
+    )
 
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
+    )
     generation_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_index_generation.id', ondelete='CASCADE'), index=True,
     )
@@ -169,8 +179,17 @@ class SegmentSearch(Identity, Audit, Base):
     """
 
     __tablename__ = 'aigc_segment_search'
-    __table_args__ = (UniqueConstraint('segment_id'),)
+    __table_args__ = (
+        UniqueConstraint('segment_id'),
+        Index(
+            'ix_aigc_segment_search_organization_id_document_id',
+            'organization_id', 'document_id',
+        ),
+    )
 
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
+    )
     segment_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_segment.id', ondelete='CASCADE'), index=True,
     )

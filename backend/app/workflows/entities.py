@@ -10,7 +10,15 @@ immutable JSON DAG snapshots that must pass the same validator.
 
 from uuid import uuid4
 
-from sqlalchemy import BigInteger, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.auth.entities import Audit, Identity, now_ms
@@ -40,10 +48,19 @@ class WorkflowRevision(Base):
     """Append-only DAG snapshot. Never update; add a new revision instead."""
 
     __tablename__ = 'aigc_workflow_revision'
-    __table_args__ = (UniqueConstraint('workflow_id', 'revision_no'),)
+    __table_args__ = (
+        UniqueConstraint('workflow_id', 'revision_no'),
+        Index(
+            'ix_aigc_workflow_revision_organization_id_workflow_id',
+            'organization_id', 'workflow_id',
+        ),
+    )
 
     id: Mapped[str] = mapped_column(
         String(50), primary_key=True, default=lambda: uuid4().hex,
+    )
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
     )
     workflow_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_workflow.id', ondelete='CASCADE'), index=True,
@@ -74,10 +91,19 @@ class WorkflowTemplateRevision(Base):
     """Append-only template snapshot; validated with the same workflow validator."""
 
     __tablename__ = 'aigc_workflow_template_revision'
-    __table_args__ = (UniqueConstraint('template_id', 'revision_no'),)
+    __table_args__ = (
+        UniqueConstraint('template_id', 'revision_no'),
+        Index(
+            'ix_aigc_workflow_template_revision_organization_id_template_id',
+            'organization_id', 'template_id',
+        ),
+    )
 
     id: Mapped[str] = mapped_column(
         String(50), primary_key=True, default=lambda: uuid4().hex,
+    )
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
     )
     template_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_workflow_template.id', ondelete='CASCADE'), index=True,

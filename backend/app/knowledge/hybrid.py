@@ -104,6 +104,7 @@ async def sync_document_search(db: AsyncSession, document_id: str) -> None:
     ).order_by(KnowledgeSegment.position, KnowledgeSegment.id)))
     for segment in segments:
         db.add(SegmentSearch(
+            organization_id=segment.organization_id,
             segment_id=segment.id,
             knowledge_id=segment.knowledge_id,
             document_id=segment.document_id,

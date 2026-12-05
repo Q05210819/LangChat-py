@@ -53,6 +53,7 @@ from app.runtime.graph import build_graph
 from app.runtime.types import RunCancelled, RunEvent, RunInput, RunResult
 from app.settings import Settings
 from app.skills.service import SkillService
+from app.tenancy.context import tenant_bypass
 from app.tools.mcp import McpManager
 from app.tools.registry import merge_registries
 from app.tools.skills import build_action_registry, build_skill_registry
@@ -576,14 +577,17 @@ async def interrupt_stale_runs(database: Database) -> int:
     state, so the only safe transition is to a terminal INTERRUPTED status.
     """
     now = now_ms()
-    async with database.sessions.begin() as db:
-        result = await db.execute(update(Run).where(
-            Run.status.in_(ACTIVE_RUN_STATUSES),
-        ).values(
-            status='INTERRUPTED',
-            error_code='RUN_INTERRUPTED',
-            error_message='服务重启，运行已中断',
-            finished_at=now,
-            update_time=now,
-        ))
-        return result.rowcount or 0
+    # Every tenant's runs died with the previous process, so recovery is
+    # deliberately cross-tenant; it only moves rows to a terminal status.
+    with tenant_bypass('startup recovery: interrupt runs orphaned by a previous process'):
+        async with database.sessions.begin() as db:
+            result = await db.execute(update(Run).where(
+                Run.status.in_(ACTIVE_RUN_STATUSES),
+            ).values(
+                status='INTERRUPTED',
+                error_code='RUN_INTERRUPTED',
+                error_message='服务重启，运行已中断',
+                finished_at=now,
+                update_time=now,
+            ))
+            return result.rowcount or 0

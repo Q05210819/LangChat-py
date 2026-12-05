@@ -6,10 +6,67 @@ from app.api.errors import PlatformDTO
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
+# Manual email validation: the project intentionally does not depend on ``email-validator``
+# (no ``EmailStr``), so a conservative regex is used instead.
+Email = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=3, max_length=254,
+        pattern=r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
+    ),
+]
+
+Slug = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=3, max_length=40,
+        pattern=r'^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$',
+    ),
+]
+
 
 class LoginInput(PlatformDTO):
     username: Name
     password: SecretStr = Field(min_length=1, max_length=1024)
+    # Optional tenant handle: when supplied, login is scoped to that organization's slug.
+    organization_slug: str | None = Field(default=None, max_length=80)
+
+
+class SignupInput(PlatformDTO):
+    email: Email
+    password: SecretStr = Field(min_length=12, max_length=1024)
+    org_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    slug: Slug
+    turnstile_token: str | None = Field(default=None, max_length=4096)
+
+
+class SignupResultDTO(PlatformDTO):
+    email: str
+    organization_slug: str
+    email_verification_required: bool = True
+
+
+class VerifyEmailInput(PlatformDTO):
+    token: str = Field(min_length=10, max_length=512)
+
+
+class ResendVerificationInput(PlatformDTO):
+    email: Email
+
+
+class CheckSlugDTO(PlatformDTO):
+    slug: str
+    available: bool
+
+
+class InvitationCreateInput(PlatformDTO):
+    email: Email
+    role_code: str = Field(default='USER', max_length=50)
+
+
+class InvitationAcceptInput(PlatformDTO):
+    token: str = Field(min_length=10, max_length=512)
+    password: SecretStr = Field(min_length=12, max_length=1024)
 
 
 class AuditDTO(PlatformDTO):

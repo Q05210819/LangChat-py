@@ -56,9 +56,20 @@ async def _role_ids(db: AsyncSession, principal: Principal) -> list[str]:
     )))
 
 
-async def _member_departments(db: AsyncSession, user_id: str) -> set[str]:
-    rows = await db.scalars(select(UserDepartment.department_id).where(
+async def _member_departments(
+    db: AsyncSession, organization_id: str, user_id: str,
+) -> set[str]:
+    """Departments the user belongs to, restricted to their own organization.
+
+    ``user_departments`` has no organization_id yet (Wave 1-F); the join to
+    ``departments`` supplies the tenant binding so a stray membership row can
+    never widen scope into another organization.
+    """
+    rows = await db.scalars(select(UserDepartment.department_id).join(
+        Department, Department.id == UserDepartment.department_id,
+    ).where(
         UserDepartment.user_id == user_id,
+        Department.organization_id == organization_id,
     ))
     return set(rows)
 
@@ -144,7 +155,7 @@ async def _scope_predicate(db: AsyncSession, model, principal: Principal, *, kin
     if not grants:
         return None
 
-    dept_all = await _member_departments(db, user_id)
+    dept_all = await _member_departments(db, principal.organization_id, user_id)
     dept_sub = await _subtree_departments(db, principal.organization_id, dept_all)
 
     user_preds: list = []
@@ -182,4 +193,7 @@ async def visible_predicate(db: AsyncSession, model, principal: Principal, actio
     scope = await _scope_predicate(db, model, principal, kind=kind)
     if scope is None:
         return base
-    return or_(base, scope)
+    # Defence in depth: the scope branches (department ids, custom ``ids``) are
+    # ids only, so AND the tenant binding outside the OR. A grant can widen
+    # visibility within the caller's organization but never across it.
+    return and_(or_(base, scope), model.organization_id == principal.organization_id)

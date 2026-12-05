@@ -272,6 +272,7 @@ class QuotaService:
             ):
                 raise PlatformError('QUOTA_EXCEEDED', '成本配额不足', 400)
             row = QuotaReservation(
+                organization_id=quota.organization_id,
                 quota_id=quota.id,
                 run_id=run_id,
                 idempotency_key=f'{run_id}:{quota.id}',

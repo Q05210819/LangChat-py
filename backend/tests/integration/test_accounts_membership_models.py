@@ -1,6 +1,8 @@
 """ORM models introduced by migration 0022: accounts and organization membership."""
 
+import pytest
 from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth.entities import (
@@ -36,6 +38,22 @@ def test_account_defaults_and_unique_email(tmp_path):
         assert account.locked_until is None
         assert account.create_time is not None
         assert account.update_time is not None
+    finally:
+        session.close()
+        engine.dispose()
+
+
+def test_account_email_unique_constraint(tmp_path):
+    """Inserting a second Account with the same email must raise IntegrityError."""
+    session, engine = _session(tmp_path)
+    try:
+        session.add(Account(email='user@example.com', password_hash='hash'))
+        session.flush()
+
+        session.add(Account(email='user@example.com', password_hash='hash2'))
+        with pytest.raises(IntegrityError):
+            session.flush()
+        session.rollback()
     finally:
         session.close()
         engine.dispose()

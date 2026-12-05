@@ -130,7 +130,7 @@ async def analysis_app(tmp_path):
                             password_hash=hash_password(PASSWORD))
                 db.add(user)
                 await db.flush()
-                db.add(UserRole(user_id=user.id, role_id=role_id))
+                db.add(UserRole(organization_id='org_default', user_id=user.id, role_id=role_id))
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url='http://test',
         ) as client:

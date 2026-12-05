@@ -6,7 +6,16 @@ semantic layer (business names, imported/enabled flags) and is the only thing th
 ever sees.
 """
 
-from sqlalchemy import BigInteger, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, synonym
 
 from app.auth.entities import Audit, Identity
@@ -76,8 +85,15 @@ class SemanticModelRevision(Identity, Base):
             'semantic_model_id', 'revision_no',
             name='aigc_semantic_model_revision_semantic_model_id_revision_no_key',
         ),
+        Index(
+            'ix_aigc_semantic_model_revision_org_semantic_model_id',
+            'organization_id', 'semantic_model_id',
+        ),
     )
 
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
+    )
     semantic_model_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_semantic_model.id', ondelete='CASCADE'), index=True,
     )
@@ -129,8 +145,15 @@ class QueryExecution(Identity, Base):
             'query_review_id', 'idempotency_key',
             name='aigc_query_execution_query_review_id_idempotency_key_key',
         ),
+        Index(
+            'ix_aigc_query_execution_organization_id_query_review_id',
+            'organization_id', 'query_review_id',
+        ),
     )
 
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
+    )
     query_review_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_query_review.id', ondelete='CASCADE'), index=True,
     )
@@ -149,7 +172,16 @@ class DatasourceScopeRule(Identity, Audit, Base):
     """Typed row predicate / column allowlist mapped to a WS10 data scope grant."""
 
     __tablename__ = 'aigc_datasource_scope_rule'
+    __table_args__ = (
+        Index(
+            'ix_aigc_datasource_scope_rule_organization_id_datasource_id',
+            'organization_id', 'datasource_id',
+        ),
+    )
 
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
+    )
     scope_grant_id: Mapped[str | None] = mapped_column(
         ForeignKey('aigc_data_scope_grant.id', ondelete='SET NULL'), index=True,
     )

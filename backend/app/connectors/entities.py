@@ -9,6 +9,7 @@ call time.
 from sqlalchemy import (
     Boolean,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -50,8 +51,15 @@ class OpenApiOperation(Identity, Audit, Base):
     __table_args__ = (
         UniqueConstraint('connector_id', 'operation_key'),
         UniqueConstraint('connector_id', 'tool_name'),
+        Index(
+            'ix_aigc_openapi_operation_organization_id_connector_id',
+            'organization_id', 'connector_id',
+        ),
     )
 
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
+    )
     connector_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_openapi_connector.id', ondelete='CASCADE'), index=True,
     )

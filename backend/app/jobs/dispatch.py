@@ -28,6 +28,7 @@ from app.jobs.entities import Job
 from app.jobs.registry import JOB_KIND_UNSUPPORTED, JobContext, JobRegistry
 from app.knowledge.indexing import JOB_KIND as INDEX_JOB_KIND
 from app.settings import Settings
+from app.tenancy import context as tenancy
 
 logger = logging.getLogger(__name__)
 
@@ -57,12 +58,23 @@ class JobDispatcher:
     async def schedule(self, job_ids: list[str]) -> None:
         if not job_ids:
             return
-        if self.settings.celery_enabled:
+        tenant = tenancy.current()
+        scoped = tenant is not None and not tenant.is_bypass
+        kinds: dict[str, str] = {}
+        if self.settings.celery_enabled or scoped:
+            query = select(Job.id, Job.kind).where(Job.id.in_(job_ids))
+            if scoped:
+                # A request may only kick off its own tenant's jobs.
+                query = query.where(Job.organization_id == tenant.organization_id)
             async with self.database.sessions() as db:
-                rows = list(await db.execute(
-                    select(Job.id, Job.kind).where(Job.id.in_(job_ids))
-                ))
+                rows = list(await db.execute(query))
             kinds = {row.id: row.kind for row in rows}
+            if scoped:
+                foreign = [job_id for job_id in job_ids if job_id not in kinds]
+                if foreign:
+                    logger.warning('refusing to schedule jobs outside the tenant: %s', foreign)
+                job_ids = [job_id for job_id in job_ids if job_id in kinds]
+        if self.settings.celery_enabled:
             remaining: list[str] = []
             for job_id in job_ids:
                 kind = kinds.get(job_id)
@@ -97,6 +109,14 @@ class JobDispatcher:
         """Claim and execute one job. Returns the terminal status, or ``None`` if lost."""
         lease_ms = self.settings.job_lease_seconds * 1000
         async with self.database.sessions.begin() as db:
+            tenant = tenancy.current()
+            if tenant is not None and not tenant.is_bypass:
+                # Checked before claiming, so a caller in another tenant can neither
+                # run nor disturb this job; the reconciler picks it up as usual.
+                owner = await db.scalar(select(Job.organization_id).where(Job.id == job_id))
+                if owner != tenant.organization_id:
+                    logger.warning('refusing to run job %s outside its tenant', job_id)
+                    return None
             lease = await leases.claim_job(db, job_id, worker_id, lease_ms=lease_ms)
             if lease is None:
                 return None
@@ -125,7 +145,8 @@ class JobDispatcher:
 
         keep_alive = asyncio.create_task(self._keep_alive(lease))
         try:
-            result = await handler(context, self.database)
+            with tenancy.tenant_scope(context.organization_id):
+                result = await handler(context, self.database)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -149,15 +170,19 @@ class JobDispatcher:
         kinds = self.registry.kinds
         if not kinds:
             return []
-        async with self.database.sessions() as db:
-            job_ids = list(await db.scalars(select(Job.id).where(
-                Job.kind.in_(kinds),
-                Job.status == 'queued',
-                Job.available_at <= now_ms(),
-            ).order_by(Job.available_at, Job.create_time).limit(limit)))
+        # The reconciler serves every tenant: it scans the queue cross-tenant and
+        # each job then runs under its own organization (see ``run_job``).
+        with tenancy.tenant_bypass('job reconciler: scan due jobs of all tenants'):
+            async with self.database.sessions() as db:
+                job_ids = list(await db.scalars(select(Job.id).where(
+                    Job.kind.in_(kinds),
+                    Job.status == 'queued',
+                    Job.available_at <= now_ms(),
+                ).order_by(Job.available_at, Job.create_time).limit(limit)))
         results: list[str] = []
         for job_id in job_ids:
-            status = await self.run_job(job_id, worker_id)
+            with tenancy.tenant_bypass('job reconciler: claim a due job'):
+                status = await self.run_job(job_id, worker_id)
             if status is not None:
                 results.append(status)
         return results

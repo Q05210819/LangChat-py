@@ -189,7 +189,7 @@ class MediaService:
             await self.files.load(db, principal, result.file_id, action='read')
             return ImageGenerateDTO(
                 file_id=result.file_id,
-                url=self.files.signed_url(result.file_id),
+                url=self.files.signed_url(result.file_id, principal.organization_id),
                 revised_prompt=result.revised_prompt,
             )
         if result.base64_data:
@@ -203,7 +203,7 @@ class MediaService:
             return ImageGenerateDTO(
                 base64_data=result.base64_data,
                 revised_prompt=result.revised_prompt,
-                url=self.files.signed_url(ref.id), file_id=ref.id,
+                url=self.files.signed_url(ref.id, principal.organization_id), file_id=ref.id,
             )
         if result.url:
             return ImageGenerateDTO(url=result.url, revised_prompt=result.revised_prompt)
@@ -318,7 +318,7 @@ class MediaService:
     async def task_dto(self, row: MediaTask) -> VideoTaskDTO:
         url: str | None = None
         if row.result_file_id:
-            url = self.files.signed_url(row.result_file_id)
+            url = self.files.signed_url(row.result_file_id, row.organization_id)
         else:
             snapshot = json.loads(row.request_snapshot or '{}')
             url = snapshot.get('resultUrl')

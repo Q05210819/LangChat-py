@@ -28,7 +28,7 @@ from app.jobs import leases
 from app.jobs.entities import Job
 from app.jobs.registry import JobContext, JobResult
 from app.knowledge.entities import KnowledgeBase, KnowledgeDocument, KnowledgeSegment
-from app.knowledge.hybrid import delete_document_search, sync_document_search
+from app.knowledge.hybrid import sync_document_search
 from app.knowledge.indexing import enqueue_index_internal
 from app.knowledge.ingest import (
     REPARSE_JOB_KIND,

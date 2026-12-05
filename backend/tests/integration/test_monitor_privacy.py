@@ -151,7 +151,7 @@ async def stack(tmp_path):
                 await db.flush()
                 users[username] = user.id
             # role_ops carries aigc:monitor:model-call; alice/bob have no menu grant.
-            db.add(UserRole(user_id=users['ops'], role_id='role_ops'))
+            db.add(UserRole(organization_id='org_default', user_id=users['ops'], role_id='role_ops'))
 
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url='http://test',

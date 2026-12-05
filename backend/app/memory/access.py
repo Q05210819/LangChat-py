@@ -17,7 +17,7 @@ Rules:
 
 from __future__ import annotations
 
-from sqlalchemy import false, and_, or_, select
+from sqlalchemy import and_, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import PlatformError

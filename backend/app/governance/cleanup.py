@@ -47,14 +47,17 @@ class RetentionCleanupService:
                 return RetentionOutcome('skipped')
             now = now_ms()
             event_result = await db.execute(delete(SecurityEvent).where(
+                SecurityEvent.organization_id == context.organization_id,
                 SecurityEvent.create_time
                 < now - self.settings.security_event_retention_seconds * 1000,
             ))
             notification_result = await db.execute(delete(Notification).where(
+                Notification.organization_id == context.organization_id,
                 Notification.expires_at.is_not(None),
                 Notification.expires_at < now,
             ))
             stale_reviews = list(await db.scalars(select(ContentCheck).where(
+                ContentCheck.organization_id == context.organization_id,
                 ContentCheck.status == 'PENDING_REVIEW',
                 ContentCheck.create_time
                 < now - self.settings.content_flag_retention_seconds * 1000,

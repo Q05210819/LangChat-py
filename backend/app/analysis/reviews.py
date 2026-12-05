@@ -431,6 +431,7 @@ class QueryReviewService:
             return ExecutionResult(existing.id, existing.status, None, True)
 
         execution = QueryExecution(
+            organization_id=row.organization_id,
             query_review_id=row.id,
             idempotency_key=idempotency_key,
             approved_hash=row.approved_hash or '',

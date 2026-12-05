@@ -111,14 +111,31 @@ async def test_expired_signature_and_revoked_file_cannot_download(files_app):
     data = (await upload(client, alice)).json()['data']
     service = client._transport.app.state.file_service
 
-    expired = service.signed_url(data['id'], now=service.now_ms() - settings.file_url_ttl_seconds * 1000 - 1)
+    expired = service.signed_url(
+        data['id'], 'org_default',
+        now=service.now_ms() - settings.file_url_ttl_seconds * 1000 - 1,
+    )
     assert (await client.get(expired)).status_code == 403
     tampered = data['url'].replace('signature=', 'signature=00')
     assert (await client.get(tampered)).status_code == 403
+    # Unknown ids get the same 403 as bad signatures, so existence is not probeable.
+    assert (await client.get(service.signed_url('file_missing', 'org_default'))).status_code == 403
 
     assert (await client.delete(f'/api/v1/aigc/oss/{data["id"]}', headers=alice)).status_code == 200
-    revoked = service.signed_url(data['id'])
+    revoked = service.signed_url(data['id'], 'org_default')
     assert (await client.get(revoked)).status_code == 404
+
+
+async def test_signature_for_another_organization_is_rejected(files_app):
+    client, _, _, _ = files_app
+    alice = await login(client, 'alice')
+    data = (await upload(client, alice)).json()['data']
+    service = client._transport.app.state.file_service
+
+    # A URL signed under another tenant's id must not unlock this tenant's file.
+    foreign = service.signed_url(data['id'], 'org_other')
+    assert (await client.get(foreign)).status_code == 403
+    assert (await client.get(service.signed_url(data['id'], 'org_default'))).status_code == 200
 
 
 async def test_oversize_upload_is_rejected_and_temp_file_cleaned(files_app):

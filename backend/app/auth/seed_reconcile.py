@@ -136,7 +136,9 @@ async def reconcile(db: AsyncSession, settings: Settings, *, apply: bool) -> lis
                 setattr(menu, attr, new)
         elif action == "create_grant":
             role_id, menu_id = payload
-            db.add(RoleMenu(role_id=role_id, menu_id=menu_id))
+            db.add(RoleMenu(
+                organization_id=organization_id, role_id=role_id, menu_id=menu_id,
+            ))
     await db.flush()
     return changes
 

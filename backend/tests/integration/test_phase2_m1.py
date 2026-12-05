@@ -224,8 +224,14 @@ async def test_department_scope_widens_but_all_does_not_bypass_private(app_clien
             id=child_id, organization_id='org_default', name='后端组',
             parent_id=root_id, ancestor_path=f'/{root_id}/{child_id}/', status=1,
         ))
-        db.add(UserDepartment(user_id=alice_id, department_id=child_id, is_primary=True))
-        db.add(UserDepartment(user_id=bob_id, department_id=root_id, is_primary=True))
+        db.add(UserDepartment(
+            organization_id='org_default', user_id=alice_id,
+            department_id=child_id, is_primary=True,
+        ))
+        db.add(UserDepartment(
+            organization_id='org_default', user_id=bob_id,
+            department_id=root_id, is_primary=True,
+        ))
 
     alice = await login(client, 'alice')
     bob = await login(client, 'bob')
@@ -271,7 +277,10 @@ async def test_datasource_create_records_owner_and_department(app_client):
             id=dept_id, organization_id='org_default', name='数据组',
             ancestor_path=f'/{dept_id}/', status=1,
         ))
-        db.add(UserDepartment(user_id=alice_id, department_id=dept_id, is_primary=True))
+        db.add(UserDepartment(
+            organization_id='org_default', user_id=alice_id,
+            department_id=dept_id, is_primary=True,
+        ))
 
     principal = Principal(
         kind='USER', subject_id=alice_id, organization_id='org_default',
@@ -320,7 +329,10 @@ async def test_scope_predicate_matrix_all_five_types_and_fail_closed(app_client)
         db.add(Department(id=sibling, organization_id='org_default', name='市场部',
                           ancestor_path=f'/{sibling}/', status=1))
         # Bob belongs to the root only; Alice owns every agent below.
-        db.add(UserDepartment(user_id=bob_id, department_id=root, is_primary=True))
+        db.add(UserDepartment(
+            organization_id='org_default', user_id=bob_id,
+            department_id=root, is_primary=True,
+        ))
         db.add_all([
             Agent(organization_id='org_default', owner_id=alice_id, agent_name='root',
                   department_id=root, visibility='PRIVATE'),
@@ -421,14 +433,23 @@ async def test_dept_scope_filters_exact_membership_not_subtree(app_client):
         db.add(Department(id=child_id, organization_id='org_default', name='后端组',
                           parent_id=root_id, ancestor_path=f'/{root_id}/{child_id}/',
                           status=1))
-        db.add(UserDepartment(user_id=bob_id, department_id=root_id, is_primary=True))
-        db.add(UserDepartment(user_id=alice_id, department_id=child_id, is_primary=True))
+        db.add(UserDepartment(
+            organization_id='org_default', user_id=bob_id,
+            department_id=root_id, is_primary=True,
+        ))
+        db.add(UserDepartment(
+            organization_id='org_default', user_id=alice_id,
+            department_id=child_id, is_primary=True,
+        ))
         carol = User(organization_id='org_default', username='carol', status=1,
                      password_hash=hash_password(PASSWORD))
         db.add(carol)
         await db.flush()
         carol_id = carol.id
-        db.add(UserDepartment(user_id=carol_id, department_id=root_id, is_primary=True))
+        db.add(UserDepartment(
+            organization_id='org_default', user_id=carol_id,
+            department_id=root_id, is_primary=True,
+        ))
 
     alice = await login(client, 'alice')
     carol = await login(client, 'carol')
@@ -493,7 +514,10 @@ async def test_authorize_applies_department_scope_to_read_use_only(app_client):
         db.add(Department(id=child_id, organization_id='org_default', name='后端组',
                           parent_id=root_id, ancestor_path=f'/{root_id}/{child_id}/',
                           status=1))
-        db.add(UserDepartment(user_id=bob_id, department_id=root_id, is_primary=True))
+        db.add(UserDepartment(
+            organization_id='org_default', user_id=bob_id,
+            department_id=root_id, is_primary=True,
+        ))
         kb = KnowledgeBase(organization_id='org_default', owner_id=alice_id,
                            name='子部门知识库', visibility='PRIVATE', department_id=child_id)
         skill = Skill(organization_id='org_default', owner_id=alice_id,

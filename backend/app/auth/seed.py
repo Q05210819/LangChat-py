@@ -13,7 +13,8 @@ from app.auth.service import hash_password
 from app.db import Database
 from app.settings import Settings
 
-ADMIN_USER_ID = "user_admin"
+# Stable bootstrap admin user ID (per deployment, not per organization).
+BOOTSTRAP_ADMIN_USER_ID = "user_admin"
 
 _ROLE_DATA = (
     (
@@ -96,6 +97,12 @@ _ROLE_MENUS = {
         "menu_knowledge_processing",
     ),
 }
+
+# Public aliases so tenant provisioning can clone the default catalogue per organization
+# without duplicating the seed data (see app/tenancy/provisioning.py).
+DEFAULT_ROLES = _ROLE_DATA
+DEFAULT_MENUS = _MENU_DATA
+DEFAULT_ROLE_MENUS = _ROLE_MENUS
 
 
 async def _get(db: AsyncSession, model: type, object_id: str):
@@ -180,18 +187,20 @@ async def seed(db: AsyncSession, settings: Settings) -> None:
     # Only newly created roles get the initial grant set; reruns preserve revocations/additions.
     for role_id in created_roles:
         for menu_id in _ROLE_MENUS.get(role_id, ()):
-            db.add(RoleMenu(role_id=role_id, menu_id=menu_id))
+            db.add(RoleMenu(
+                organization_id=organization_id, role_id=role_id, menu_id=menu_id,
+            ))
 
     password_secret = settings.bootstrap_admin_password
     if password_secret is None:
         return
     password = password_secret.get_secret_value()
 
-    admin = await _get(db, User, ADMIN_USER_ID)
+    admin = await _get(db, User, BOOTSTRAP_ADMIN_USER_ID)
     if admin is None:
         db.add(
             User(
-                id=ADMIN_USER_ID,
+                id=BOOTSTRAP_ADMIN_USER_ID,
                 organization_id=organization_id,
                 username=settings.bootstrap_admin_username,
                 password_hash=hash_password(password),
@@ -208,11 +217,14 @@ async def seed(db: AsyncSession, settings: Settings) -> None:
         await db.flush()
         if await db.scalar(
             select(UserRole).where(
-                UserRole.user_id == ADMIN_USER_ID,
+                UserRole.user_id == BOOTSTRAP_ADMIN_USER_ID,
                 UserRole.role_id == "role_admin",
             )
         ) is None:
-            db.add(UserRole(user_id=ADMIN_USER_ID, role_id="role_admin"))
+            db.add(UserRole(
+                organization_id=organization_id,
+                user_id=BOOTSTRAP_ADMIN_USER_ID, role_id="role_admin",
+            ))
 
 
 async def run() -> None:

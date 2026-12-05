@@ -102,7 +102,7 @@ async def skill_app(tmp_path):
             db.add(User(id='bob', organization_id=ORG, username='bob', status=1,
                         password_hash=hash_password(PASSWORD)))
             # role_ops carries aigc:model:list, needed to create the test model via the API.
-            db.add(UserRole(user_id='alice', role_id='role_ops'))
+            db.add(UserRole(organization_id=ORG, user_id='alice', role_id='role_ops'))
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url='http://test',
         ) as client:
