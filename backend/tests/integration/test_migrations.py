@@ -40,7 +40,7 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0031_billing_entitlements'
+HEAD = '0032_billing_lifecycle'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
@@ -171,7 +171,9 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'email_verification_tokens', 'organization_invitations',
                              'organization_profiles', 'organization_feature_flags',
                              'plans', 'plan_quotas', 'subscriptions',
-                             'usage_counters', 'usage_events'}
+                             'usage_counters', 'usage_events',
+                             'billing_events', 'invoices', 'payments',
+                             'billing_scheduler_state'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -866,6 +868,27 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'INSERT INTO plans',
         'INSERT INTO plan_quotas',
         'INSERT INTO subscriptions',
+        # 0032 billing events, invoices, payments and the scheduler watermark
+        'CREATE TABLE billing_events',
+        'CREATE TABLE invoices',
+        'CREATE TABLE payments',
+        'CREATE TABLE billing_scheduler_state',
+        'CONSTRAINT uq_billing_events_external_event_id UNIQUE (external_event_id)',
+        'CONSTRAINT uq_invoices_org_period_start '
+        'UNIQUE (organization_id, period_start)',
+        'CONSTRAINT uq_invoices_external_ref UNIQUE (external_ref)',
+        'CONSTRAINT uq_payments_external_ref UNIQUE (external_ref)',
+        'CONSTRAINT billing_scheduler_state_pkey PRIMARY KEY (task)',
+        'CREATE INDEX ix_billing_events_organization_id_event_type '
+        'ON billing_events (organization_id, event_type)',
+        'CREATE INDEX ix_billing_events_external_event_id '
+        'ON billing_events (external_event_id)',
+        'CREATE INDEX ix_invoices_organization_id ON invoices (organization_id)',
+        'CREATE INDEX ix_payments_organization_id ON payments (organization_id)',
+        'CREATE INDEX ix_payments_invoice_id ON payments (invoice_id)',
+        'CREATE POLICY "billing_events_tenant_isolation" ON "billing_events"',
+        'CREATE POLICY "invoices_tenant_isolation" ON "invoices"',
+        'CREATE POLICY "payments_tenant_isolation" ON "payments"',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout

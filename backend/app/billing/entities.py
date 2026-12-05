@@ -1,6 +1,6 @@
-"""Billing ORM models (SaaS Wave 3-A).
+"""Billing ORM models (SaaS Waves 3-A and 4-A).
 
-Five tables in two scopes:
+Nine tables in three scopes:
 
 Global catalogue (shared by every tenant):
 * ``plans``            — a priced tier. ``features_json`` keys mirror
@@ -15,10 +15,20 @@ Tenant records (row-level isolated by ``organization_id``):
   window_start)``; the hot row updated by every metered write.
 * ``usage_events``     — append-only ledger keyed by a unique ``idempotency_key``; the
   source of truth for reconciliation against ``usage_counters``.
+* ``billing_events``   — inbound webhook and lifecycle transitions, deduplicated by a
+  unique ``external_event_id`` so a replayed delivery applies at most once.
+* ``invoices``         — one local invoice per ``(organization, period_start)``; the
+  provider's copy is reconciled against the metered amount.
+* ``payments``         — provider payment records linked to an invoice (audit trail for
+  ``invoice.paid`` / ``payment.failed``).
 
-Enumerated strings (billing period, subscription status, window kind, overage policy)
-are kept as plain ``String`` columns with Python constants instead of a database enum,
-so adding a value never requires a migration that rewrites the type.
+Platform state:
+* ``billing_scheduler_state`` — one row per periodic task; the conditional update makes
+  exactly one process run a tick when several share the database.
+
+Enumerated strings (billing period, subscription status, window kind, overage policy,
+event type) are kept as plain ``String`` columns with Python constants instead of a
+database enum, so adding a value never requires a migration that rewrites the type.
 """
 
 from sqlalchemy import (
@@ -44,12 +54,14 @@ BILLING_PERIODS: tuple[str, ...] = ('MONTHLY', 'YEARLY')
 SUB_STATUS_TRIALING = 'TRIALING'
 SUB_STATUS_ACTIVE = 'ACTIVE'
 SUB_STATUS_PAST_DUE = 'PAST_DUE'
+SUB_STATUS_SUSPENDED = 'SUSPENDED'
 SUB_STATUS_CANCELED = 'CANCELED'
 SUB_STATUS_INCOMPLETE = 'INCOMPLETE'
 SUB_STATUSES: tuple[str, ...] = (
     SUB_STATUS_TRIALING,
     SUB_STATUS_ACTIVE,
     SUB_STATUS_PAST_DUE,
+    SUB_STATUS_SUSPENDED,
     SUB_STATUS_CANCELED,
     SUB_STATUS_INCOMPLETE,
 )
@@ -88,6 +100,38 @@ SOURCE_MEDIA_OCR = 'MEDIA_OCR'
 SOURCE_MEDIA_VIDEO = 'MEDIA_VIDEO'
 SOURCE_FILE = 'FILE'
 SOURCE_KNOWLEDGE = 'KNOWLEDGE'
+
+# Billing event types. Both inbound provider webhooks and local lifecycle transitions
+# land in ``billing_events``; the type is a string, never a database enum.
+BILLING_EVENT_PLAN_CHANGED = 'plan.changed'
+BILLING_EVENT_SUBSCRIPTION_UPDATED = 'subscription.updated'
+BILLING_EVENT_INVOICE_PAID = 'invoice.paid'
+BILLING_EVENT_PAYMENT_FAILED = 'payment.failed'
+BILLING_EVENT_LIFECYCLE = 'lifecycle.transition'
+BILLING_EVENT_TYPES: tuple[str, ...] = (
+    BILLING_EVENT_PLAN_CHANGED,
+    BILLING_EVENT_SUBSCRIPTION_UPDATED,
+    BILLING_EVENT_INVOICE_PAID,
+    BILLING_EVENT_PAYMENT_FAILED,
+    BILLING_EVENT_LIFECYCLE,
+)
+
+# Invoice/payment records are local mirrors of the provider's objects.
+INVOICE_STATUS_OPEN = 'OPEN'
+INVOICE_STATUS_PAID = 'PAID'
+INVOICE_STATUS_VOID = 'VOID'
+INVOICE_STATUSES: tuple[str, ...] = (
+    INVOICE_STATUS_OPEN, INVOICE_STATUS_PAID, INVOICE_STATUS_VOID,
+)
+
+PAYMENT_STATUS_SUCCEEDED = 'SUCCEEDED'
+PAYMENT_STATUS_FAILED = 'FAILED'
+PAYMENT_STATUSES: tuple[str, ...] = (
+    PAYMENT_STATUS_SUCCEEDED, PAYMENT_STATUS_FAILED,
+)
+
+# The one periodic task driven by the lifecycle scheduler.
+BILLING_TASK_LIFECYCLE = 'billing.lifecycle'
 
 
 class Plan(Identity, Base):
@@ -214,3 +258,101 @@ class UsageEvent(Identity, Base):
     source: Mapped[str] = mapped_column(String(40))
     idempotency_key: Mapped[str] = mapped_column(String(200), unique=True)
     create_time: Mapped[int] = mapped_column(BigInteger, default=now_ms)
+
+class BillingEvent(Identity, Base):
+    """One inbound webhook or local lifecycle transition.
+
+    ``external_event_id`` is the idempotency boundary: the provider's event id for a
+    webhook, or a deterministic ``lifecycle:{org}:{from}->{to}:{period}`` string for a
+    scheduler transition. A replayed delivery inserts nothing and performs no action.
+    """
+
+    __tablename__ = 'billing_events'
+    __table_args__ = (
+        UniqueConstraint(
+            'external_event_id', name='uq_billing_events_external_event_id',
+        ),
+        Index(
+            'ix_billing_events_organization_id_event_type',
+            'organization_id', 'event_type',
+        ),
+        Index('ix_billing_events_external_event_id', 'external_event_id'),
+    )
+
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id', ondelete='CASCADE'),
+    )
+    provider: Mapped[str] = mapped_column(String(40))
+    event_type: Mapped[str] = mapped_column(String(60))
+    external_event_id: Mapped[str] = mapped_column(String(200))
+    payload_json: Mapped[str] = mapped_column(Text, default='{}')
+    processed_at: Mapped[int | None] = mapped_column(BigInteger)
+    create_time: Mapped[int] = mapped_column(BigInteger, default=now_ms)
+
+
+class Invoice(Identity, Base):
+    """A local invoice for one organization billing period."""
+
+    __tablename__ = 'invoices'
+    __table_args__ = (
+        UniqueConstraint(
+            'organization_id', 'period_start', name='uq_invoices_org_period_start',
+        ),
+        UniqueConstraint('external_ref', name='uq_invoices_external_ref'),
+    )
+
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
+    )
+    period_start: Mapped[int] = mapped_column(BigInteger)
+    period_end: Mapped[int] = mapped_column(BigInteger)
+    amount: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
+    currency: Mapped[str] = mapped_column(String(8), default='CNY')
+    status: Mapped[str] = mapped_column(String(20), default=INVOICE_STATUS_OPEN)
+    provider: Mapped[str | None] = mapped_column(String(40))
+    external_ref: Mapped[str | None] = mapped_column(String(200))
+    create_time: Mapped[int] = mapped_column(BigInteger, default=now_ms)
+    update_time: Mapped[int] = mapped_column(
+        BigInteger, default=now_ms, onupdate=now_ms,
+    )
+
+
+class Payment(Identity, Base):
+    """One provider payment attempt recorded against an invoice."""
+
+    __tablename__ = 'payments'
+    __table_args__ = (
+        UniqueConstraint('external_ref', name='uq_payments_external_ref'),
+    )
+
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
+    )
+    invoice_id: Mapped[str | None] = mapped_column(
+        ForeignKey('invoices.id', ondelete='CASCADE'), index=True,
+    )
+    amount: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
+    currency: Mapped[str] = mapped_column(String(8), default='CNY')
+    status: Mapped[str] = mapped_column(String(20), default=PAYMENT_STATUS_SUCCEEDED)
+    provider: Mapped[str | None] = mapped_column(String(40))
+    external_ref: Mapped[str | None] = mapped_column(String(200))
+    paid_at: Mapped[int | None] = mapped_column(BigInteger)
+    create_time: Mapped[int] = mapped_column(BigInteger, default=now_ms)
+
+
+class BillingSchedulerState(Base):
+    """Durable watermark for a periodic billing task.
+
+    The scheduler advances it with a conditional
+    ``UPDATE ... WHERE last_run_ms <= now - interval``; ``rowcount == 1`` means this
+    process owns the tick, so concurrent replicas cannot double-process an organization.
+    The task name is the primary key: one row per periodic task, no surrogate id.
+    """
+
+    __tablename__ = 'billing_scheduler_state'
+
+    task: Mapped[str] = mapped_column(String(50), primary_key=True)
+    last_run_ms: Mapped[int] = mapped_column(BigInteger, default=0)
+    update_time: Mapped[int] = mapped_column(
+        BigInteger, default=now_ms, onupdate=now_ms,
+    )
