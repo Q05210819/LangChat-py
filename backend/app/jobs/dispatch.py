@@ -16,13 +16,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
 import httpx
 from sqlalchemy import select, update
 
-from app.api.errors import PlatformError
+from app.api.errors import PlatformError, request_id_context
 from app.auth.entities import Organization, now_ms
 from app.billing import entitlements, limiter
 from app.billing.entities import METRIC_JOB_CONCURRENCY, OVERAGE_HARD_BLOCK
@@ -31,6 +32,8 @@ from app.jobs import leases
 from app.jobs.entities import Job
 from app.jobs.registry import JOB_KIND_UNSUPPORTED, JobContext, JobRegistry
 from app.knowledge.indexing import JOB_KIND as INDEX_JOB_KIND
+from app.observability.metrics import inc_counter, observe_histogram
+from app.observability.tenant_metrics import record_tenant_metric
 from app.settings import Settings
 from app.tenancy import context as tenancy
 from app.tenancy.entities import LIFECYCLE_ACTIVE
@@ -70,14 +73,18 @@ class JobDispatcher:
         tenant = tenancy.current()
         scoped = tenant is not None and not tenant.is_bypass
         kinds: dict[str, str] = {}
+        organizations: dict[str, str] = {}
         if self.settings.celery_enabled or scoped:
-            query = select(Job.id, Job.kind).where(Job.id.in_(job_ids))
+            query = select(Job.id, Job.kind, Job.organization_id).where(
+                Job.id.in_(job_ids)
+            )
             if scoped:
                 # A request may only kick off its own tenant's jobs.
                 query = query.where(Job.organization_id == tenant.organization_id)
             async with self.database.sessions() as db:
                 rows = list(await db.execute(query))
             kinds = {row.id: row.kind for row in rows}
+            organizations = {row.id: row.organization_id for row in rows}
             if scoped:
                 foreign = [job_id for job_id in job_ids if job_id not in kinds]
                 if foreign:
@@ -90,7 +97,13 @@ class JobDispatcher:
                 if kind in CELERY_KINDS:
                     from app.jobs.tasks import index_document
 
-                    index_document.delay(job_id)
+                    # Correlation ids travel as message headers so the worker can set
+                    # the tenant/request/job contextvars before running the task.
+                    index_document.delay(job_id, headers={
+                        'organization_id': organizations.get(job_id, ''),
+                        'request_id': request_id_context.get() or '',
+                        'job_id': job_id,
+                    })
                 else:
                     remaining.append(job_id)
             if remaining:
@@ -245,6 +258,7 @@ class JobDispatcher:
             return JOB_KIND_UNSUPPORTED
 
         keep_alive = asyncio.create_task(self._keep_alive(lease))
+        started = time.perf_counter()
         try:
             with tenancy.tenant_scope(context.organization_id):
                 result = await handler(context, self.database)
@@ -252,6 +266,9 @@ class JobDispatcher:
             raise
         except Exception as exc:
             logger.exception('job %s (%s) failed', job_id, context.kind)
+            self._record_job_metrics(
+                context.organization_id, context.kind, started, 'error',
+            )
             async with self.database.sessions.begin() as db:
                 await leases.fail_job(db, lease, str(exc) or type(exc).__name__)
             return 'failed'
@@ -261,10 +278,36 @@ class JobDispatcher:
                 await keep_alive
 
         if result.status == 'handled':
+            self._record_job_metrics(
+                context.organization_id, context.kind, started, 'success',
+            )
             return 'handled'
+        outcome = 'skipped' if result.status == 'skipped' else (
+            'error' if result.status == 'failed' else 'success'
+        )
+        self._record_job_metrics(
+            context.organization_id, context.kind, started, outcome,
+        )
         async with self.database.sessions.begin() as db:
             await leases.complete_job(db, lease, progress=result.progress)
         return result.status
+
+    def _record_job_metrics(
+        self, organization_id: str, kind: str, started: float, outcome: str,
+    ) -> None:
+        """Additive Job metrics: global low-cardinality plus per-tenant counts."""
+        duration = time.perf_counter() - started
+        labels = {'job_kind': kind, 'outcome': outcome}
+        inc_counter('jobs_total', labels)
+        observe_histogram('job_duration_seconds', duration, labels)
+        if outcome in ('success', 'error'):
+            now = now_ms()
+            record_tenant_metric(
+                organization_id, 'jobs',
+                window_kind='day',
+                window_start=now - (now % (24 * 60 * 60 * 1000)),
+                dimension_key=f'outcome={outcome}',
+            )
 
     async def run_due(self, worker_id: str = 'reconciler', limit: int = 10) -> list[str]:
         """Claim and execute due queued jobs of every registered kind."""

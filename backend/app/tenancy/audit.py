@@ -14,6 +14,7 @@ import json
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.observability.metrics import inc_counter
 from app.tenancy.entities import TenantLifecycleEvent
 
 
@@ -47,6 +48,9 @@ async def record_lifecycle_event(
     )
     db.add(event)
     await db.flush()
+    # Additive low-cardinality metric; the action (DEACTIVATE/DELETE/…) is a controlled
+    # enum, never a tenant id.
+    inc_counter('tenant_lifecycle_actions_total', {'operation': action})
     return event
 
 

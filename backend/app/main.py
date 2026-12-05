@@ -61,6 +61,10 @@ from app.memory.embedding import EMBED_JOB_KIND, MemoryEmbedJobHandler
 from app.memory.extraction import EXTRACT_JOB_KIND, MemoryExtractJobHandler
 from app.memory.router import router as memory_router
 from app.models.router import router as models_router
+from app.observability.logging_context import (
+    AccessLogMiddleware,
+    install_logging_context,
+)
 from app.observability.router import explore_router
 from app.observability.router import router as monitor_router
 from app.prompts.router import router as prompts_router
@@ -75,10 +79,9 @@ from app.sandbox.service import (
 from app.settings import Settings
 from app.skills.router import router as skills_router
 from app.tenancy.context import reset_context
-from app.tenancy.filter import install_tenant_filter
 from app.tenancy.purge import PURGE_JOB_KIND, PurgeJobHandler
-from app.tenancy.registry import startup_registration
 from app.tenancy.router import router as tenancy_router
+from app.tenancy.setup import install_tenancy
 from app.workflows.execution import JOB_KIND as RUN_JOB_KIND
 from app.workflows.execution import RunExecuteHandler, WorkflowRunService
 from app.workflows.router import router as workflows_router
@@ -225,8 +228,8 @@ def create_app(settings: Settings) -> FastAPI:
             logger.warning('stale run interruption skipped: schema not ready')
 
         # Tenant isolation startup
-        startup_registration()
-        install_tenant_filter()
+        install_tenancy()
+        install_logging_context()
         logger.info('Tenant registry and filter installed (enforcement mode)')
         assert_instrumentation()
 
@@ -264,6 +267,7 @@ def create_app(settings: Settings) -> FastAPI:
             finally:
                 reset_context()
 
+    app.add_middleware(AccessLogMiddleware)
     app.add_middleware(TenantContextMiddleware)
     app.add_middleware(RequestTraceMiddleware)
     install_error_handlers(app)

@@ -1113,7 +1113,14 @@ def test_0033_metadata_org_contract():
     without_org_fk = {
         'aigc_tenant_lifecycle_event', 'aigc_tenant_deletion', 'aigc_tenant_deletion_step',
     }
-    for table in Base.metadata.tables.values():
+    # Other tests register extra tables on the shared ``Base`` (e.g. test-only models), so
+    # restrict the production contract to the application's own ORM modules. This mirrors
+    # ``orm_schema`` above and keeps the assertion over exactly the migrated tables.
+    app_tables = [
+        mapper.local_table for mapper in Base.registry.mappers
+        if mapper.class_.__module__ in ORM_MODULES
+    ]
+    for table in app_tables:
         column = table.columns.get('organization_id')
         if column is None:
             continue
