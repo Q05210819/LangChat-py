@@ -1,6 +1,6 @@
 import type { RouteRecordRaw } from 'vue-router';
 
-import { Info, LayoutDashboard, Store } from '@vben/icons';
+import { Coins, Info, LayoutDashboard, Store } from '@vben/icons';
 
 const routes: RouteRecordRaw[] = [
   // ========================
@@ -93,6 +93,21 @@ const routes: RouteRecordRaw[] = [
       keepAlive: true,
       order: 1,
       title: 'menu.overview',
+    },
+  },
+
+  // ========================
+  // 订阅与用量
+  // ========================
+  {
+    path: '/billing',
+    name: 'Billing',
+    component: () => import('#/views/billing/index.vue'),
+    meta: {
+      icon: Coins,
+      keepAlive: true,
+      order: 3,
+      title: 'menu.billing',
     },
   },
 

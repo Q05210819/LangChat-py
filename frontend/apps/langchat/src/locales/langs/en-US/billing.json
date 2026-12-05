@@ -1,0 +1,49 @@
+{
+  "title": "Subscription & Usage",
+  "subtitle": "View your current plan, subscription status and resource usage for this period. Contact your administrator to change plans or renew.",
+  "plan": "Current Plan",
+  "status": "Status",
+  "currentPeriod": "Current Period",
+  "trialEndsAt": "Trial Ends",
+  "seats": "Seats",
+  "cancelAtPeriodEnd": "Cancel at Period End",
+  "provider": "Provider",
+  "yes": "Yes",
+  "no": "No",
+  "unlimited": "Unlimited",
+  "notAvailable": "—",
+  "loadError": "Failed to load billing information. Please try again later.",
+  "retry": "Retry",
+  "usage": {
+    "title": "Usage This Period",
+    "empty": "This plan has no resource quotas configured.",
+    "used": "Used",
+    "limit": "Limit",
+    "remaining": "Remaining",
+    "metric": "Resource",
+    "window": "Window"
+  },
+  "statuses": {
+    "NONE": "Not Subscribed",
+    "TRIALING": "Trial",
+    "ACTIVE": "Active",
+    "PAST_DUE": "Past Due",
+    "SUSPENDED": "Suspended",
+    "CANCELED": "Canceled",
+    "INCOMPLETE": "Incomplete"
+  },
+  "windows": {
+    "DAY": "Daily",
+    "MONTH": "Monthly",
+    "TOTAL": "Total",
+    "RUN": "Per Run"
+  },
+  "suspended": {
+    "title": "Subscription Suspended",
+    "description": "Your subscription is suspended. You can still view billing and historical data, but billable resources are unavailable. Contact your administrator to renew and restore service."
+  },
+  "pastDue": {
+    "title": "Subscription Past Due",
+    "description": "This period's invoice is unpaid. Service will be suspended when the grace period ends. Please contact your administrator to renew."
+  }
+}
