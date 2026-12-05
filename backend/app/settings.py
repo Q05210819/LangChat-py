@@ -202,6 +202,21 @@ class Settings(BaseSettings):
     login_lockout_seconds: int = Field(default=900, gt=0)
     disposable_email_domains: tuple[str, ...] = ()
 
+    # Billing provider abstraction (Wave 4-B). The default is deliberately unconfigured:
+    # every provider call fails closed with BILLING_PROVIDER_UNCONFIGURED/503 rather than
+    # pretending a payment succeeded. A deployment explicitly selects the deterministic
+    # ``fake`` provider for development and sets a webhook secret to sign deliveries.
+    billing_provider: Literal['unset', 'fake'] = 'unset'
+    billing_webhook_secret: SecretStr | None = None
+    billing_currency: str = "CNY"
+    billing_period_days: int = Field(default=30, gt=0, le=366)
+    # After the paid period ends, PAST_DUE is usable for ``billing_grace_days``; suspension
+    # follows after an optional additional ``billing_suspend_after_days``.
+    billing_grace_days: int = Field(default=7, ge=0, le=365)
+    billing_suspend_after_days: int = Field(default=0, ge=0, le=365)
+    billing_cancel_after_days: int = Field(default=30, ge=0, le=3650)
+    billing_tick_seconds: int = Field(default=60, gt=0)
+
     # M6 WS4 media generation. Disabled by default with no provider (owner decision 4): the
     # routes return an explicit MEDIA_PROVIDER_UNAVAILABLE/503 instead of fabricating output.
     # Enabling requires a deployment to register a MediaAdapter for the selected provider.
