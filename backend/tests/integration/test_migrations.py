@@ -38,7 +38,7 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0024_child_org_columns'
+HEAD = '0025_child_org_backfill'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
@@ -396,6 +396,90 @@ def test_0024_adds_nullable_org_columns_and_indexes(tmp_path):
     # The column is intentionally nullable until 0025 has backfilled the values.
     alembic(tmp_path, url, 'downgrade', '0023_sessions_tenant_binding')
     alembic(tmp_path, url, 'upgrade', '0024_child_org_columns')
+
+
+def test_0025_backfills_child_org_ids_and_enforces_not_null(tmp_path):
+    database = tmp_path / 'child-org-backfill.db'
+    url = sqlite_url(database).render_as_string()
+
+    alembic(tmp_path, url, 'upgrade', '0024_child_org_columns')
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO organizations (id, name) VALUES ('org-x', 'Org X')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO users (organization_id, username, password_hash, status, "
+                "id, create_time, update_time) VALUES "
+                "('org-x', 'u1', 'h', 1, 'u1', 0, 0)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO roles (organization_id, name, code, builtin, id, "
+                "create_time, update_time) VALUES ('org-x', 'Role 1', 'R1', 0, 'r1', 0, 0)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO aigc_prompt_template (organization_id, owner_id, name, "
+                "visibility, status, id, create_time, update_time) VALUES "
+                "('org-x', 'u1', 'PT', 'PRIVATE', 'PUBLISHED', 'pt1', 0, 0)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO aigc_workflow (organization_id, owner_id, name, status, "
+                "visibility, id, create_time, update_time) VALUES "
+                "('org-x', 'u1', 'WF', 'DRAFT', 'PRIVATE', 'wf1', 0, 0)"
+            )
+            # Child rows created before 0025 carry no organization_id yet.
+            connection.exec_driver_sql(
+                "INSERT INTO user_roles (user_id, role_id) VALUES ('u1', 'r1')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO aigc_prompt_template_revision ("
+                "id, template_id, revision_no, schema_version, content, variables_json, "
+                "create_time) VALUES ('ptr1', 'pt1', 1, 1, 'hello', '[]', 0)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO aigc_workflow_revision ("
+                "id, workflow_id, revision_no, schema_version, definition_json, "
+                "create_time) VALUES ('wfr1', 'wf1', 1, 1, '{}', 0)"
+            )
+    finally:
+        engine.dispose()
+
+    alembic(tmp_path, url, 'upgrade', 'head')
+
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.connect() as connection:
+            for table in (
+                'user_roles', 'aigc_prompt_template_revision', 'aigc_workflow_revision',
+            ):
+                values = [row[0] for row in connection.exec_driver_sql(
+                    f'SELECT organization_id FROM {table}'
+                )]
+                assert values == ['org-x'], table
+        # NOT NULL is now enforced for every child table.
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "INSERT INTO aigc_prompt_template_revision ("
+                    "id, template_id, revision_no, schema_version, content, "
+                    "variables_json, create_time, organization_id) VALUES "
+                    "('ptr2', 'pt1', 2, 1, 'x', '[]', 0, NULL)"
+                )
+    finally:
+        engine.dispose()
+
+    inspector = inspect(create_engine(sqlite_url(database, 'sqlite')))
+    try:
+        for table in ('user_roles', 'aigc_agent_revision'):
+            columns = {column['name']: column for column in inspector.get_columns(table)}
+            assert columns['organization_id']['nullable'] is False
+    finally:
+        inspector.bind.dispose()
+
+    # Round-trip: downgrade restores the nullable column, re-upgrade re-enforces NOT NULL.
+    alembic(tmp_path, url, 'downgrade', '0024_child_org_columns')
+    alembic(tmp_path, url, 'upgrade', 'head')
 
 
 def test_0023_binds_sessions_to_tenant_and_backfills_accounts(tmp_path):

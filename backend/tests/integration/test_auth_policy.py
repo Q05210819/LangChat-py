@@ -199,7 +199,7 @@ async def test_crud_routes_menu_tree_and_cross_org_relations(auth_app):
         db.add(viewer)
         await db.flush()
         viewer_id = viewer.id
-        db.add(UserRole(user_id=viewer_id, role_id='role_user'))
+        db.add(UserRole(organization_id='org_default', user_id=viewer_id, role_id='role_user'))
     viewer_headers = {'Authorization': (await login(client, 'viewer', password))['tokenValue']}
     viewer_routes = (await client.get('/api/v1/auth/access-routes', headers=viewer_headers)).json()['data']
     viewer_paths = {route['path'] for route in viewer_routes}
@@ -254,7 +254,7 @@ async def test_session_expiry_menu_permission_revocation_and_seed_preserves_edit
         db.add(user)
         await db.flush()
         user_id = user.id
-        db.add(UserRole(user_id=user_id, role_id='role_ops'))
+        db.add(UserRole(organization_id='org_default', user_id=user_id, role_id='role_ops'))
     operator = {'Authorization': (await login(client, 'operator', password))['tokenValue']}
     me = (await client.get('/api/v1/auth/me', headers=operator)).json()['data']
     assert 'aigc:model:list' in me['permissions']

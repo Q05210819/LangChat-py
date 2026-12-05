@@ -51,8 +51,8 @@ class WorkspaceFile(Identity, Base):
         ),
     )
 
-    organization_id: Mapped[str | None] = mapped_column(
-        ForeignKey('organizations.id'), nullable=True,
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
     )
     workspace_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_workspace.id', ondelete='CASCADE'), index=True,

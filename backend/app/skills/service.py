@@ -262,6 +262,7 @@ class SkillService:
         # unpacked snapshot size instead.
         size = package_size or total
         version = SkillVersion(
+            organization_id=skill.organization_id,
             id=version_id,
             skill_id=skill.id,
             version_no=(last or 0) + 1,

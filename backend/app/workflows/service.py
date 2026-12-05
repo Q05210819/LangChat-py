@@ -319,6 +319,7 @@ class WorkflowService:
             WorkflowRevision.workflow_id == row.id,
         ))
         revision = WorkflowRevision(
+            organization_id=row.organization_id,
             id=uuid4().hex, workflow_id=row.id, revision_no=(last or 0) + 1,
             schema_version=1,
             definition_json=json.dumps(definition, ensure_ascii=False),
@@ -572,6 +573,7 @@ class WorkflowService:
             WorkflowTemplateRevision.revision_no,
         )).where(WorkflowTemplateRevision.template_id == row.id))
         revision = WorkflowTemplateRevision(
+            organization_id=row.organization_id,
             id=uuid4().hex, template_id=row.id, revision_no=(last or 0) + 1,
             schema_version=1,
             definition_json=json.dumps(definition, ensure_ascii=False),

@@ -213,6 +213,7 @@ class WorkspaceService:
                 'WORKSPACE_ARTIFACT_RUN_REQUIRED', '产物文件必须关联运行', 400,
             )
         row = WorkspaceFile(
+            organization_id=workspace.organization_id,
             workspace_id=workspace.id, oss_id=oss_id, path=path, name=name,
             media_type=media_type, size=size, kind=kind, run_id=run_id,
             created_by=principal.user_id, create_time=now_ms(),

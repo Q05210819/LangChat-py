@@ -154,8 +154,8 @@ class SegmentVector(Identity, Audit, Base):
         ),
     )
 
-    organization_id: Mapped[str | None] = mapped_column(
-        ForeignKey('organizations.id'), nullable=True,
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
     )
     generation_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_index_generation.id', ondelete='CASCADE'), index=True,
@@ -187,8 +187,8 @@ class SegmentSearch(Identity, Audit, Base):
         ),
     )
 
-    organization_id: Mapped[str | None] = mapped_column(
-        ForeignKey('organizations.id'), nullable=True,
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
     )
     segment_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_segment.id', ondelete='CASCADE'), index=True,

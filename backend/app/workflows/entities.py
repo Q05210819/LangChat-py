@@ -59,8 +59,8 @@ class WorkflowRevision(Base):
     id: Mapped[str] = mapped_column(
         String(50), primary_key=True, default=lambda: uuid4().hex,
     )
-    organization_id: Mapped[str | None] = mapped_column(
-        ForeignKey('organizations.id'), nullable=True,
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
     )
     workflow_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_workflow.id', ondelete='CASCADE'), index=True,
@@ -102,8 +102,8 @@ class WorkflowTemplateRevision(Base):
     id: Mapped[str] = mapped_column(
         String(50), primary_key=True, default=lambda: uuid4().hex,
     )
-    organization_id: Mapped[str | None] = mapped_column(
-        ForeignKey('organizations.id'), nullable=True,
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
     )
     template_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_workflow_template.id', ondelete='CASCADE'), index=True,

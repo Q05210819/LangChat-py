@@ -93,8 +93,8 @@ class UserRole(Base):
     __table_args__ = (
         Index('ix_user_roles_organization_id_user_id', 'organization_id', 'user_id'),
     )
-    organization_id: Mapped[str | None] = mapped_column(
-        ForeignKey('organizations.id'), nullable=True,
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
     )
     user_id: Mapped[str] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
     role_id: Mapped[str] = mapped_column(ForeignKey('roles.id', ondelete='CASCADE'), primary_key=True)
@@ -105,8 +105,8 @@ class RoleMenu(Base):
     __table_args__ = (
         Index('ix_role_menus_organization_id_role_id', 'organization_id', 'role_id'),
     )
-    organization_id: Mapped[str | None] = mapped_column(
-        ForeignKey('organizations.id'), nullable=True,
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
     )
     role_id: Mapped[str] = mapped_column(ForeignKey('roles.id', ondelete='CASCADE'), primary_key=True)
     menu_id: Mapped[str] = mapped_column(ForeignKey('menus.id', ondelete='CASCADE'), primary_key=True)
@@ -163,8 +163,8 @@ class UserDepartment(Base):
         Index('ix_user_departments_organization_id_user_id', 'organization_id', 'user_id'),
     )
 
-    organization_id: Mapped[str | None] = mapped_column(
-        ForeignKey('organizations.id'), nullable=True,
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
     )
     user_id: Mapped[str] = mapped_column(
         ForeignKey('users.id', ondelete='CASCADE'), primary_key=True,

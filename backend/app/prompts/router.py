@@ -82,8 +82,9 @@ async def instantiate_prompt(
             '工作流/智能体型应用需要已发布的工作流版本',
             400,
         )
-    from app.prompts.service import render
     import json
+
+    from app.prompts.service import render
 
     variables = json.loads(revision.variables_json or '[]')
     rendered = render(revision.content, variables, body.variables)

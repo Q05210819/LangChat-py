@@ -78,8 +78,8 @@ class QuotaReservation(Identity, Base):
             'organization_id', 'quota_id',
         ),
     )
-    organization_id: Mapped[str | None] = mapped_column(
-        ForeignKey('organizations.id'), nullable=True,
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
     )
     quota_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_quota.id', ondelete='CASCADE'), index=True,
@@ -122,8 +122,8 @@ class CostAlertEvent(Identity, Base):
             'organization_id', 'alert_id',
         ),
     )
-    organization_id: Mapped[str | None] = mapped_column(
-        ForeignKey('organizations.id'), nullable=True,
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
     )
     alert_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_cost_alert.id', ondelete='CASCADE'), index=True,

@@ -91,8 +91,8 @@ class SemanticModelRevision(Identity, Base):
         ),
     )
 
-    organization_id: Mapped[str | None] = mapped_column(
-        ForeignKey('organizations.id'), nullable=True,
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
     )
     semantic_model_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_semantic_model.id', ondelete='CASCADE'), index=True,
@@ -151,8 +151,8 @@ class QueryExecution(Identity, Base):
         ),
     )
 
-    organization_id: Mapped[str | None] = mapped_column(
-        ForeignKey('organizations.id'), nullable=True,
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
     )
     query_review_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_query_review.id', ondelete='CASCADE'), index=True,
@@ -179,8 +179,8 @@ class DatasourceScopeRule(Identity, Audit, Base):
         ),
     )
 
-    organization_id: Mapped[str | None] = mapped_column(
-        ForeignKey('organizations.id'), nullable=True,
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
     )
     scope_grant_id: Mapped[str | None] = mapped_column(
         ForeignKey('aigc_data_scope_grant.id', ondelete='SET NULL'), index=True,

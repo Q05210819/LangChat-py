@@ -338,6 +338,7 @@ class ConnectorService:
                 )
             names.add(item.tool_name)
             operation = OpenApiOperation(
+                organization_id=row.organization_id,
                 connector_id=row.id,
                 operation_key=item.operation_key, operation_id=item.operation_id,
                 http_method=item.http_method, path=item.path,

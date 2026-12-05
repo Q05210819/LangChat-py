@@ -501,6 +501,7 @@ class SemanticModelService:
         definition: dict[str, Any],
     ) -> SemanticModelRevision:
         revision = SemanticModelRevision(
+            organization_id=model.organization_id,
             semantic_model_id=model.id,
             revision_no=await self._next_revision_no(db, model.id),
             schema_version=str(definition.get('schemaVersion', SCHEMA_VERSION)),

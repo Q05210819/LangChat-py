@@ -103,6 +103,7 @@ class VectorStore:
             return
         for segment, vector in items:
             self.db.add(SegmentVector(
+                organization_id=self.generation.organization_id,
                 generation_id=self.generation.id,
                 segment_id=segment.id,
                 knowledge_id=segment.knowledge_id,

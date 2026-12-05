@@ -7,7 +7,6 @@ and no model call is ever claimed. No network is touched and no result is fabric
 
 import json
 import secrets
-from dataclasses import dataclass
 
 import pytest
 from sqlalchemy import select
@@ -33,8 +32,8 @@ from app.memory.context import (
 )
 from app.memory.embedding import (
     EMBED_JOB_KIND,
-    MemoryEmbedJobHandler,
     MemoryEmbeddingService,
+    MemoryEmbedJobHandler,
 )
 from app.memory.entities import (
     MEMORY_ACTIVE,
@@ -124,7 +123,10 @@ async def database(tmp_path):
         await session.flush()
         session.add(Department(id='dept-1', organization_id=ORG, name='研发'))
         await session.flush()
-        session.add(UserDepartment(user_id='alice', department_id='dept-1', is_primary=True))
+        session.add(UserDepartment(
+            organization_id=ORG, user_id='alice', department_id='dept-1',
+            is_primary=True,
+        ))
         session.add(Model(
             id=EMBED_MODEL_ID, organization_id=ORG, name='embed',
             type='EMBEDDINGS', provider='OPENAI', model='text-embedding-3',

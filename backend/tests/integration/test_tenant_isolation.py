@@ -115,7 +115,10 @@ async def test_department_scope_ignores_memberships_in_another_organization(data
     db, _ = database
     async with db.sessions.begin() as session:
         # A stray membership row pointing at another tenant's department.
-        session.add(UserDepartment(user_id='alice', department_id='dept-foreign', is_primary=False))
+        session.add(UserDepartment(
+            organization_id=ORG, user_id='alice', department_id='dept-foreign',
+            is_primary=False,
+        ))
         session.add(DataScopeGrant(
             organization_id=ORG, subject_type='USER', subject_id='alice',
             resource_kind='knowledge', scope_type='DEPT',

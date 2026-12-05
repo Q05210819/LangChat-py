@@ -103,8 +103,8 @@ class AgentRevision(Base):
     id: Mapped[str] = mapped_column(
         String(50), primary_key=True, default=lambda: uuid4().hex,
     )
-    organization_id: Mapped[str | None] = mapped_column(
-        ForeignKey('organizations.id'), nullable=True,
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
     )
     agent_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_agent.id', ondelete='CASCADE'), index=True,

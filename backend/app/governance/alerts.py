@@ -222,6 +222,7 @@ class CostAlertService:
         if existing is not None:
             return None
         event = CostAlertEvent(
+            organization_id=alert.organization_id,
             alert_id=alert.id,
             window_key=window,
             observed_value=observed,

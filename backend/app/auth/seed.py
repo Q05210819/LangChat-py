@@ -181,7 +181,9 @@ async def seed(db: AsyncSession, settings: Settings) -> None:
     # Only newly created roles get the initial grant set; reruns preserve revocations/additions.
     for role_id in created_roles:
         for menu_id in _ROLE_MENUS.get(role_id, ()):
-            db.add(RoleMenu(role_id=role_id, menu_id=menu_id))
+            db.add(RoleMenu(
+                organization_id=organization_id, role_id=role_id, menu_id=menu_id,
+            ))
 
     password_secret = settings.bootstrap_admin_password
     if password_secret is None:
@@ -213,7 +215,10 @@ async def seed(db: AsyncSession, settings: Settings) -> None:
                 UserRole.role_id == "role_admin",
             )
         ) is None:
-            db.add(UserRole(user_id=BOOTSTRAP_ADMIN_USER_ID, role_id="role_admin"))
+            db.add(UserRole(
+                organization_id=organization_id,
+                user_id=BOOTSTRAP_ADMIN_USER_ID, role_id="role_admin",
+            ))
 
 
 async def run() -> None:

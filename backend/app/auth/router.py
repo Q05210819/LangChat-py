@@ -252,7 +252,10 @@ async def change_user_role(body: UserRoleInput, db: DB, current: Current, *, rem
         if relation:
             await db.delete(relation)
     elif relation is None:
-        db.add(UserRole(user_id=body.user_id, role_id=body.role_id))
+        db.add(UserRole(
+            organization_id=current.principal.organization_id,
+            user_id=body.user_id, role_id=body.role_id,
+        ))
     await db.flush()
     return ok(True)
 
@@ -289,7 +292,10 @@ async def change_role_menu(body: RoleMenuInput, db: DB, current: Current, *, rem
     if remove and relation:
         await db.delete(relation)
     elif not remove and relation is None:
-        db.add(RoleMenu(role_id=body.role_id, menu_id=body.menu_id))
+        db.add(RoleMenu(
+            organization_id=role.organization_id,
+            role_id=body.role_id, menu_id=body.menu_id,
+        ))
     await db.flush()
     return ok(True)
 

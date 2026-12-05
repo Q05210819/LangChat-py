@@ -136,8 +136,8 @@ class RunCheckpointRef(Base):
         Index('ix_aigc_run_checkpoint_ref_organization_id', 'organization_id'),
     )
 
-    organization_id: Mapped[str | None] = mapped_column(
-        ForeignKey('organizations.id'), nullable=True,
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
     )
     run_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_run.id', ondelete='CASCADE'), primary_key=True,

@@ -11,7 +11,7 @@ from fastapi import APIRouter, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.entities import Agent, AgentApiKey, APP_TYPES
+from app.agents.entities import APP_TYPES, Agent, AgentApiKey
 from app.agents.service import AgentService
 from app.api.errors import PlatformDTO, PlatformError, ok
 from app.auth.data_scope import visible_predicate

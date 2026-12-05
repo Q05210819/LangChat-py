@@ -57,8 +57,8 @@ class OpenApiOperation(Identity, Audit, Base):
         ),
     )
 
-    organization_id: Mapped[str | None] = mapped_column(
-        ForeignKey('organizations.id'), nullable=True,
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
     )
     connector_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_openapi_connector.id', ondelete='CASCADE'), index=True,

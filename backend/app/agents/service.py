@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.entities import Agent, AgentRevision, APP_TYPES
+from app.agents.entities import APP_TYPES, Agent, AgentRevision
 from app.agents.schemas import AgentDTO, AgentInput
 from app.api.errors import PlatformError
 from app.auth.data_scope import visible_predicate
@@ -350,6 +350,7 @@ class AgentService:
             AgentRevision.agent_id == row.id,
         ))
         revision = AgentRevision(
+            organization_id=row.organization_id,
             agent_id=row.id,
             revision_no=(last or 0) + 1,
             schema_version=1,

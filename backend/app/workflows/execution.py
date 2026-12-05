@@ -836,7 +836,11 @@ class WorkflowRunService:
         async with self.database.sessions.begin() as db:
             ref = await db.get(RunCheckpointRef, run_id)
             if ref is None:
+                run = await db.get(Run, run_id)
+                if run is None:
+                    return
                 db.add(RunCheckpointRef(
+                    organization_id=run.organization_id,
                     run_id=run_id, checkpoint_id=str(checkpoint_id),
                     namespace=str(namespace)[:200], schema_version=1, updated_at=now,
                 ))

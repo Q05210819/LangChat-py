@@ -300,6 +300,7 @@ async def set_user_departments(user_id: str, body: UserDepartmentsInput, db: DB,
     await db.execute(delete(UserDepartment).where(UserDepartment.user_id == user_id))
     for department_id in department_ids:
         db.add(UserDepartment(
+            organization_id=current.principal.organization_id,
             user_id=user_id, department_id=department_id,
             is_primary=department_id == primary_id,
         ))

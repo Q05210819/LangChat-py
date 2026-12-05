@@ -52,8 +52,8 @@ class SkillVersion(Identity, Audit, Base):
         ),
     )
 
-    organization_id: Mapped[str | None] = mapped_column(
-        ForeignKey('organizations.id'), nullable=True,
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id'),
     )
     skill_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_skill.id', ondelete='CASCADE'), index=True,

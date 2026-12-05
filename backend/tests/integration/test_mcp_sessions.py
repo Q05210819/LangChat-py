@@ -155,7 +155,7 @@ async def mcp_app(tmp_path):
             await seed(db, settings)
             db.add(User(id='alice', organization_id=ORG, username='alice', status=1,
                         password_hash=hash_password(PASSWORD)))
-            db.add(UserRole(user_id='alice', role_id='role_ops'))
+            db.add(UserRole(organization_id=ORG, user_id='alice', role_id='role_ops'))
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url='http://test',
         ) as client:
