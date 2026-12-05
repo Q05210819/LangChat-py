@@ -34,13 +34,14 @@ import app.prompts.entities  # noqa: F401
 import app.runtime.entities  # noqa: F401
 import app.sandbox.entities  # noqa: F401
 import app.skills.entities  # noqa: F401
+import app.tenancy.entities  # noqa: F401
 import app.workflows.entities  # noqa: F401
 import app.workspace.entities  # noqa: F401
 from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0032_billing_lifecycle'
+HEAD = '0033_tenant_lifecycle'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
@@ -49,7 +50,7 @@ ORM_MODULES = (
     'app.workflows.entities', 'app.connectors.entities', 'app.a2a.entities',
     'app.memory.entities', 'app.governance.entities', 'app.workspace.entities',
     'app.sandbox.entities', 'app.media.entities', 'app.features.entities',
-    'app.billing.entities',
+    'app.billing.entities', 'app.tenancy.entities',
 )
 
 pytestmark = pytest.mark.skipif(UV is None, reason='uv is required to run the Alembic CLI')
@@ -173,7 +174,10 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'plans', 'plan_quotas', 'subscriptions',
                              'usage_counters', 'usage_events',
                              'billing_events', 'invoices', 'payments',
-                             'billing_scheduler_state'}
+                             'billing_scheduler_state',
+                             'aigc_tenant_lifecycle_event', 'aigc_tenant_deletion',
+                             'aigc_tenant_deletion_step', 'aigc_checkpoint_thread',
+                             'aigc_tenant_metric'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -889,9 +893,62 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'CREATE POLICY "billing_events_tenant_isolation" ON "billing_events"',
         'CREATE POLICY "invoices_tenant_isolation" ON "invoices"',
         'CREATE POLICY "payments_tenant_isolation" ON "payments"',
+        # 0033 tenant lifecycle, GDPR ledgers, checkpoint mapping and metrics
+        'CREATE TABLE aigc_tenant_lifecycle_event',
+        'CREATE TABLE aigc_tenant_deletion',
+        'CREATE TABLE aigc_tenant_deletion_step',
+        'CREATE TABLE aigc_checkpoint_thread',
+        'CREATE TABLE aigc_tenant_metric',
+        'CONSTRAINT aigc_tenant_lifecycle_event_org_idem_key '
+        'UNIQUE (organization_id, idempotency_key)',
+        'CONSTRAINT aigc_tenant_deletion_idempotency_key_key UNIQUE (idempotency_key)',
+        'CONSTRAINT aigc_tenant_deletion_step_deletion_id_step_key_key '
+        'UNIQUE (deletion_id, step_key)',
+        'CONSTRAINT aigc_tenant_metric_org_metric_window_dim_key '
+        'UNIQUE (organization_id, metric, window_kind, window_start, dimension_key)',
+        'ALTER TABLE organizations ADD COLUMN lifecycle_state '
+        "VARCHAR(20) DEFAULT 'ACTIVE' NOT NULL",
+        'ALTER TABLE organizations ADD COLUMN deactivated_at BIGINT',
+        'ALTER TABLE aigc_a2a_peer DROP CONSTRAINT aigc_a2a_peer_organization_id_fkey',
+        'ALTER TABLE aigc_a2a_peer ADD CONSTRAINT aigc_a2a_peer_organization_id_fkey '
+        'FOREIGN KEY(organization_id) REFERENCES organizations (id) ON DELETE CASCADE',
+        'ALTER TABLE users ADD CONSTRAINT users_organization_id_fkey '
+        'FOREIGN KEY(organization_id) REFERENCES organizations (id) ON DELETE CASCADE',
+        'CREATE INDEX ix_aigc_a2a_peer_organization_id_id '
+        'ON aigc_a2a_peer (organization_id, id)',
+        'CREATE INDEX ix_aigc_media_task_organization_id_id '
+        'ON aigc_media_task (organization_id, id)',
+        'CREATE INDEX ix_aigc_run_checkpoint_ref_organization_id_run_id '
+        'ON aigc_run_checkpoint_ref (organization_id, run_id)',
+        'CREATE INDEX ix_aigc_checkpoint_thread_organization_id_created_at '
+        'ON aigc_checkpoint_thread (organization_id, created_at)',
+        'CREATE INDEX ix_aigc_tenant_metric_organization_id_metric_window_start '
+        'ON aigc_tenant_metric (organization_id, metric, window_start)',
+        'INSERT INTO aigc_checkpoint_thread',
+        'CREATE POLICY "aigc_tenant_lifecycle_event_tenant_isolation" '
+        'ON "aigc_tenant_lifecycle_event"',
+        'CREATE POLICY "aigc_tenant_deletion_tenant_isolation" '
+        'ON "aigc_tenant_deletion"',
+        'CREATE POLICY "aigc_tenant_deletion_step_tenant_isolation" '
+        'ON "aigc_tenant_deletion_step"',
+        'CREATE POLICY "aigc_checkpoint_thread_tenant_isolation" '
+        'ON "aigc_checkpoint_thread"',
+        'CREATE POLICY "aigc_tenant_metric_tenant_isolation" '
+        'ON "aigc_tenant_metric"',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout
+    # Exactly the 66 bare org FKs are rewritten to cascade; the 10 already-cascading ones
+    # (created by their own migrations) and the 2 new tables are not rewritten.
+    assert result.stdout.count('DROP CONSTRAINT') == 66
+    assert sum(
+        line.startswith('CREATE INDEX ix_') and '_organization_id_id ON ' in line
+        for line in result.stdout.splitlines()
+    ) == 47
+    assert result.stdout.count(
+        'CREATE INDEX ix_aigc_run_checkpoint_ref_organization_id_run_id ON '
+        'aigc_run_checkpoint_ref (organization_id, run_id)'
+    ) == 1
     output = result.stdout + result.stderr
     for fragment in (placeholder, 'placeholder%pw@x', 'placeholder'):
         assert fragment not in output
@@ -983,3 +1040,96 @@ def test_0031_seeds_plans_quotas_and_subscriptions(tmp_path):
     assert ('org_acme', 'plan_free', 'ACTIVE') in subscriptions
     assert org_plan.get('org_default') == 'plan_legacy'
     assert org_plan.get('org_acme') == 'plan_free'
+
+
+def _migration_0033():
+    """Import the revision file (its name is not a Python identifier)."""
+    import importlib.util
+
+    path = BACKEND / 'migrations' / 'versions' / '0033_tenant_lifecycle.py'
+    spec = importlib.util.spec_from_file_location('migration_0033', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_0033_lifecycle_columns_and_checkpoint_backfill(tmp_path):
+    """Existing organizations become ACTIVE; the thread mapping backfill is idempotent."""
+    database = tmp_path / 'lifecycle.db'
+    url = sqlite_url(database).render_as_string()
+    # Stop at 0032 so we can plant an organization and runs that predate the migration.
+    alembic(tmp_path, url, 'upgrade', '0032_billing_lifecycle')
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO organizations (id, name) VALUES ('org_a', 'A')"
+            )
+            for run_id, thread_id in (
+                ('run_a1', 'thread-a'), ('run_a2', 'thread-a'), ('run_b1', 'thread-b'),
+            ):
+                connection.exec_driver_sql(
+                    "INSERT INTO aigc_run "
+                    "(id, organization_id, principal_id, status, create_time, "
+                    "update_time, checkpoint_thread_id) "
+                    "VALUES (?, 'org_a', 'user_a', 'SUCCEEDED', 1, 1, ?)",
+                    (run_id, thread_id),
+                )
+    finally:
+        engine.dispose()
+
+    alembic(tmp_path, url, 'upgrade', 'head')
+
+    database_engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with database_engine.connect() as connection:
+            assert connection.exec_driver_sql(
+                'SELECT lifecycle_state FROM organizations WHERE id = \'org_a\''
+            ).scalar() == 'ACTIVE'
+
+            backfill = _migration_0033()._SQLITE_BACKFILL
+            # Running the backfill again must not duplicate an existing thread mapping.
+            for _ in range(2):
+                with database_engine.begin() as write:
+                    write.exec_driver_sql(backfill)
+            rows = connection.exec_driver_sql(
+                'SELECT thread_id, run_id, organization_id, scope '
+                'FROM aigc_checkpoint_thread ORDER BY thread_id'
+            ).fetchall()
+            # Two runs shared thread-a; the mapping keeps only the first insert.
+            assert [row[0] for row in rows] == ['thread-a', 'thread-b']
+            assert rows[0][2] == rows[1][2] == 'org_a'
+            assert {row[3] for row in rows} == {'workflow'}
+            assert connection.exec_driver_sql(
+                'SELECT count(*) FROM aigc_checkpoint_thread'
+            ).scalar() == 2
+    finally:
+        database_engine.dispose()
+
+
+def test_0033_metadata_org_contract():
+    """Every ORM tenant table is NOT NULL, org-indexed and (where FK'd) cascading."""
+    # The three ledgers deliberately have no organizations FK so they survive a purge.
+    without_org_fk = {
+        'aigc_tenant_lifecycle_event', 'aigc_tenant_deletion', 'aigc_tenant_deletion_step',
+    }
+    for table in Base.metadata.tables.values():
+        column = table.columns.get('organization_id')
+        if column is None:
+            continue
+        assert column.nullable is False, table.name
+        leading = any(list(index.columns)[0].name == 'organization_id'
+                      for index in table.indexes)
+        leading = leading or any(
+            constraint.__class__.__name__ == 'UniqueConstraint'
+            and list(constraint.columns)[0].name == 'organization_id'
+            for constraint in table.constraints
+        )
+        assert leading, f'{table.name} lacks a leading organization_id index'
+        org_fks = [fk for fk in table.foreign_keys
+                   if fk.parent.name == 'organization_id']
+        if table.name in without_org_fk:
+            assert org_fks == [], table.name
+        else:
+            assert org_fks, table.name
+            assert all(fk.ondelete == 'CASCADE' for fk in org_fks), table.name

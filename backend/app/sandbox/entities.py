@@ -6,7 +6,7 @@ container against a workspace. The image is always selected from a server-side a
 private ``aigc_oss`` object and only the summary/file id/hash are exposed.
 """
 
-from sqlalchemy import BigInteger, Boolean, ForeignKey, Integer, String, Text
+from sqlalchemy import BigInteger, Boolean, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.auth.entities import Audit, Identity, now_ms
@@ -20,9 +20,12 @@ SANDBOX_LANGUAGES = frozenset({'python'})
 
 class SandboxExecution(Identity, Audit, Base):
     __tablename__ = 'aigc_sandbox_execution'
+    __table_args__ = (
+        Index('ix_aigc_sandbox_execution_organization_id_id', 'organization_id', 'id'),
+    )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     owner_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
     department_id: Mapped[str | None] = mapped_column(String(50), index=True)

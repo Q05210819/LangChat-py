@@ -190,6 +190,8 @@ class Subscription(Identity, Base):
 
     __tablename__ = 'subscriptions'
     __table_args__ = (
+        Index('ix_subscriptions_organization_id_id', 'organization_id', 'id'),
+
         UniqueConstraint('organization_id', name='uq_subscriptions_organization_id'),
     )
 
@@ -322,6 +324,8 @@ class Payment(Identity, Base):
 
     __tablename__ = 'payments'
     __table_args__ = (
+        Index('ix_payments_organization_id_id', 'organization_id', 'id'),
+
         UniqueConstraint('external_ref', name='uq_payments_external_ref'),
     )
 

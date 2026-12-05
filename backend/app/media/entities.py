@@ -20,11 +20,13 @@ MEDIA_MODALITIES = frozenset({'IMAGE', 'OCR', 'VIDEO'})
 class MediaTask(Identity, Audit, Base):
     __tablename__ = 'aigc_media_task'
     __table_args__ = (
+        Index('ix_aigc_media_task_organization_id_id', 'organization_id', 'id'),
+
         Index('ix_aigc_media_task_owner_status', 'owner_id', 'status'),
         Index('ix_aigc_media_task_job_id', 'job_id'),
     )
 
-    organization_id: Mapped[str] = mapped_column(ForeignKey('organizations.id'))
+    organization_id: Mapped[str] = mapped_column(ForeignKey('organizations.id', ondelete='CASCADE'))
     owner_id: Mapped[str] = mapped_column(ForeignKey('users.id'))
     department_id: Mapped[str | None] = mapped_column(String(50))
     run_id: Mapped[str | None] = mapped_column(String(50))

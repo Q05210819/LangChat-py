@@ -211,3 +211,18 @@ async def test_bypass_block_requires_context():
         # No context set → should raise.
         async with bypass_block():
             pass
+
+def test_wave5_lifecycle_models_are_tenant_scoped():
+    """The five Wave 5 tables are classified as tenant models, not parent-scoped."""
+    from app.tenancy import entities as wave5
+    from app.tenancy.registry import TENANT_MODELS, startup_registration
+
+    startup_registration()
+    for model in (
+        wave5.TenantLifecycleEvent,
+        wave5.TenantDeletion,
+        wave5.TenantDeletionStep,
+        wave5.CheckpointThread,
+        wave5.TenantMetric,
+    ):
+        assert model in TENANT_MODELS, model.__name__

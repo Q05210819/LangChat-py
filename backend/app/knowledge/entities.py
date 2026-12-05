@@ -24,9 +24,12 @@ class KnowledgeBase(Identity, Audit, Base):
     """
 
     __tablename__ = 'aigc_knowledge'
+    __table_args__ = (
+        Index('ix_aigc_knowledge_organization_id_id', 'organization_id', 'id'),
+    )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     owner_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
     department_id: Mapped[str | None] = mapped_column(String(50), index=True)
@@ -49,9 +52,12 @@ class KnowledgeDocument(Identity, Audit, Base):
     """Uploaded document plus its indexing state; segments cascade with the document."""
 
     __tablename__ = 'aigc_docs'
+    __table_args__ = (
+        Index('ix_aigc_docs_organization_id_id', 'organization_id', 'id'),
+    )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     knowledge_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_knowledge.id', ondelete='CASCADE'), index=True,
@@ -88,9 +94,12 @@ class KnowledgeSegment(Identity, Audit, Base):
     """A chunk of a document. Editing bumps ``content_revision`` and clears ``index_hash``."""
 
     __tablename__ = 'aigc_segment'
+    __table_args__ = (
+        Index('ix_aigc_segment_organization_id_id', 'organization_id', 'id'),
+    )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     knowledge_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_knowledge.id', ondelete='CASCADE'), index=True,
@@ -118,9 +127,12 @@ class IndexGeneration(Identity, Audit, Base):
     """
 
     __tablename__ = 'aigc_index_generation'
+    __table_args__ = (
+        Index('ix_aigc_index_generation_organization_id_id', 'organization_id', 'id'),
+    )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     knowledge_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_knowledge.id', ondelete='CASCADE'), index=True,
@@ -155,7 +167,7 @@ class SegmentVector(Identity, Audit, Base):
     )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'),
+        ForeignKey('organizations.id', ondelete='CASCADE'),
     )
     generation_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_index_generation.id', ondelete='CASCADE'), index=True,
@@ -188,7 +200,7 @@ class SegmentSearch(Identity, Audit, Base):
     )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'),
+        ForeignKey('organizations.id', ondelete='CASCADE'),
     )
     segment_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_segment.id', ondelete='CASCADE'), index=True,

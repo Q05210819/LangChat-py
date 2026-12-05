@@ -11,6 +11,7 @@ from sqlalchemy import (
     Boolean,
     Double,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -47,9 +48,12 @@ class Memory(Identity, Audit, Base):
     """
 
     __tablename__ = 'aigc_memory'
+    __table_args__ = (
+        Index('ix_aigc_memory_organization_id_id', 'organization_id', 'id'),
+    )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     owner_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
     department_id: Mapped[str | None] = mapped_column(String(50), index=True)
@@ -78,7 +82,7 @@ class MemoryEmbedding(Identity, Audit, Base):
         ForeignKey('aigc_memory.id', ondelete='CASCADE'), index=True,
     )
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     namespace: Mapped[str] = mapped_column(String(80), default='memory')
     model_fingerprint: Mapped[str] = mapped_column(String(200))
@@ -87,6 +91,8 @@ class MemoryEmbedding(Identity, Audit, Base):
     index_status: Mapped[str] = mapped_column(String(20), default='pending', index=True)
 
     __table_args__ = (
+        Index('ix_aigc_memory_embedding_organization_id_id', 'organization_id', 'id'),
+
         UniqueConstraint('memory_id', 'model_fingerprint'),
     )
 
@@ -101,7 +107,7 @@ class ConversationSummary(Identity, Audit, Base):
     __tablename__ = 'aigc_conversation_summary'
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     conversation_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_conversation.id', ondelete='CASCADE'), index=True,
@@ -113,6 +119,8 @@ class ConversationSummary(Identity, Audit, Base):
     status: Mapped[str] = mapped_column(String(20), default='ACTIVE', index=True)
 
     __table_args__ = (
+        Index('ix_aigc_conversation_summary_organization_id_id', 'organization_id', 'id'),
+
         UniqueConstraint('conversation_id', 'source_seq_start', 'source_seq_end'),
     )
 
@@ -121,9 +129,12 @@ class MemorySetting(Identity, Audit, Base):
     """Per-user opt-in. The absence of a row means every feature is off (privacy default)."""
 
     __tablename__ = 'aigc_memory_setting'
+    __table_args__ = (
+        Index('ix_aigc_memory_setting_organization_id_id', 'organization_id', 'id'),
+    )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), unique=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=False)

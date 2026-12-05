@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request
 from redis.asyncio import Redis
 from sqlalchemy import text
 
+import app.tenancy.entities  # noqa: F401  registers lifecycle/metric ORM tables
 from app.agents.market import router as market_router
 from app.agents.router import router as agents_router
 from app.analysis.connectors import BusinessConnectorService

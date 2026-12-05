@@ -5,7 +5,7 @@ The row stores connection parameters only. Credentials live in the ``headers`` J
 change invalidates any session built from the previous fingerprint.
 """
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.auth.entities import Audit, Identity
@@ -14,9 +14,12 @@ from app.db import Base
 
 class McpServer(Identity, Audit, Base):
     __tablename__ = 'aigc_mcp'
+    __table_args__ = (
+        Index('ix_aigc_mcp_organization_id_id', 'organization_id', 'id'),
+    )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     department_id: Mapped[str | None] = mapped_column(String(50), index=True)
     uuid: Mapped[str | None] = mapped_column(String(100))

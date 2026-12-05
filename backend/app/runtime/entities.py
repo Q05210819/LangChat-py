@@ -26,9 +26,12 @@ ACTIVE_RUN_STATUSES = ('QUEUED', 'RUNNING')
 
 class Conversation(Identity, Audit, Base):
     __tablename__ = 'aigc_conversation'
+    __table_args__ = (
+        Index('ix_aigc_conversation_organization_id_id', 'organization_id', 'id'),
+    )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     owner_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
     department_id: Mapped[str | None] = mapped_column(String(50), index=True)
@@ -44,9 +47,12 @@ class Conversation(Identity, Audit, Base):
 
 class Message(Identity, Base):
     __tablename__ = 'aigc_message'
+    __table_args__ = (
+        Index('ix_aigc_message_organization_id_id', 'organization_id', 'id'),
+    )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     conversation_id: Mapped[str | None] = mapped_column(
         ForeignKey('aigc_conversation.id', ondelete='CASCADE'), index=True,
@@ -76,6 +82,8 @@ class Message(Identity, Base):
 class Run(Identity, Base):
     __tablename__ = 'aigc_run'
     __table_args__ = (
+        Index('ix_aigc_run_organization_id_id', 'organization_id', 'id'),
+
         Index(
             'uq_aigc_run_active_conversation', 'conversation_id', unique=True,
             sqlite_where=text("status IN ('QUEUED', 'RUNNING')"),
@@ -84,7 +92,7 @@ class Run(Identity, Base):
     )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     principal_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
     # Nullable for durable workflow runs: a workflow is not necessarily wrapped in an
@@ -132,12 +140,13 @@ class RunCheckpointRef(Base):
 
     __tablename__ = 'aigc_run_checkpoint_ref'
     __table_args__ = (
+        Index('ix_aigc_run_checkpoint_ref_organization_id_run_id', 'organization_id', 'run_id'),
         # ``run_id`` is the primary key, so a plain tenant index is enough for scans.
         Index('ix_aigc_run_checkpoint_ref_organization_id', 'organization_id'),
     )
 
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'),
+        ForeignKey('organizations.id', ondelete='CASCADE'),
     )
     run_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_run.id', ondelete='CASCADE'), primary_key=True,
@@ -150,13 +159,15 @@ class RunCheckpointRef(Base):
 
 class RunEventRow(Identity, Base):
     __tablename__ = 'aigc_run_event'
-    __table_args__ = (UniqueConstraint('run_id', 'seq', name='aigc_run_event_run_id_seq_key'),)
+    __table_args__ = (
+        Index('ix_aigc_run_event_organization_id_id', 'organization_id', 'id'),
+        UniqueConstraint('run_id', 'seq', name='aigc_run_event_run_id_seq_key'),)
 
     run_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_run.id', ondelete='CASCADE'), index=True,
     )
     organization_id: Mapped[str] = mapped_column(
-        ForeignKey('organizations.id'), index=True,
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
     )
     principal_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
     agent_id: Mapped[str | None] = mapped_column(String(50), index=True)

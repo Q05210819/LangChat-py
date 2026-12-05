@@ -1,5 +1,5 @@
 """Per-organization profile and feature-flag ORM models (SaaS Wave 2-B)."""
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.auth.entities import Audit, Identity
@@ -14,6 +14,8 @@ class OrganizationProfile(Identity, Audit, Base):
 
     __tablename__ = 'organization_profiles'
     __table_args__ = (
+        Index('ix_organization_profiles_organization_id_id', 'organization_id', 'id'),
+
         UniqueConstraint('organization_id', name='uq_organization_profiles_organization_id'),
     )
 
