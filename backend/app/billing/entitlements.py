@@ -49,6 +49,7 @@ from app.billing.entities import (
     SUB_STATUS_CANCELED,
     SUB_STATUS_INCOMPLETE,
     SUB_STATUS_PAST_DUE,
+    SUB_STATUS_SUSPENDED,
     SUB_STATUS_TRIALING,
     WINDOW_DAY,
     WINDOW_MONTH,
@@ -62,10 +63,13 @@ from app.billing.entities import (
 )
 
 # Statuses that may use the plan. PAST_DUE is a grace period: keep working, keep
-# recording, and let the billing page (Wave 4) prompt for payment.
+# recording, and let the billing page (Wave 4) prompt for payment. SUSPENDED is
+# deliberately absent: reads stay available, but spending is refused by ``status_gate``.
 USABLE_STATUSES = (SUB_STATUS_TRIALING, SUB_STATUS_ACTIVE, SUB_STATUS_PAST_DUE)
-# Deriving the plan falls back to FREE when the subscription is canceled/incomplete.
-_SUBSCRIBED_STATUSES = USABLE_STATUSES
+# ``resolve_plan`` derives the plan for every status that still *has* one — including
+# SUSPENDED, so a suspended tenant sees its real plan (and its real quota) rather than a
+# spendable FREE fallback. Only canceled/incomplete fall back to FREE.
+_SUBSCRIBED_STATUSES = USABLE_STATUSES + (SUB_STATUS_SUSPENDED,)
 
 _METRIC_LABELS = {
     'run': '运行次数',
@@ -208,13 +212,16 @@ async def status_gate(db, organization_id: str) -> Subscription | None:
 
     No subscription (or no plan catalogue at all) is allowed: that is how a freshly
     created test database and a pre-billing deployment behave. A row in ``CANCELED`` or
-    ``INCOMPLETE`` state is refused with ``SUBSCRIPTION_INACTIVE`` so a tenant cannot
-    keep using a plan it stopped paying for.
+    ``INCOMPLETE`` or ``SUSPENDED`` state is refused with ``SUBSCRIPTION_INACTIVE`` so a
+    tenant cannot keep using a plan it stopped paying for. ``SUSPENDED`` may still read
+    its own billing/subscription data — this gate is only placed on spend entry points.
     """
     subscription = await resolve_subscription(db, organization_id)
     if subscription is None:
         return None
-    if subscription.status in (SUB_STATUS_CANCELED, SUB_STATUS_INCOMPLETE):
+    if subscription.status in (
+        SUB_STATUS_CANCELED, SUB_STATUS_INCOMPLETE, SUB_STATUS_SUSPENDED,
+    ):
         raise PlatformError(
             'SUBSCRIPTION_INACTIVE', '订阅已停用，请联系管理员续费', 402,
         )

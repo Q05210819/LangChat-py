@@ -98,6 +98,8 @@ def startup_registration() -> None:
         # Billing catalogue is shared by every tenant.
         "Plan",
         "PlanQuota",
+        # Platform-wide scheduler watermark (no tenant data).
+        "BillingSchedulerState",
     }
     for cls in list(PARENT_SCOPED_TABLES):
         if cls.__name__ in global_tables:

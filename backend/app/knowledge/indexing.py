@@ -346,6 +346,7 @@ class IndexingService:
             # Vector storage is billed by the float32 payload actually written
             # (dimension × 4 bytes × vectors); a HARD limit refuses the batch first.
             vector_bytes = int(embedded.dimension) * 4 * len(embedded.vectors)
+            await entitlements.status_gate(db, document.organization_id)
             await entitlements.check_available(
                 db, document.organization_id, METRIC_VECTOR_BYTE, vector_bytes,
             )

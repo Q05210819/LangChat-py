@@ -1,0 +1,49 @@
+{
+  "title": "订阅与用量",
+  "subtitle": "查看当前套餐、订阅状态与本期资源用量。套餐变更与续费请联系管理员。",
+  "plan": "当前套餐",
+  "status": "订阅状态",
+  "currentPeriod": "当前计费周期",
+  "trialEndsAt": "试用结束时间",
+  "seats": "席位",
+  "cancelAtPeriodEnd": "到期取消",
+  "provider": "计费供应商",
+  "yes": "是",
+  "no": "否",
+  "unlimited": "不限",
+  "notAvailable": "—",
+  "loadError": "账单信息加载失败，请稍后重试。",
+  "retry": "重试",
+  "usage": {
+    "title": "本期用量",
+    "empty": "当前套餐未配置资源配额。",
+    "used": "已用",
+    "limit": "额度",
+    "remaining": "剩余",
+    "metric": "资源",
+    "window": "统计周期"
+  },
+  "statuses": {
+    "NONE": "未订阅",
+    "TRIALING": "试用中",
+    "ACTIVE": "正常",
+    "PAST_DUE": "逾期",
+    "SUSPENDED": "已暂停",
+    "CANCELED": "已取消",
+    "INCOMPLETE": "未完成"
+  },
+  "windows": {
+    "DAY": "按日",
+    "MONTH": "按月",
+    "TOTAL": "累计",
+    "RUN": "按运行"
+  },
+  "suspended": {
+    "title": "订阅已暂停",
+    "description": "当前订阅已暂停，可继续查看账单与历史数据，但无法使用需要计费的资源。请联系管理员续费以恢复服务。"
+  },
+  "pastDue": {
+    "title": "订阅已逾期",
+    "description": "本期账单尚未支付，服务将在宽限期结束后暂停。请尽快联系管理员完成续费。"
+  }
+}

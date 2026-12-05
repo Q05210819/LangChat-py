@@ -32,6 +32,8 @@ from app.auth.turnstile import TurnstileVerifier
 from app.billing.instrumentation_guard import assert_instrumentation
 from app.billing.limiter import RedisLeaseStore, configure_lease_store
 from app.billing.metering import configure_metering, reset_metering
+from app.billing.providers import configure_billing_provider, reset_billing_provider
+from app.billing.router import router as billing_router
 from app.connectors.router import router as connectors_router
 from app.db import Database
 from app.files.factory import create_storage
@@ -122,6 +124,10 @@ def create_app(settings: Settings) -> FastAPI:
         # the runtime and job dispatcher use their in-process bounds, so an absent or
         # unreachable Redis never stalls a run on a connection timeout.
         configure_metering(settings, database)
+        # Billing Wave 4: the provider is fail-closed unless a deployment explicitly
+        # selects the deterministic fake and sets a webhook secret. Exposed on app.state
+        # so the webhook route can verify deliveries without reaching for globals.
+        app.state.billing_provider = configure_billing_provider(settings)
         if await check_redis(redis, settings.health_timeout_seconds):
             configure_lease_store(RedisLeaseStore(redis))
         else:
@@ -224,6 +230,7 @@ def create_app(settings: Settings) -> FastAPI:
             # Do not leave a stale service pointing at a disposed engine for the next
             # app (tests build several in one process).
             reset_metering()
+            reset_billing_provider()
             configure_lease_store(None)
             await app.state.job_dispatcher.drain()
             await redis.aclose()
@@ -281,6 +288,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(workflows_router)
     app.include_router(monitor_router)
     app.include_router(explore_router)
+    app.include_router(billing_router)
 
     @app.get("/health/live")
     async def live():

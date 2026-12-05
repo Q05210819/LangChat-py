@@ -167,6 +167,7 @@ async def create_invitation(body: InvitationCreateInput, request: Request, db: D
     await ensure_feature(db, organization_id, 'invitations')
 
     members, pending = await provisioning.organization_seat_usage(db, organization_id)
+    await entitlements.status_gate(db, organization_id)
     if settings.seats_per_organization and members + pending >= settings.seats_per_organization:
         # Pending invitations already occupy seats, so a new invite only fits below the cap.
         raise PlatformError('ORG_SEATS_EXCEEDED', '已达到席位上限，无法继续邀请', 409)

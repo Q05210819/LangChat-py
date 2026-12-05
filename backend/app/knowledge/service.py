@@ -182,6 +182,7 @@ class KnowledgeService:
     ) -> KnowledgeBase:
         owner_id = _user(principal)
         values = self._validated(body, None)
+        await entitlements.status_gate(db, principal.organization_id)
         await entitlements.check_available(
             db, principal.organization_id, METRIC_KNOWLEDGE_BASE, 1,
         )

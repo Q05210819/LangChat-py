@@ -145,6 +145,24 @@ services:
         limits:
           memory: 768M
 
+  reconciler:
+    <<: *backend
+    command: ["python", "-m", "app.jobs.reconcile"]
+    volumes:
+      - files:/data/files
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+
   nginx:
     image: nginx:1.27.4-alpine
     ports:
