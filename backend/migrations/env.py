@@ -18,6 +18,7 @@ import app.a2a.entities  # noqa: F401  registers ORM tables for autogenerate/che
 import app.agents.entities  # noqa: F401
 import app.analysis.entities  # noqa: F401
 import app.auth.entities  # noqa: F401
+import app.billing.entities  # noqa: F401
 import app.connectors.entities  # noqa: F401
 import app.features.entities  # noqa: F401
 import app.files.entities  # noqa: F401

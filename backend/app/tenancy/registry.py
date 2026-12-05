@@ -95,6 +95,9 @@ def startup_registration() -> None:
         "AccountTrialGrant",
         # Email verification tokens are keyed by account, not organization.
         "EmailVerificationToken",
+        # Billing catalogue is shared by every tenant.
+        "Plan",
+        "PlanQuota",
     }
     for cls in list(PARENT_SCOPED_TABLES):
         if cls.__name__ in global_tables:

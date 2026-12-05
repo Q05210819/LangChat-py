@@ -18,6 +18,7 @@ import app.a2a.entities  # noqa: F401  registers the ORM tables compared below
 import app.agents.entities  # noqa: F401
 import app.analysis.entities  # noqa: F401
 import app.auth.entities  # noqa: F401
+import app.billing.entities  # noqa: F401
 import app.connectors.entities  # noqa: F401
 import app.features.entities  # noqa: F401
 import app.files.entities  # noqa: F401
@@ -39,7 +40,7 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0030_account_not_null'
+HEAD = '0031_billing_entitlements'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
@@ -48,6 +49,7 @@ ORM_MODULES = (
     'app.workflows.entities', 'app.connectors.entities', 'app.a2a.entities',
     'app.memory.entities', 'app.governance.entities', 'app.workspace.entities',
     'app.sandbox.entities', 'app.media.entities', 'app.features.entities',
+    'app.billing.entities',
 )
 
 pytestmark = pytest.mark.skipif(UV is None, reason='uv is required to run the Alembic CLI')
@@ -167,7 +169,9 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'aigc_workspace', 'aigc_workspace_file',
                              'aigc_sandbox_execution', 'aigc_media_task',
                              'email_verification_tokens', 'organization_invitations',
-                             'organization_profiles', 'organization_feature_flags'}
+                             'organization_profiles', 'organization_feature_flags',
+                             'plans', 'plan_quotas', 'subscriptions',
+                             'usage_counters', 'usage_events'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -839,6 +843,29 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'CREATE POLICY "users_tenant_isolation" ON "users"',
         # 0030 tightens the account link
         'ALTER TABLE users ALTER COLUMN account_id SET NOT NULL',
+        # 0031 plans, subscriptions and usage meters
+        'CREATE TABLE plans',
+        'CREATE TABLE plan_quotas',
+        'CREATE TABLE subscriptions',
+        'CREATE TABLE usage_counters',
+        'CREATE TABLE usage_events',
+        'CONSTRAINT uq_plans_code UNIQUE (code)',
+        'CONSTRAINT uq_plan_quotas_plan_id_metric UNIQUE (plan_id, metric)',
+        'CONSTRAINT uq_subscriptions_organization_id UNIQUE (organization_id)',
+        'CONSTRAINT uq_subscriptions_external_ref UNIQUE (external_ref)',
+        'CONSTRAINT uq_usage_counters_org_metric_window '
+        'UNIQUE (organization_id, metric, window_start)',
+        'CONSTRAINT uq_usage_events_idempotency_key UNIQUE (idempotency_key)',
+        'REFERENCES plans (id) ON DELETE CASCADE',
+        'CREATE INDEX ix_subscriptions_organization_id ON subscriptions (organization_id)',
+        'CREATE INDEX ix_subscriptions_status ON subscriptions (status)',
+        'CREATE INDEX ix_usage_counters_organization_id_metric '
+        'ON usage_counters (organization_id, metric)',
+        'CREATE INDEX ix_usage_events_organization_id_metric_create_time '
+        'ON usage_events (organization_id, metric, create_time)',
+        'INSERT INTO plans',
+        'INSERT INTO plan_quotas',
+        'INSERT INTO subscriptions',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout
