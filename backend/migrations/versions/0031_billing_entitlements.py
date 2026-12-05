@@ -32,6 +32,14 @@ down_revision: str | Sequence[str] | None = "0030_account_not_null"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+# These three tables carry ``organization_id`` and are therefore tenant data. Wave 2-A
+# froze its RLS table list at revision 0028 and documents that each later revision must
+# enable RLS for the tenant tables it introduces — which is this revision's job. The
+# catalogue (``plans`` / ``plan_quotas``) is global and deliberately has no policy.
+_RLS_TABLES = ('subscriptions', 'usage_counters', 'usage_events')
+_BYPASS = "current_setting('app.tenant_bypass', true) = 'on'"
+_ORG = "organization_id = current_setting('app.organization_id', true)"
+
 # Byte sizes are computed once; the seed stays readable.
 _MIB = 1024 * 1024
 _GIB = 1024 * _MIB
@@ -219,7 +227,7 @@ def _seed_subscriptions() -> None:
                     WHEN o.id = 'org_default' THEN 'plan_legacy' ELSE 'plan_free'
                 END
             ), 0),
-            0,
+            false,
             NULL,
             NULL,
             {now},
@@ -239,6 +247,36 @@ def _seed_subscriptions() -> None:
         WHERE plan_id IS NULL
         """
     ))
+
+
+def _is_postgresql() -> bool:
+    return op.get_context().dialect.name == 'postgresql'
+
+
+def _seed_as_platform() -> None:
+    """Let the seed write tenant tables that 0029 already placed under FORCE RLS.
+
+    ``organizations`` acquired RLS in 0029 and the three billing tables in this revision,
+    so a deployer role that owns the tables but is not a superuser would otherwise be
+    denied by ``FORCE ROW LEVEL SECURITY``. The documented platform bypass is set
+    transaction-locally, so it lapses when this migration commits.
+    """
+    if _is_postgresql():
+        op.execute("SELECT set_config('app.tenant_bypass', 'on', true)")
+
+
+def _enable_tenant_rls() -> None:
+    """Enable RLS + tenant policy on the tables this revision adds (PostgreSQL only)."""
+    if not _is_postgresql():
+        return
+    for table in _RLS_TABLES:
+        op.execute(f'ALTER TABLE "{table}" ENABLE ROW LEVEL SECURITY')
+        op.execute(f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY')
+        op.execute(
+            f'CREATE POLICY "{table}_tenant_isolation" ON "{table}" '
+            f'USING ({_BYPASS} OR {_ORG}) '
+            f'WITH CHECK ({_BYPASS} OR {_ORG})'
+        )
 
 
 def upgrade() -> None:
@@ -391,12 +429,16 @@ def upgrade() -> None:
         'usage_events', ['organization_id', 'metric', 'create_time'],
     )
 
+    _seed_as_platform()
     _seed_plans()
     _seed_subscriptions()
+    _enable_tenant_rls()
 
 
 def downgrade() -> None:
-    # Undo the plan_id backfill before the catalogue that gave it meaning disappears.
+    # Undo the plan_id backfill before the catalogue that gave it meaning disappears
+    # (organizations is already under FORCE RLS from 0029, hence the bypass).
+    _seed_as_platform()
     op.execute(sa.text('UPDATE organizations SET plan_id = NULL'))
     op.drop_index(
         'ix_usage_events_organization_id_metric_create_time',
