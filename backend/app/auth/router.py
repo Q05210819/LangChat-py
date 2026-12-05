@@ -68,8 +68,25 @@ async def current_identity(request: Request, db: DB):
 Current = Annotated[service.Identity, Depends(current_identity)]
 
 
+def _login_rate_key(username: str) -> str:
+    # Usernames may contain arbitrary characters; a bounded, case-folded form keeps
+    # the Redis key stable and short without changing the login lookup itself.
+    return username.strip().lower()[:100]
+
+
 @router.post('/login')
 async def login(body: LoginInput, request: Request, db: LoginDB):
+    settings = request.app.state.settings
+    client_ip = request.client.host if request.client else 'unknown'
+    # Rate limiting runs before the database is touched and before the failed-attempt
+    # counter: being throttled must not look like a bad password.
+    limited = await request.app.state.rate_limiter.hit(
+        f'login:ip:{client_ip}:user:{_login_rate_key(body.username)}',
+        settings.login_rate_limit, settings.login_rate_window_seconds,
+        enabled=settings.rate_limit_enabled,
+    )
+    if not limited:
+        raise PlatformError('AUTH_RATE_LIMITED', '登录尝试过于频繁，请稍后再试', 429)
     try:
         result = await service.login(
             db, request.app.state.settings, body.username,

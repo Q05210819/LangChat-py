@@ -6,7 +6,7 @@ import secrets
 import httpx
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.auth.entities import (
@@ -333,3 +333,73 @@ async def test_invitations_count_toward_seats_and_membership_on_accept(signup_ap
     })
     assert replay.status_code == 400
     assert replay.json()['code'] == 'INVITE_INVALID'
+
+
+async def test_login_rate_limit_returns_429_without_failed_attempts(signup_app):
+    client, app, database = signup_app
+    assert (await client.post('/api/v1/auth/signup', json=signup_body())).status_code == 200
+
+    # Every key is already over budget for the login counter.
+    app.state.rate_limiter = RateLimiter(FakeRedis())
+    limited = await login(client, 'owner@example.com', 'wrong password', 'acme')
+    assert limited.status_code == 429
+    assert limited.json()['code'] == 'AUTH_RATE_LIMITED'
+
+    # Throttling is not a wrong password: the lockout counters must stay untouched.
+    async with database.sessions() as db:
+        account = await db.scalar(select(Account))
+        assert (account.failed_attempts or 0) == 0
+        assert account.locked_until is None
+
+
+async def test_login_rate_limit_allows_within_budget(signup_app):
+    client, app, _database = signup_app
+    assert (await client.post('/api/v1/auth/signup', json=signup_body())).status_code == 200
+    app.state.rate_limiter = RateLimiter(FakeRedis(1))
+
+    allowed = await login(client, 'owner@example.com', 'correct horse battery', 'acme')
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()['data']['tenantId']
+
+
+async def test_verification_endpoints_are_rate_limited(signup_app):
+    client, app, database = signup_app
+    assert (await client.post('/api/v1/auth/signup', json=signup_body())).status_code == 200
+    app.state.rate_limiter = RateLimiter(FakeRedis())
+
+    resend = await client.post('/api/v1/auth/signup/resend', json={
+        'email': 'owner@example.com',
+    })
+    assert resend.status_code == 429
+    assert resend.json()['code'] == 'SIGNUP_RATE_LIMITED'
+
+    verify = await client.post('/api/v1/auth/signup/verify', json={'token': 'x' * 32})
+    assert verify.status_code == 429
+    assert verify.json()['code'] == 'SIGNUP_RATE_LIMITED'
+
+    async with database.sessions() as db:
+        assert await db.scalar(select(func.count()).select_from(Account)) == 1
+
+
+async def test_login_without_slug_rejects_ambiguous_username(signup_app):
+    client, _app, database = signup_app
+    assert (await client.post('/api/v1/auth/signup', json=signup_body())).status_code == 200
+    second = await client.post('/api/v1/auth/signup', json=signup_body(
+        email='other@example.com', slug='other-org',
+    ))
+    assert second.status_code == 200, second.text
+
+    # Make the second organization's user answer to the same handle.
+    async with database.sessions() as db:
+        await db.execute(update(User).where(User.email == 'other@example.com').values(
+            username='owner@example.com',
+        ))
+        await db.commit()
+
+    ambiguous = await login(client, 'owner@example.com', 'correct horse battery')
+    assert ambiguous.status_code == 409
+    assert ambiguous.json()['code'] == 'AUTH_ORG_REQUIRED'
+
+    # Supplying the organization slug resolves the ambiguity.
+    resolved = await login(client, 'owner@example.com', 'correct horse battery', 'acme')
+    assert resolved.status_code == 200, resolved.text

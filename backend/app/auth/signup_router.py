@@ -98,6 +98,13 @@ async def signup(body: SignupInput, request: Request, db: DB):
 
 @router.post('/signup/verify')
 async def verify_email(body: VerifyEmailInput, request: Request, db: DB):
+    settings = request.app.state.settings
+    client_ip = request.client.host if request.client else 'unknown'
+    if not await request.app.state.rate_limiter.hit(
+        f'signup:verify:ip:{client_ip}', settings.signup_rate_limit,
+        settings.signup_rate_window_seconds, enabled=settings.rate_limit_enabled,
+    ):
+        raise PlatformError('SIGNUP_RATE_LIMITED', '验证过于频繁，请稍后再试', 429)
     hashed = token_hash(body.token)
     token_row = await db.scalar(select(EmailVerificationToken).where(
         EmailVerificationToken.token_hash == hashed,
@@ -115,6 +122,12 @@ async def verify_email(body: VerifyEmailInput, request: Request, db: DB):
 @router.post('/signup/resend')
 async def resend_verification(body: ResendVerificationInput, request: Request, db: DB):
     settings = request.app.state.settings
+    client_ip = request.client.host if request.client else 'unknown'
+    if not await request.app.state.rate_limiter.hit(
+        f'signup:resend:ip:{client_ip}', settings.signup_rate_limit,
+        settings.signup_rate_window_seconds, enabled=settings.rate_limit_enabled,
+    ):
+        raise PlatformError('SIGNUP_RATE_LIMITED', '重发过于频繁，请稍后再试', 429)
     email = body.email.strip().lower()
     # Always answer success to avoid disclosing whether an address is registered.
     account = await db.scalar(select(Account).where(Account.email == email).limit(1))

@@ -160,7 +160,16 @@ async def login(
         statement = statement.join(
             Organization, Organization.id == User.organization_id,
         ).where(Organization.slug == organization_slug)
-    user = await db.scalar(statement.limit(1))
+        user = await db.scalar(statement.limit(1))
+    else:
+        # Without a slug, the same handle in several organizations is ambiguous: refuse
+        # instead of silently logging the caller into an arbitrary tenant.
+        matches = list(await db.scalars(statement.limit(2)))
+        if len(matches) > 1:
+            raise PlatformError(
+                'AUTH_ORG_REQUIRED', '该用户名在多个组织中存在，请指定组织 slug 后重试', 409,
+            )
+        user = matches[0] if matches else None
     # Verify password against the account's hash (not the user's).
     if user is None or user.status != 1:
         # Constant‑time comparison regardless of user existence.
