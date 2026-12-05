@@ -25,6 +25,7 @@ from sqlalchemy import (
     Boolean,
     Double,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -72,6 +73,13 @@ class QuotaReservation(Identity, Base):
         UniqueConstraint(
             'run_id', 'quota_id', name='uq_aigc_quota_reservation_run_quota',
         ),
+        Index(
+            'ix_aigc_quota_reservation_organization_id_quota_id',
+            'organization_id', 'quota_id',
+        ),
+    )
+    organization_id: Mapped[str | None] = mapped_column(
+        ForeignKey('organizations.id'), nullable=True,
     )
     quota_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_quota.id', ondelete='CASCADE'), index=True,
@@ -109,6 +117,13 @@ class CostAlertEvent(Identity, Base):
     __tablename__ = 'aigc_cost_alert_event'
     __table_args__ = (
         UniqueConstraint('idempotency_key', name='uq_aigc_cost_alert_event_idempotency'),
+        Index(
+            'ix_aigc_cost_alert_event_organization_id_alert_id',
+            'organization_id', 'alert_id',
+        ),
+    )
+    organization_id: Mapped[str | None] = mapped_column(
+        ForeignKey('organizations.id'), nullable=True,
     )
     alert_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_cost_alert.id', ondelete='CASCADE'), index=True,

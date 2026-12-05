@@ -1,4 +1,13 @@
-from sqlalchemy import BigInteger, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.auth.entities import Audit, Identity
@@ -35,8 +44,17 @@ class SkillVersion(Identity, Audit, Base):
     """One immutable workspace snapshot; edits append a new version row."""
 
     __tablename__ = 'aigc_skill_version'
-    __table_args__ = (UniqueConstraint('skill_id', 'version_no'),)
+    __table_args__ = (
+        UniqueConstraint('skill_id', 'version_no'),
+        Index(
+            'ix_aigc_skill_version_organization_id_skill_id',
+            'organization_id', 'skill_id',
+        ),
+    )
 
+    organization_id: Mapped[str | None] = mapped_column(
+        ForeignKey('organizations.id'), nullable=True,
+    )
     skill_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_skill.id', ondelete='CASCADE'), index=True,
     )

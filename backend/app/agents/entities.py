@@ -5,6 +5,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -91,10 +92,19 @@ class AgentRevision(Base):
     """Immutable configuration snapshot. Never update a row; append a new revision."""
 
     __tablename__ = 'aigc_agent_revision'
-    __table_args__ = (UniqueConstraint('agent_id', 'revision_no'),)
+    __table_args__ = (
+        UniqueConstraint('agent_id', 'revision_no'),
+        Index(
+            'ix_aigc_agent_revision_organization_id_agent_id',
+            'organization_id', 'agent_id',
+        ),
+    )
 
     id: Mapped[str] = mapped_column(
         String(50), primary_key=True, default=lambda: uuid4().hex,
+    )
+    organization_id: Mapped[str | None] = mapped_column(
+        ForeignKey('organizations.id'), nullable=True,
     )
     agent_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_agent.id', ondelete='CASCADE'), index=True,

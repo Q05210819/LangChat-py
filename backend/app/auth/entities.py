@@ -90,12 +90,24 @@ class Menu(Identity, Audit, Base):
 
 class UserRole(Base):
     __tablename__ = 'user_roles'
+    __table_args__ = (
+        Index('ix_user_roles_organization_id_user_id', 'organization_id', 'user_id'),
+    )
+    organization_id: Mapped[str | None] = mapped_column(
+        ForeignKey('organizations.id'), nullable=True,
+    )
     user_id: Mapped[str] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
     role_id: Mapped[str] = mapped_column(ForeignKey('roles.id', ondelete='CASCADE'), primary_key=True)
 
 
 class RoleMenu(Base):
     __tablename__ = 'role_menus'
+    __table_args__ = (
+        Index('ix_role_menus_organization_id_role_id', 'organization_id', 'role_id'),
+    )
+    organization_id: Mapped[str | None] = mapped_column(
+        ForeignKey('organizations.id'), nullable=True,
+    )
     role_id: Mapped[str] = mapped_column(ForeignKey('roles.id', ondelete='CASCADE'), primary_key=True)
     menu_id: Mapped[str] = mapped_column(ForeignKey('menus.id', ondelete='CASCADE'), primary_key=True)
 
@@ -147,7 +159,13 @@ class UserDepartment(Base):
     """Membership of a user in a department; at most one row is ``is_primary``."""
 
     __tablename__ = 'user_departments'
+    __table_args__ = (
+        Index('ix_user_departments_organization_id_user_id', 'organization_id', 'user_id'),
+    )
 
+    organization_id: Mapped[str | None] = mapped_column(
+        ForeignKey('organizations.id'), nullable=True,
+    )
     user_id: Mapped[str] = mapped_column(
         ForeignKey('users.id', ondelete='CASCADE'), primary_key=True,
     )

@@ -131,7 +131,14 @@ class RunCheckpointRef(Base):
     """
 
     __tablename__ = 'aigc_run_checkpoint_ref'
+    __table_args__ = (
+        # ``run_id`` is the primary key, so a plain tenant index is enough for scans.
+        Index('ix_aigc_run_checkpoint_ref_organization_id', 'organization_id'),
+    )
 
+    organization_id: Mapped[str | None] = mapped_column(
+        ForeignKey('organizations.id'), nullable=True,
+    )
     run_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_run.id', ondelete='CASCADE'), primary_key=True,
     )

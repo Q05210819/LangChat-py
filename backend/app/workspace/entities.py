@@ -7,7 +7,7 @@ row is a child of the workspace and inherits its organization/owner/department s
 than repeating those columns.
 """
 
-from sqlalchemy import BigInteger, ForeignKey, String, UniqueConstraint
+from sqlalchemy import BigInteger, ForeignKey, Index, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.auth.entities import Audit, Identity, now_ms
@@ -45,8 +45,15 @@ class WorkspaceFile(Identity, Base):
             'workspace_id', 'path',
             name='aigc_workspace_file_workspace_id_path_key',
         ),
+        Index(
+            'ix_aigc_workspace_file_organization_id_workspace_id',
+            'organization_id', 'workspace_id',
+        ),
     )
 
+    organization_id: Mapped[str | None] = mapped_column(
+        ForeignKey('organizations.id'), nullable=True,
+    )
     workspace_id: Mapped[str] = mapped_column(
         ForeignKey('aigc_workspace.id', ondelete='CASCADE'), index=True,
     )

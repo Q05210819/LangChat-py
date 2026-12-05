@@ -38,7 +38,7 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0023_sessions_tenant_binding'
+HEAD = '0024_child_org_columns'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
@@ -331,6 +331,71 @@ def test_0022_backfills_accounts_memberships_and_slugs(tmp_path):
 
     # NOT NULL organization columns fall back to their server defaults.
     assert org_defaults == [('ACTIVE', 'default', '{}')]
+
+
+def test_0024_adds_nullable_org_columns_and_indexes(tmp_path):
+    database = tmp_path / 'child-org.db'
+    url = sqlite_url(database).render_as_string()
+
+    alembic(tmp_path, url, 'upgrade', '0024_child_org_columns')
+
+    expected = {
+        'aigc_agent_revision': ('ix_aigc_agent_revision_organization_id_agent_id', 'agent_id'),
+        'aigc_datasource_scope_rule': (
+            'ix_aigc_datasource_scope_rule_organization_id_datasource_id', 'datasource_id'),
+        'aigc_query_execution': (
+            'ix_aigc_query_execution_organization_id_query_review_id', 'query_review_id'),
+        'aigc_semantic_model_revision': (
+            'ix_aigc_semantic_model_revision_org_semantic_model_id',
+            'semantic_model_id'),
+        'user_roles': ('ix_user_roles_organization_id_user_id', 'user_id'),
+        'role_menus': ('ix_role_menus_organization_id_role_id', 'role_id'),
+        'user_departments': ('ix_user_departments_organization_id_user_id', 'user_id'),
+        'aigc_openapi_operation': (
+            'ix_aigc_openapi_operation_organization_id_connector_id', 'connector_id'),
+        'aigc_cost_alert_event': (
+            'ix_aigc_cost_alert_event_organization_id_alert_id', 'alert_id'),
+        'aigc_quota_reservation': (
+            'ix_aigc_quota_reservation_organization_id_quota_id', 'quota_id'),
+        'aigc_segment_search': (
+            'ix_aigc_segment_search_organization_id_document_id', 'document_id'),
+        'aigc_segment_vector': (
+            'ix_aigc_segment_vector_organization_id_generation_id', 'generation_id'),
+        'aigc_prompt_template_revision': (
+            'ix_aigc_prompt_template_revision_organization_id_template_id', 'template_id'),
+        'aigc_run_checkpoint_ref': (
+            'ix_aigc_run_checkpoint_ref_organization_id', None),
+        'aigc_skill_version': (
+            'ix_aigc_skill_version_organization_id_skill_id', 'skill_id'),
+        'aigc_workflow_revision': (
+            'ix_aigc_workflow_revision_organization_id_workflow_id', 'workflow_id'),
+        'aigc_workflow_template_revision': (
+            'ix_aigc_workflow_template_revision_organization_id_template_id', 'template_id'),
+        'aigc_workspace_file': (
+            'ix_aigc_workspace_file_organization_id_workspace_id', 'workspace_id'),
+    }
+
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        inspector = inspect(engine)
+        for table, (index_name, filter_column) in expected.items():
+            columns = {column['name']: column for column in inspector.get_columns(table)}
+            assert columns['organization_id']['nullable'] is True
+            foreign = [
+                fk for fk in inspector.get_foreign_keys(table)
+                if fk['constrained_columns'] == ['organization_id']
+            ]
+            assert foreign and foreign[0]['referred_table'] == 'organizations'
+            indexes = {ix['name']: tuple(ix['column_names'])
+                       for ix in inspector.get_indexes(table)}
+            wanted = ('organization_id', filter_column) if filter_column else ('organization_id',)
+            assert indexes[index_name] == wanted
+    finally:
+        engine.dispose()
+
+    # The column is intentionally nullable until 0025 has backfilled the values.
+    alembic(tmp_path, url, 'downgrade', '0023_sessions_tenant_binding')
+    alembic(tmp_path, url, 'upgrade', '0024_child_org_columns')
 
 
 def test_0023_binds_sessions_to_tenant_and_backfills_accounts(tmp_path):
