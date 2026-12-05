@@ -68,9 +68,13 @@ async def login(client, username, password):
 
 async def test_login_binds_session_to_account_and_organization(auth_app):
     client, database, password = auth_app
-    # The seed admin has no account until the first login provisions one.
+    # The seed admin's password lives on the global account (migration 0028), so the
+    # account is provisioned while seeding and the user row points at it.
     async with database.sessions() as db:
-        assert (await db.get(User, 'user_admin')).account_id is None
+        admin_user = await db.get(User, 'user_admin')
+        assert admin_user.account_id is not None
+        admin_account = await db.get(Account, admin_user.account_id)
+        assert admin_account.password_hash.startswith('$argon2id$')
 
     await login(client, 'admin', password)
 
@@ -119,7 +123,9 @@ async def test_raw_token_contract_logout_and_password_secrecy(auth_app):
         assert session.token_hash == hashlib.sha256(data['tokenValue'].encode()).hexdigest()
         assert await db.scalar(select(func.count()).select_from(User)) == 1
         assert await db.scalar(select(func.count()).select_from(Role)) == 4
-        assert (await db.get(User, 'user_admin')).password_hash.startswith('$argon2id$')
+        admin_user = await db.get(User, 'user_admin')
+        admin_account = await db.get(Account, admin_user.account_id)
+        assert admin_account.password_hash.startswith('$argon2id$')
     assert (await client.post('/api/v1/auth/logout', headers=headers)).status_code == 200
     assert (await client.get('/api/v1/auth/me', headers=headers)).status_code == 401
     assert (await client.post('/api/v1/auth/refresh', headers=headers)).status_code == 404
@@ -195,7 +201,9 @@ async def test_crud_routes_menu_tree_and_cross_org_relations(auth_app):
     # 保留"不越权暴露"语义：普通用户可用 /studio，但看不到治理/系统管理菜单。
     async with database.sessions.begin() as db:
         viewer = User(organization_id='org_default', username='viewer', status=1,
-                      password_hash=(await db.get(User, 'user_admin')).password_hash)
+                      password_hash=(await db.get(
+                          Account, (await db.get(User, 'user_admin')).account_id,
+                      )).password_hash)
         db.add(viewer)
         await db.flush()
         viewer_id = viewer.id
@@ -250,7 +258,9 @@ async def test_session_expiry_menu_permission_revocation_and_seed_preserves_edit
     admin = {'Authorization': (await login(client, 'admin', password))['tokenValue']}
     async with database.sessions.begin() as db:
         user = User(organization_id='org_default', username='operator', status=1,
-                    password_hash=(await db.get(User, 'user_admin')).password_hash)
+                    password_hash=(await db.get(
+                        Account, (await db.get(User, 'user_admin')).account_id,
+                    )).password_hash)
         db.add(user)
         await db.flush()
         user_id = user.id

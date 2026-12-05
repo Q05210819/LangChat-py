@@ -68,7 +68,7 @@ def test_organization_and_membership_defaults(tmp_path):
         session.flush()
 
         user = User(
-            organization_id=organization.id, username='owner', password_hash='hash',
+            organization_id=organization.id, username='owner', account_id=account.id,
         )
         session.add(user)
         session.flush()
@@ -91,8 +91,9 @@ def test_organization_and_membership_defaults(tmp_path):
         assert organization.create_time is not None
         assert organization.update_time is not None
 
-        # A fresh user is not linked to an account until backfill or signup does it.
-        assert user.account_id is None
+        # Every user is linked to its owning account at creation (users.account_id is
+        # NOT NULL after migration 0030).
+        assert user.account_id == account.id
 
         assert membership.status == 'ACTIVE'
         assert membership.is_default is False

@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from typing import ClassVar
 from uuid import uuid4
 
 from sqlalchemy import (
@@ -10,8 +11,11 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
+    select,
 )
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Session as OrmSession
 
 from app.db import Base
 
@@ -52,7 +56,10 @@ class User(Identity, Audit, Base):
     __table_args__ = (UniqueConstraint('organization_id', 'username'),)
     organization_id: Mapped[str] = mapped_column(ForeignKey('organizations.id'), index=True)
     username: Mapped[str] = mapped_column(String(100))
-    password_hash: Mapped[str] = mapped_column(Text)
+    # Transient bridge for callers that still pass a password while creating a user.
+    # It is never stored on ``users``: ``before_flush`` materializes the global
+    # ``Account`` that owns the hash. See migration 0028.
+    password_hash: ClassVar[str | None] = None
     real_name: Mapped[str | None] = mapped_column(String(200))
     sex: Mapped[str | None] = mapped_column(String(20))
     phone: Mapped[str | None] = mapped_column(String(50))
@@ -60,7 +67,7 @@ class User(Identity, Audit, Base):
     avatar: Mapped[str | None] = mapped_column(String(2000))
     dept_id: Mapped[str | None] = mapped_column(String(50))
     status: Mapped[int] = mapped_column(Integer, default=1)
-    account_id: Mapped[str | None] = mapped_column(ForeignKey('accounts.id'))
+    account_id: Mapped[str] = mapped_column(ForeignKey('accounts.id'), nullable=False)
 
 
 class Role(Identity, Audit, Base):
@@ -305,3 +312,39 @@ class OrganizationInvitation(Identity, Audit, Base):
     expires_at: Mapped[int] = mapped_column(BigInteger)
     accepted_at: Mapped[int | None] = mapped_column(BigInteger)
     status: Mapped[str] = mapped_column(String(20), default='PENDING')
+
+
+@event.listens_for(OrmSession, 'before_flush')
+def _materialize_account_for_new_user(session, _flush_context, _instances) -> None:
+    """Give a new ``User`` the global ``Account`` that now owns its password.
+
+    Wave 2-C moved password hashes from ``users`` to ``accounts`` (migration 0028).
+    Legacy call sites still construct ``User(..., password_hash=...)`` while the
+    row has no ``account_id``; the transient attribute is consumed here so the
+    user is inserted with a real account and no lost password. Users added with
+    an ``account_id`` already set (signup/provisioning) are left untouched.
+    """
+    pending = [obj for obj in session.new if isinstance(obj, Account)]
+    emails = {account.email for account in pending}
+    for user in session.new:
+        if not isinstance(user, User) or user.account_id:
+            continue
+        plaintext = getattr(user, 'password_hash', None)
+        if not plaintext:
+            continue
+        if user.id is None:
+            user.id = uuid4().hex
+        email = (user.email or '').strip().lower()
+        if not email or email in emails:
+            email = f'{user.id}@relocated.invalid'
+        else:
+            with session.no_autoflush:
+                claimed = session.execute(
+                    select(Account.id).where(Account.email == email)
+                ).first()
+            if claimed is not None:
+                email = f'{user.id}@relocated.invalid'
+        account = Account(id=uuid4().hex, email=email, password_hash=plaintext)
+        session.add(account)
+        user.account_id = account.id
+        emails.add(email)
