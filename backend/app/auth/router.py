@@ -47,6 +47,16 @@ async def transaction(request: Request):
 DB = Annotated[AsyncSession, Depends(transaction, scope='function')]
 
 
+async def plain_session(request: Request):
+    # Login needs to persist the failed-attempt counter before raising, so it manages its
+    # own commit/rollback on a session that is not wrapped in ``sessions.begin()``.
+    async with request.app.state.database.sessions() as db:
+        yield db
+
+
+LoginDB = Annotated[AsyncSession, Depends(plain_session)]
+
+
 async def current_identity(request: Request, db: DB):
     identity = await service.authenticate(db, request.headers.get('Authorization'), request.app.state.settings)
     # Set tenant context for the remainder of the request
@@ -59,10 +69,17 @@ Current = Annotated[service.Identity, Depends(current_identity)]
 
 
 @router.post('/login')
-async def login(body: LoginInput, request: Request, db: DB):
-    return ok(await service.login(
-        db, request.app.state.settings, body.username, body.password.get_secret_value(),
-    ))
+async def login(body: LoginInput, request: Request, db: LoginDB):
+    try:
+        result = await service.login(
+            db, request.app.state.settings, body.username,
+            body.password.get_secret_value(), body.organization_slug,
+        )
+        await db.commit()
+        return ok(result)
+    except Exception:
+        await db.rollback()
+        raise
 
 
 @router.get('/me')

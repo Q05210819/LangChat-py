@@ -24,7 +24,10 @@ from app.api.errors import (
 from app.api.openai import router as openai_router
 from app.auth.departments import ext_router as department_ext_router
 from app.auth.departments import router as departments_router
+from app.auth.ratelimit import RateLimiter
 from app.auth.router import router as auth_router
+from app.auth.signup_router import router as signup_router
+from app.auth.turnstile import TurnstileVerifier
 from app.connectors.router import router as connectors_router
 from app.db import Database
 from app.files.factory import create_storage
@@ -40,6 +43,7 @@ from app.knowledge.indexing import IndexJobHandler
 from app.knowledge.reparse import REPARSE_JOB_KIND, ReparseJobHandler
 from app.knowledge.router import aigc_router as knowledge_aigc_router
 from app.knowledge.router import core_router as knowledge_core_router
+from app.mailer import create_mailer
 from app.mcp.router import router as mcp_router
 from app.mcp.service import McpService
 from app.media.router import router as media_router
@@ -104,6 +108,11 @@ def create_app(settings: Settings) -> FastAPI:
         )
         app.state.database = database
         app.state.redis = redis
+        # Self-service signup dependencies are injectable so tests can substitute a
+        # FakeRedis / ``httpx.MockTransport`` / inspect ``LogMailer.outbox``.
+        app.state.mailer = create_mailer(settings)
+        app.state.turnstile = TurnstileVerifier(settings)
+        app.state.rate_limiter = RateLimiter(redis)
         app.state.run_service = RunService(settings, database)
         app.state.workflow_runs = WorkflowRunService(
             settings, database, app.state.run_service,
@@ -228,6 +237,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.add_middleware(RequestTraceMiddleware)
     install_error_handlers(app)
     app.include_router(auth_router)
+    app.include_router(signup_router)
     app.include_router(department_ext_router)
     app.include_router(departments_router)
     app.include_router(files_router)

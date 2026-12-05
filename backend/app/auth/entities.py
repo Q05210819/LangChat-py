@@ -33,6 +33,8 @@ class Audit:
 
 class Organization(Identity, Audit, Base):
     __tablename__ = 'organizations'
+    # Slugs are the public login/tenant handle, so they must be globally unique.
+    __table_args__ = (Index('uq_organizations_slug', 'slug', unique=True),)
     name: Mapped[str] = mapped_column(String(200))
     slug: Mapped[str | None] = mapped_column(String(80))
     status: Mapped[str] = mapped_column(String(20), default='ACTIVE')
@@ -268,3 +270,38 @@ class AccountTrialGrant(Identity, Base):
     granted_at: Mapped[int] = mapped_column(BigInteger, default=now_ms)
     revoked_at: Mapped[int | None] = mapped_column(BigInteger)
     reason: Mapped[str | None] = mapped_column(String(200))
+
+
+class EmailVerificationToken(Identity, Audit, Base):
+    """Single-use email verification token for a global account.
+
+    Only the SHA-256 hash of the token is stored; the raw value travels solely in the
+    verification link. ``consumed_at`` makes redemption idempotent and one-shot.
+    """
+
+    __tablename__ = 'email_verification_tokens'
+
+    account_id: Mapped[str] = mapped_column(
+        ForeignKey('accounts.id', ondelete='CASCADE'), index=True,
+    )
+    email: Mapped[str] = mapped_column(String(254))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[int] = mapped_column(BigInteger)
+    consumed_at: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class OrganizationInvitation(Identity, Audit, Base):
+    """Invitation for an email to join an organization with a given role code."""
+
+    __tablename__ = 'organization_invitations'
+
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id', ondelete='CASCADE'), index=True,
+    )
+    email: Mapped[str] = mapped_column(String(254), index=True)
+    role_code: Mapped[str] = mapped_column(String(50))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    invited_by: Mapped[str | None] = mapped_column(String(50))
+    expires_at: Mapped[int] = mapped_column(BigInteger)
+    accepted_at: Mapped[int | None] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(20), default='PENDING')

@@ -93,6 +93,8 @@ def startup_registration() -> None:
         "UserOrganization",
         # Account‑level trial grants (global).
         "AccountTrialGrant",
+        # Email verification tokens are keyed by account, not organization.
+        "EmailVerificationToken",
     }
     for cls in list(PARENT_SCOPED_TABLES):
         if cls.__name__ in global_tables:

@@ -98,6 +98,12 @@ _ROLE_MENUS = {
     ),
 }
 
+# Public aliases so tenant provisioning can clone the default catalogue per organization
+# without duplicating the seed data (see app/tenancy/provisioning.py).
+DEFAULT_ROLES = _ROLE_DATA
+DEFAULT_MENUS = _MENU_DATA
+DEFAULT_ROLE_MENUS = _ROLE_MENUS
+
 
 async def _get(db: AsyncSession, model: type, object_id: str):
     return await db.scalar(select(model).where(model.id == object_id))

@@ -5,13 +5,14 @@ from dataclasses import dataclass
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import PlatformError
 from app.auth.entities import (
     Account,
     Menu,
+    Organization,
     Role,
     RoleMenu,
     Session,
@@ -149,20 +150,46 @@ async def ensure_account_for_user(db: AsyncSession, user: User) -> Account:
     return account
 
 
-async def login(db: AsyncSession, settings: Settings, username: str, password: str) -> LoginDTO:
-    # Find user by username in any organization (multi‑tenant login).
-    user = await db.scalar(select(User).where(User.username == username))
+async def login(
+    db: AsyncSession, settings: Settings, username: str, password: str,
+    organization_slug: str | None = None,
+) -> LoginDTO:
+    # Find the user by username or email, optionally scoped to one organization's slug.
+    statement = select(User).where(or_(User.username == username, User.email == username))
+    if organization_slug:
+        statement = statement.join(
+            Organization, Organization.id == User.organization_id,
+        ).where(Organization.slug == organization_slug)
+    user = await db.scalar(statement.limit(1))
     # Verify password against the account's hash (not the user's).
     if user is None or user.status != 1:
         # Constant‑time comparison regardless of user existence.
-        valid = await asyncio.to_thread(verify_password, _dummy_hash, password)
+        await asyncio.to_thread(verify_password, _dummy_hash, password)
         raise PlatformError('AUTH_1001', '用户名或密码错误', 401)
 
     # Ensure the user has an account, then verify against account.password_hash.
     account = await ensure_account_for_user(db, user)
+    now = now_ms()
+
+    # Account lockout is checked before password verification so a locked account cannot be
+    # probed even with the correct password.
+    if account.locked_until and account.locked_until > now:
+        raise PlatformError('AUTH_1002', '账户已被锁定，请稍后再试', 423)
+
     valid = await asyncio.to_thread(verify_password, account.password_hash, password)
     if not valid:
+        # Persist the failure counter even though the request ultimately raises, so lockout
+        # survives the request transaction. ``login`` runs on a plain (non-begin) session.
+        account.failed_attempts = (account.failed_attempts or 0) + 1
+        if account.failed_attempts >= settings.login_max_failed_attempts:
+            account.locked_until = now + settings.login_lockout_seconds * 1000
+        await db.commit()
         raise PlatformError('AUTH_1001', '用户名或密码错误', 401)
+
+    # Successful login clears any accumulated failures and records the timestamp.
+    account.failed_attempts = 0
+    account.locked_until = None
+    account.last_login_at = now
 
     # Rehash if the password hash is outdated.
     if _password_hasher.check_needs_rehash(account.password_hash):

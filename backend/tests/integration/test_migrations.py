@@ -38,7 +38,7 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0025_child_org_backfill'
+HEAD = '0026_signup_invitations'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
@@ -164,7 +164,8 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'aigc_query_execution', 'aigc_datasource_scope_rule',
                              'aigc_business_connector',
                              'aigc_workspace', 'aigc_workspace_file',
-                             'aigc_sandbox_execution', 'aigc_media_task'}
+                             'aigc_sandbox_execution', 'aigc_media_task',
+                             'email_verification_tokens', 'organization_invitations'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -482,6 +483,63 @@ def test_0025_backfills_child_org_ids_and_enforces_not_null(tmp_path):
     alembic(tmp_path, url, 'upgrade', 'head')
 
 
+def test_0026_creates_signup_tables_and_unique_slug(tmp_path):
+    database = tmp_path / 'signup-invitations.db'
+    url = sqlite_url(database).render_as_string()
+
+    alembic(tmp_path, url, 'upgrade', '0025_child_org_backfill')
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO organizations (id, name, slug) VALUES "
+                "('org-a', 'Org A', 'taken'), ('org-b', 'Org B', NULL)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO accounts (id, email, password_hash) VALUES "
+                "('acc-a', 'a@example.com', 'h')"
+            )
+    finally:
+        engine.dispose()
+
+    alembic(tmp_path, url, 'upgrade', 'head')
+
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        # Slugs are the public tenant handle, so a duplicate must be rejected.
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "INSERT INTO organizations (id, name, slug) VALUES "
+                    "('org-c', 'Org C', 'taken')"
+                )
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO email_verification_tokens (id, account_id, email, "
+                "token_hash, expires_at, create_time, update_time) VALUES "
+                "('evt-1', 'acc-a', 'a@example.com', 'hash-1', 9999999999999, 0, 0)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO organization_invitations (id, organization_id, email, "
+                "role_code, token_hash, expires_at, create_time, update_time) VALUES "
+                "('inv-1', 'org-a', 'b@example.com', 'USER', 'hash-2', 9999999999999, 0, 0)"
+            )
+        # A token hash identifies exactly one live link.
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "INSERT INTO email_verification_tokens (id, account_id, email, "
+                    "token_hash, expires_at, create_time, update_time) VALUES "
+                    "('evt-2', 'acc-a', 'a@example.com', 'hash-1', 9999999999999, 0, 0)"
+                )
+    finally:
+        engine.dispose()
+
+    # Round-trip: both tables and the unique slug index are recreated cleanly.
+    alembic(tmp_path, url, 'downgrade', '0025_child_org_backfill')
+    alembic(tmp_path, url, 'upgrade', 'head')
+
+
 def test_0023_binds_sessions_to_tenant_and_backfills_accounts(tmp_path):
     database = tmp_path / 'sessions.db'
     url = sqlite_url(database).render_as_string()
@@ -748,6 +806,22 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         "DEFAULT 'default' NOT NULL",
         "ALTER TABLE organizations ADD COLUMN settings_json TEXT DEFAULT '{}' NOT NULL",
         'ALTER TABLE organizations ADD CONSTRAINT organizations_owner_account_id_fkey',
+        # 0026 signup / invitation tables and the unique tenant slug
+        'CREATE TABLE email_verification_tokens',
+        'CREATE TABLE organization_invitations',
+        'CONSTRAINT email_verification_tokens_pkey PRIMARY KEY (id)',
+        'CONSTRAINT organization_invitations_pkey PRIMARY KEY (id)',
+        'CONSTRAINT email_verification_tokens_account_id_fkey FOREIGN KEY(account_id) '
+        'REFERENCES accounts (id) ON DELETE CASCADE',
+        'CONSTRAINT organization_invitations_organization_id_fkey '
+        'FOREIGN KEY(organization_id) REFERENCES organizations (id) ON DELETE CASCADE',
+        'CREATE INDEX ix_email_verification_tokens_account_id '
+        'ON email_verification_tokens (account_id)',
+        'CREATE INDEX ix_organization_invitations_organization_id '
+        'ON organization_invitations (organization_id)',
+        'CREATE INDEX ix_organization_invitations_email '
+        'ON organization_invitations (email)',
+        'CREATE UNIQUE INDEX uq_organizations_slug ON organizations (slug)',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout
