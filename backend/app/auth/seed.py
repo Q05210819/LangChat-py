@@ -13,7 +13,8 @@ from app.auth.service import hash_password
 from app.db import Database
 from app.settings import Settings
 
-ADMIN_USER_ID = "user_admin"
+# Stable bootstrap admin user ID (per deployment, not per organization).
+BOOTSTRAP_ADMIN_USER_ID = "user_admin"
 
 _ROLE_DATA = (
     (
@@ -187,11 +188,11 @@ async def seed(db: AsyncSession, settings: Settings) -> None:
         return
     password = password_secret.get_secret_value()
 
-    admin = await _get(db, User, ADMIN_USER_ID)
+    admin = await _get(db, User, BOOTSTRAP_ADMIN_USER_ID)
     if admin is None:
         db.add(
             User(
-                id=ADMIN_USER_ID,
+                id=BOOTSTRAP_ADMIN_USER_ID,
                 organization_id=organization_id,
                 username=settings.bootstrap_admin_username,
                 password_hash=hash_password(password),
@@ -208,11 +209,11 @@ async def seed(db: AsyncSession, settings: Settings) -> None:
         await db.flush()
         if await db.scalar(
             select(UserRole).where(
-                UserRole.user_id == ADMIN_USER_ID,
+                UserRole.user_id == BOOTSTRAP_ADMIN_USER_ID,
                 UserRole.role_id == "role_admin",
             )
         ) is None:
-            db.add(UserRole(user_id=ADMIN_USER_ID, role_id="role_admin"))
+            db.add(UserRole(user_id=BOOTSTRAP_ADMIN_USER_ID, role_id="role_admin"))
 
 
 async def run() -> None:

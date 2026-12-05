@@ -41,7 +41,12 @@ PARENT_SCOPED_TABLES: Set[Type[DeclarativeBase]] = set()
 
 def _all_mapped_classes() -> list[Type[DeclarativeBase]]:
     """Return all classes that are registered with Base's metadata."""
-    return list(Base.registry._class_registry.values())
+    classes = []
+    for value in Base.registry._class_registry.values():
+        # Skip _ModuleMarker and other non‑class objects.
+        if isinstance(value, type) and hasattr(value, '__tablename__'):
+            classes.append(value)
+    return classes
 
 
 def assert_all_models_classified() -> None:

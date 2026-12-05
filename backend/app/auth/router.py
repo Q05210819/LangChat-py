@@ -134,11 +134,13 @@ async def apply_values(db: AsyncSession, current: service.Identity, entity, body
         plaintext = password.get_secret_value() if password else None
         if creating and not plaintext:
             bad('新建用户必须提供密码')
-        if not creating and entity.id == 'user_admin':
-            if values.get('status', 1) != 1 or values.get('username', entity.username) != entity.username:
-                bad('不能禁用或重命名引导管理员')
+        # user_admin special-casing removed: ADMIN role is per‑organization.
         if plaintext:
-            entity.password_hash = await asyncio.to_thread(service.hash_password, plaintext)
+            # Ensure the user has an account, then set the account's password hash.
+            account = await service.ensure_account_for_user(db, entity)
+            account.password_hash = await asyncio.to_thread(service.hash_password, plaintext)
+            # Also update the user's password_hash for backward compatibility (migration 0022 copies it).
+            entity.password_hash = account.password_hash
             if not creating:
                 await db.execute(update(Session).where(Session.user_id == entity.id).values(revoked_at=now_ms()))
         if values.get('status') == 0 and not creating:
@@ -191,8 +193,8 @@ def register_crud(path: str, model, input_type, dto_type, permission: str):
     async def remove(entity_id: str, db: DB, current: Current):
         require_permission(current.principal, permission)
         entity = await scoped(db, current, model, entity_id)
-        if (model is Role and entity.builtin) or (model is User and entity.id == 'user_admin'):
-            bad('内置角色或引导管理员不可删除')
+        if (model is Role and entity.builtin) or (model is User and entity.id == 'user_admin' and entity.organization_id == current.principal.organization_id):
+            bad('内置角色或本组织的引导管理员不可删除')
         if model is Menu:
             if await db.scalar(select(Menu.id).where(Menu.parent_id == entity.id).limit(1)):
                 bad('请先删除子菜单')
@@ -237,8 +239,12 @@ async def change_user_role(body: UserRoleInput, db: DB, current: Current, *, rem
     await scoped(db, current, Role, body.role_id)
     relation = await db.get(UserRole, (body.user_id, body.role_id))
     if remove:
+        # Prevent removing the ADMIN role from the bootstrap admin of the current org.
         if body.user_id == 'user_admin' and body.role_id == 'role_admin':
-            bad('不可撤销引导管理员的内置角色')
+            # Verify the user belongs to the current organization
+            user = await scoped(db, current, User, body.user_id)
+            if user.organization_id == current.principal.organization_id:
+                bad('不可撤销本组织引导管理员的内置角色')
         if relation:
             await db.delete(relation)
     elif relation is None:
@@ -272,8 +278,9 @@ async def change_role_menu(body: RoleMenuInput, db: DB, current: Current, *, rem
     require_permission(current.principal, 'langchat:role:list')
     role = await scoped(db, current, Role, body.role_id)
     await scoped(db, current, Menu, body.menu_id)
-    if role.id == 'role_admin':
-        bad('内置管理员的全部权限不可编辑')
+    # Only prevent editing the built‑in ADMIN role of the current organization.
+    if role.id == 'role_admin' and role.organization_id == current.principal.organization_id:
+        bad('本组织内置管理员的全部权限不可编辑')
     relation = await db.get(RoleMenu, (body.role_id, body.menu_id))
     if remove and relation:
         await db.delete(relation)

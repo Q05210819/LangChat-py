@@ -55,7 +55,8 @@ async def identity(db: AsyncSession, user: User, session: Session | None = None)
     roles = list(await db.scalars(select(Role).join(UserRole, Role.id == UserRole.role_id).where(
         UserRole.user_id == user.id, Role.organization_id == user.organization_id,
     )))
-    is_admin = any(role.id == 'role_admin' and role.code == 'ADMIN' for role in roles)
+    # ADMIN per organization: any role with code 'ADMIN' in the same org.
+    is_admin = any(role.code == 'ADMIN' for role in roles)
     menus = list(await db.scalars(select(Menu).where(Menu.organization_id == user.organization_id)))
     if is_admin:
         allowed_ids = {menu.id for menu in menus}
@@ -87,8 +88,15 @@ async def identity(db: AsyncSession, user: User, session: Session | None = None)
         tenant_id=user.organization_id, roles=sorted(role.code for role in roles),
         permissions=sorted(permissions),
     )
+    # The principal now carries account_id from the session (or user.account_id).
+    account_id = session.account_id if session else user.account_id
+    if not account_id:
+        # Fallback: ensure the user has an account (should not happen in normal flow).
+        account = await ensure_account_for_user(db, user)
+        account_id = account.id
     return Identity(
-        Principal('USER', user.id, user.organization_id, user.id, permissions), profile, session,
+        Principal('USER', user.id, user.organization_id, account_id, permissions),
+        profile, session,
         [menu for menu in menus if menu.id in route_ids and enabled(menu)],
     )
 
@@ -141,17 +149,24 @@ async def ensure_account_for_user(db: AsyncSession, user: User) -> Account:
 
 
 async def login(db: AsyncSession, settings: Settings, username: str, password: str) -> LoginDTO:
-    user = await db.scalar(select(User).where(
-        User.organization_id == settings.default_organization_id, User.username == username,
-    ))
-    valid = await asyncio.to_thread(
-        verify_password, user.password_hash if user else _dummy_hash, password,
-    )
-    if not valid or user is None or user.status != 1:
+    # Find user by username in any organization (multi‑tenant login).
+    user = await db.scalar(select(User).where(User.username == username))
+    # Verify password against the account's hash (not the user's).
+    if user is None or user.status != 1:
+        # Constant‑time comparison regardless of user existence.
+        valid = await asyncio.to_thread(verify_password, _dummy_hash, password)
         raise PlatformError('AUTH_1001', '用户名或密码错误', 401)
-    if _password_hasher.check_needs_rehash(user.password_hash):
-        user.password_hash = await asyncio.to_thread(hash_password, password)
+
+    # Ensure the user has an account, then verify against account.password_hash.
     account = await ensure_account_for_user(db, user)
+    valid = await asyncio.to_thread(verify_password, account.password_hash, password)
+    if not valid:
+        raise PlatformError('AUTH_1001', '用户名或密码错误', 401)
+
+    # Rehash if the password hash is outdated.
+    if _password_hasher.check_needs_rehash(account.password_hash):
+        account.password_hash = await asyncio.to_thread(hash_password, password)
+
     raw = secrets.token_urlsafe(32)
     session = Session(
         token_hash=token_hash(raw), user_id=user.id, account_id=account.id,
@@ -166,11 +181,19 @@ async def login(db: AsyncSession, settings: Settings, username: str, password: s
 async def authenticate(db: AsyncSession, raw: str | None, settings: Settings) -> Identity:
     if not raw or len(raw) > 512:
         raise PlatformError('AUTH_401', '未登录或登录已过期', 401)
-    result = (await db.execute(select(Session, User).join(User, Session.user_id == User.id).where(
-        Session.token_hash == token_hash(raw), Session.revoked_at.is_(None),
-        Session.expires_at > now_ms(), User.status == 1,
-        User.organization_id == settings.default_organization_id,
-    ))).first()
+    # Join sessions with users (account_id is already on the session).
+    result = (await db.execute(
+        select(Session, User)
+        .join(User, Session.user_id == User.id)
+        .where(
+            Session.token_hash == token_hash(raw),
+            Session.revoked_at.is_(None),
+            Session.expires_at > now_ms(),
+            User.status == 1,
+        )
+    )).first()
     if result is None:
         raise PlatformError('AUTH_401', '未登录或登录已过期', 401)
-    return await identity(db, result[1], result[0])
+    session, user = result
+    # The session already carries the correct organization_id and account_id.
+    return await identity(db, user, session)
