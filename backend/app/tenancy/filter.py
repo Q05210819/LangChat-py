@@ -1,129 +1,102 @@
-"""SQLAlchemy ORM event that filters SELECT/UPDATE/DELETE by organization_id.
+"""SQLAlchemy ORM event that enforces tenant isolation on every ORM statement.
 
-Works in 'shadow' mode (TENANCY_ENFORCE = False) initially: logs a warning
-for each query that would be filtered but does not actually rewrite it. This
-gives developers time to add missing organization_id constraints and verify
-the filter works as intended.
+In enforcement mode (the default) a statement that touches a tenant-scoped model
+(one with an ``organization_id`` column) must run under a :class:`TenantContext`:
 
-When TENANCY_ENFORCE = True (to be set in a later wave), the filter actively
-applies ``with_loader_criteria(organization_id == current_org)`` to all
-ORM statements for tenant‑scoped models.
+- With a context, SELECTs get ``with_loader_criteria(... organization_id == org)``;
+  ORM UPDATE/DELETE get the same predicate appended to their WHERE clause, so a
+  cross-tenant write affects zero rows.
+- With no context, the statement fails closed with ``TENANCY_CONTEXT_MISSING``
+  (HTTP 500 — a server-side bug, never a silent pass-through).
+- With ``is_bypass`` (an explicit, inventoried ``tenant_bypass()`` block) the
+  statement is left untouched.
+
+Global models (no ``organization_id``) are never filtered. On PostgreSQL,
+migration 0029 additionally enforces RLS as defense in depth.
+
+Tests that predate enforcement opt out by flipping ``TENANCY_ENFORCE`` in
+``tests/conftest.py``; the dedicated enforcement tests turn it back on.
 """
 import logging
 from typing import Any
 
 from sqlalchemy import event
-from sqlalchemy.orm import Session
-from sqlalchemy.orm.query import QueryContext
+from sqlalchemy.orm import Session, with_loader_criteria
 
+from app.api.errors import PlatformError
 from app.tenancy.context import TenantContext, current
 from app.tenancy.registry import TENANT_MODELS
 
 logger = logging.getLogger(__name__)
 
-# Set to True when the SaaS transformation is ready for strict enforcement.
-TENANCY_ENFORCE = False
+# Strict enforcement is the product default. Only tests/deployments that have not yet
+# migrated their call sites would turn this off, and doing so is loudly logged.
+TENANCY_ENFORCE = True
 
 
-def _log_shadow_warning(context: TenantContext, mapper, statement_type: str) -> None:
-    """Log what the filter would have done in enforcement mode."""
+def _assigned_mappers(execute_state: Any) -> list:
+    """Every mapped class involved in the statement (primary first)."""
+    mappers = []
+    for mapper in getattr(execute_state, 'all_mappers', None) or ():
+        if mapper is not None and mapper not in mappers:
+            mappers.append(mapper)
+    primary = execute_state.bind_mapper
+    if primary is not None and primary not in mappers:
+        mappers.insert(0, primary)
+    return mappers
+
+
+def _tenant_mappers(mappers: list) -> list:
+    return [mapper for mapper in mappers if mapper.class_ in TENANT_MODELS]
+
+
+def _raise_missing_context(mapper) -> None:
     table = mapper.class_.__table__.name
-    org_id = context.organization_id
-    logger.warning(
-        "[shadow‑tenant‑filter] would restrict %s on %s to organization_id = %s",
-        statement_type, table, org_id,
+    raise PlatformError(
+        'TENANCY_CONTEXT_MISSING',
+        f'Tenant context is required to access {table}; no organization was set',
+        500,
     )
 
 
-def _add_organization_criteria(
-    context: QueryContext,
-    mapper,
-    statement_type: str,
-    tenant_context: TenantContext,
-) -> None:
-    """Apply organization_id = current filter using with_loader_criteria."""
-    from sqlalchemy.orm import with_loader_criteria
-
-    org_id = tenant_context.organization_id
-    criteria = (mapper.class_.organization_id == org_id)
-
-    # For UPDATE/DELETE statements we need to wrap the existing WHERE
-    # with AND organization_id = current.
-    if statement_type in ("UPDATE", "DELETE"):
-        # SQLAlchemy 2.x: for Core UPDATE/DELETE we have to intercept earlier.
-        # This event only catches ORM‑level operations; raw Core statements
-        # are not intercepted here.
-        pass
-
-    context.add_criteria(lambda: with_loader_criteria(mapper.class_, criteria))
+def _apply_context_filter(execute_state: Any, mapper, context: TenantContext) -> None:
+    """Rewrite the statement so it can only see/affect ``context.organization_id``."""
+    criteria = mapper.class_.organization_id == context.organization_id
+    if execute_state.is_select:
+        execute_state.statement = execute_state.statement.options(
+            with_loader_criteria(mapper.class_, criteria, include_aliases=True),
+        )
+    elif execute_state.is_update or execute_state.is_delete:
+        execute_state.statement = execute_state.statement.where(criteria)
 
 
-def _should_filter_statement(
-    statement_type: str,
-    mapper,
-    tenant_context: TenantContext | None,
-) -> bool:
-    """Determine whether to filter this ORM statement."""
-    if tenant_context is None or tenant_context.is_bypass:
-        return False
-    if mapper.class_ not in TENANT_MODELS:
-        return False
-    return TENANCY_ENFORCE
-
-
-@event.listens_for(Session, "do_orm_execute")
+@event.listens_for(Session, 'do_orm_execute')
 def tenant_filtering_listener(execute_state: Any) -> None:
-    """SQLAlchemy event that intercepts ORM SELECT/UPDATE/DELETE."""
-    if execute_state.is_column_load:
-        # Skip column loads (eager loading, relationship loading).
+    """Intercept ORM SELECT/UPDATE/DELETE before they reach the database."""
+    if not TENANCY_ENFORCE:
+        return
+    if not (execute_state.is_select or execute_state.is_update or execute_state.is_delete):
+        return
+    if execute_state.is_column_load or execute_state.is_relationship_load:
         return
 
-    statement = execute_state.statement
-    if statement.is_select:
-        statement_type = "SELECT"
-    elif statement.is_update:
-        statement_type = "UPDATE"
-    elif statement.is_delete:
-        statement_type = "DELETE"
-    else:
+    mappers = _tenant_mappers(_assigned_mappers(execute_state))
+    if not mappers:
         return
 
-    # Find the primary mapper for this statement.
-    mapper = execute_state.bind_mapper
-    if mapper is None:
+    context = current()
+    if context is None:
+        _raise_missing_context(mappers[0])
+    if context.is_bypass:
         return
 
-    tenant_context = current()
-
-    if not _should_filter_statement(statement_type, mapper, tenant_context):
-        if tenant_context is not None and not tenant_context.is_bypass:
-            if mapper.class_ in TENANT_MODELS:
-                _log_shadow_warning(tenant_context, mapper, statement_type)
-        return
-
-    # In enforcement mode, add the organization filter.
-    if statement_type == "SELECT":
-        _add_organization_criteria(
-            execute_state, mapper, statement_type, tenant_context
-        )
-    else:
-        # For UPDATE/DELETE we need to modify the WHERE clause directly.
-        # This is more complex; we'll log a warning in shadow mode for now.
-        logger.warning(
-            "[shadow‑tenant‑filter] would add organization_id = %s to %s on %s",
-            tenant_context.organization_id,
-            statement_type,
-            mapper.class_.__table__.name,
-        )
+    for mapper in mappers:
+        _apply_context_filter(execute_state, mapper, context)
 
 
 def install_tenant_filter() -> None:
-    """Install the tenant‑filtering event listener.
-
-    Called from app/main.py after the database engine is created.
-    """
+    """Install the tenant-filtering event listener (called from ``app/main.py``)."""
     if TENANCY_ENFORCE:
-        logger.info("Tenant filtering is ENABLED (enforcement mode)")
+        logger.info('Tenant filtering is ENABLED (fail-closed enforcement)')
     else:
-        logger.info("Tenant filtering is in SHADOW mode (logging only)")
-    # The event listener is already registered by the decorator above.
+        logger.warning('Tenant filtering is DISABLED (legacy/test mode)')

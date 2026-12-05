@@ -26,6 +26,7 @@ from app.db import Database
 from app.observability.entities import ModelCall
 from app.runtime.entities import Conversation, Message, Run
 from app.settings import Settings
+from app.tenancy.context import tenant_bypass
 
 KEY_PREFIX = 'sk-lc-'
 STATUSES = frozenset({'ENABLED', 'DISABLED'})
@@ -267,23 +268,24 @@ class AgentApiKeyService:
         raw = (raw_key or '').strip()
         if not raw:
             raise PlatformError('AUTH_401', '无效的 API Key', 401)
-        async with self.database.sessions() as db:
-            row = await db.scalar(select(AgentApiKey).where(
-                AgentApiKey.key_hash == key_hash(raw),
-            ))
-            if row is None or row.status != 'ENABLED':
-                raise PlatformError('AUTH_401', '无效的 API Key', 401)
-            user = await db.get(User, row.creator) if row.creator else None
-            if (
-                user is None
-                or user.status != 1
-                or user.organization_id != row.organization_id
-            ):
-                raise PlatformError('AUTH_401', 'API Key 所属账号已停用', 401)
-            key = row.id
-            agent_id = row.agent_id
-            organization_id = row.organization_id
-            user_id = user.id
+        with tenant_bypass('agents.api_keys.authenticate: resolve a bearer key before a tenant is chosen'):
+            async with self.database.sessions() as db:
+                row = await db.scalar(select(AgentApiKey).where(
+                    AgentApiKey.key_hash == key_hash(raw),
+                ))
+                if row is None or row.status != 'ENABLED':
+                    raise PlatformError('AUTH_401', '无效的 API Key', 401)
+                user = await db.get(User, row.creator) if row.creator else None
+                if (
+                    user is None
+                    or user.status != 1
+                    or user.organization_id != row.organization_id
+                ):
+                    raise PlatformError('AUTH_401', 'API Key 所属账号已停用', 401)
+                key = row.id
+                agent_id = row.agent_id
+                organization_id = row.organization_id
+                user_id = user.id
         return Principal(
             kind='API_KEY',
             subject_id=key,

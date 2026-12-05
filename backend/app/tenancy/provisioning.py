@@ -40,6 +40,7 @@ from app.auth.entities import (
 from app.auth.seed import DEFAULT_MENUS, DEFAULT_ROLE_MENUS, DEFAULT_ROLES
 from app.auth.service import hash_password, token_hash
 from app.settings import Settings
+from app.tenancy.context import tenant_bypass
 
 
 @dataclass
@@ -144,7 +145,26 @@ async def provision_account_organization(
 
     Pre-checks give a business-recognizable error before any write; the unique ``slug``
     index is the race backstop that converts a concurrent duplicate into a rollback.
+    This is a cross-tenant bootstrap (no organization exists yet), so the whole write
+    runs under an explicit, inventoried ``tenant_bypass``.
     """
+    with tenant_bypass('tenancy.provisioning: bootstrap a new account/organization graph'):
+        return await _provision_account_organization(
+            db, settings, email=email, password=password, org_name=org_name,
+            slug=slug, username=username,
+        )
+
+
+async def _provision_account_organization(
+    db: AsyncSession,
+    settings: Settings,
+    *,
+    email: str,
+    password: str,
+    org_name: str,
+    slug: str,
+    username: str | None = None,
+) -> ProvisionResult:
     email = email.strip().lower()
     slug = slug.strip().lower()
     if not await check_slug_available(db, slug):
@@ -167,7 +187,7 @@ async def provision_account_organization(
         owner_username = (username or email)[:100]
         user = User(
             organization_id=organization.id, username=owner_username,
-            password_hash=account.password_hash, email=email, status=1,
+            email=email, status=1,
             account_id=account.id, real_name=org_name.strip(),
             creator='system', updater='system',
         )

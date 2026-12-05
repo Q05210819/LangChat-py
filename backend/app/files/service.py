@@ -18,6 +18,7 @@ from app.files.s3 import S3Storage
 from app.files.schemas import FileDTO
 from app.files.storage import LocalStorage, file_ext, safe_filename
 from app.settings import Settings
+from app.tenancy.context import tenant_bypass
 
 register_resource('file', StoredFile)
 
@@ -185,7 +186,8 @@ class FileService:
         and never reveals whether the id exists. Runs without tenant context;
         the HMAC is the capability (listed in tenancy/BYPASS_INVENTORY.md).
         """
-        row = await db.scalar(select(StoredFile).where(StoredFile.id == file_id))
+        with tenant_bypass('files.load_signed: HMAC capability authorises cross-tenant read'):
+            row = await db.scalar(select(StoredFile).where(StoredFile.id == file_id))
         if row is None or not self.verify_signature(
             file_id, row.organization_id, expires, signature,
         ):

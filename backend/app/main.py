@@ -22,6 +22,7 @@ from app.api.errors import (
     ok,
 )
 from app.api.openai import router as openai_router
+from app.auth.credentials import CredentialService
 from app.auth.departments import ext_router as department_ext_router
 from app.auth.departments import router as departments_router
 from app.auth.ratelimit import RateLimiter
@@ -128,7 +129,7 @@ def create_app(settings: Settings) -> FastAPI:
             database=database, reviews=app.state.query_review_service,
             semantics=app.state.semantic_service,
         )
-        app.state.mcp_service = McpService()
+        app.state.mcp_service = McpService(credentials=CredentialService(settings))
         app.state.workspace_service = WorkspaceService(
             settings, app.state.file_service,
             ContentSafetyService(settings, database),
@@ -202,7 +203,7 @@ def create_app(settings: Settings) -> FastAPI:
         # Tenant isolation startup
         startup_registration()
         install_tenant_filter()
-        logger.info('Tenant registry and filter installed (shadow mode)')
+        logger.info('Tenant registry and filter installed (enforcement mode)')
 
         try:
             yield

@@ -12,6 +12,7 @@ from app.auth.entities import Menu, Organization, Role, RoleMenu, User, UserRole
 from app.auth.service import hash_password
 from app.db import Database
 from app.settings import Settings
+from app.tenancy.context import tenant_bypass
 
 # Stable bootstrap admin user ID (per deployment, not per organization).
 BOOTSTRAP_ADMIN_USER_ID = "user_admin"
@@ -110,7 +111,18 @@ async def _get(db: AsyncSession, model: type, object_id: str):
 
 
 async def seed(db: AsyncSession, settings: Settings) -> None:
-    """Create missing bootstrap rows without changing rows already owned by an operator."""
+    """Create missing bootstrap rows without changing rows already owned by an operator.
+
+    Seeding is a cross-tenant bootstrap: it runs before (or outside) any request that
+    could establish a tenant, and it must inspect/insert rows across the default
+    organization's roles, menus and admin user. It therefore runs inside an explicit,
+    inventoried ``tenant_bypass`` (see ``app/tenancy/BYPASS_INVENTORY.md``).
+    """
+    with tenant_bypass('auth.seed: bootstrap the default organization, roles, menus and admin'):
+        await _seed(db, settings)
+
+
+async def _seed(db: AsyncSession, settings: Settings) -> None:
     password_secret = settings.bootstrap_admin_password
     if password_secret is not None:
         password = password_secret.get_secret_value()
