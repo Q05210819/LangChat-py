@@ -19,17 +19,48 @@ from app.governance.schemas import SecurityEventDTO
 
 _SENSITIVE_KEYS = frozenset({
     'content', 'text', 'prompt', 'completion', 'message', 'payload', 'ciphertext',
-    'apiKey', 'api_key', 'secret', 'token', 'password',
+    'apikey', 'api_key', 'secret', 'secretkey', 'token', 'password',
+    'authorization', 'headers', 'accesstoken', 'refreshtoken', 'credential',
+    'credentials', 'cookie', 'set-cookie',
 })
+MAX_REDACT_DEPTH = 6
+MAX_REDACT_BYTES = 16 * 1024
+TRUNCATED_METADATA = '"[TRUNCATED]"'
+
+
+def _redact_value(value, depth: int):
+    if isinstance(value, dict):
+        if depth >= MAX_REDACT_DEPTH:
+            return {}
+        return {
+            str(key): _redact_value(item, depth + 1)
+            for key, item in value.items()
+            if str(key).lower() not in _SENSITIVE_KEYS
+        }
+    if isinstance(value, (list, tuple)):
+        if depth >= MAX_REDACT_DEPTH:
+            return []
+        return [_redact_value(item, depth + 1) for item in value]
+    return value
 
 
 def _redact(metadata: dict | None) -> str:
+    """Recursively redact sensitive metadata keys, case-insensitively.
+
+    Sensitive keys are dropped at every level; nested objects/arrays are walked up to
+    ``MAX_REDACT_DEPTH`` and anything deeper is dropped wholesale so a crafted structure
+    cannot smuggle a secret past the filter. Oversized payloads are replaced by a fixed
+    marker instead of being stored verbatim.
+    """
     if not metadata:
         return '{}'
-    clean = {
-        key: value for key, value in metadata.items() if key not in _SENSITIVE_KEYS
-    }
-    return json.dumps(clean, ensure_ascii=False, sort_keys=True)
+    clean = _redact_value(metadata, 0)
+    if not isinstance(clean, dict):
+        clean = {'value': clean}
+    text = json.dumps(clean, ensure_ascii=False, sort_keys=True)
+    if len(text.encode('utf-8')) > MAX_REDACT_BYTES:
+        return TRUNCATED_METADATA
+    return text
 
 
 def _metadata(raw: str | None) -> dict:

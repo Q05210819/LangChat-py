@@ -337,13 +337,31 @@ def spec_hash(document: dict) -> str:
     return sha256_text(canonical_json(document))
 
 
+def validate_url(
+    value: str, *, schemes: tuple[str, ...] = ('http', 'https'), label: str = 'URL',
+    scheme_label: str | None = None,
+) -> str:
+    """Only absolute URLs with an allowed scheme and no embedded secrets are accepted.
+
+    Userinfo (``user:pass@host``), query strings and fragments are rejected everywhere:
+    credentials belong in the credential store, never in a stored endpoint.
+    """
+    parsed = urlsplit((value or '').strip())
+    allowed = scheme_label or '/'.join(schemes)
+    if parsed.scheme not in schemes or not parsed.hostname:
+        raise PlatformError(
+            'CONNECTOR_URL_INVALID', f'{label} 必须是 {allowed} 绝对地址', 400,
+        )
+    if parsed.username or parsed.password:
+        raise PlatformError('CONNECTOR_URL_INVALID', f'{label} 不能包含内嵌凭据', 400)
+    if parsed.query or parsed.fragment:
+        raise PlatformError(
+            'CONNECTOR_URL_INVALID', f'{label} 不能包含 query/fragment', 400,
+        )
+    return value.strip().rstrip('/')
+
+
 def validate_base_url(value: str) -> str:
     """Only absolute http(s) URLs without embedded credentials are accepted."""
-    parsed = urlsplit((value or '').strip())
-    if parsed.scheme not in ('http', 'https') or not parsed.hostname:
-        raise PlatformError('CONNECTOR_URL_INVALID', 'baseUrl 必须是 http(s) 绝对地址', 400)
-    if parsed.username or parsed.password:
-        raise PlatformError('CONNECTOR_URL_INVALID', 'URL 不能包含内嵌凭据', 400)
-    if parsed.query or parsed.fragment:
-        raise PlatformError('CONNECTOR_URL_INVALID', 'baseUrl 不能包含 query/fragment', 400)
-    return value.strip().rstrip('/')
+    return validate_url(value, schemes=('http', 'https'), label='baseUrl',
+                        scheme_label='http(s)')

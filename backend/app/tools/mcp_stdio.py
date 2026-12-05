@@ -13,7 +13,7 @@ import asyncio
 import json
 import re
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
@@ -33,8 +33,8 @@ _CONTROL = re.compile(r'[\x00-\x1f\x7f]')
 @dataclass(frozen=True)
 class StdioLaunch:
     command: str
-    args: tuple[str, ...]
-    env: dict[str, str]
+    args: tuple[str, ...] = field(repr=False)
+    env: dict[str, str] = field(repr=False)
     container_name: str
 
 

@@ -23,6 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from app.api.errors import PlatformError
 from app.auth.entities import User, now_ms
 from app.auth.principal import Principal
+from app.governance.content import redact_text
 from app.governance.entities import CostAlert, CostAlertEvent, Notification
 from app.governance.quota import window_bounds, window_key
 from app.governance.schemas import CostAlertDTO, CostAlertInput
@@ -261,7 +262,7 @@ class CostAlertService:
                 recipient_user_id=user.id,
                 category='COST_ALERT',
                 title=title,
-                redacted_body=body,
+                redacted_body=redact_text(body, limit=None),
                 resource_kind='COST_ALERT',
                 resource_id=alert.id,
                 create_time=now,

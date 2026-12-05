@@ -120,6 +120,9 @@ without a `TenantContext` raises `TENANCY_CONTEXT_MISSING`. The only sanctioned 
 | `app/jobs/tasks.py` | `_index_document` | A Celery worker has no request tenant: it resolves the job's `organization_id` before any context exists, then runs the job scoped to that one organization. |
 | `app/observability/tenant_metrics.py` | `flush_tenant_metrics` | Drain the in-process buffer whose rows span every tenant; each upsert is keyed by its own `organization_id`. |
 | `app/observability/tenant_metrics.py` | `purge_tenant_metrics` | Retention cleanup deletes expired metric windows across every tenant; the delete is bounded by `window_start`, not a tenant. |
+| `app/mcp/rekey.py` | `rekey_tenant_secrets` | One-shot ops migration of legacy plaintext/sealed MCP secrets: it must reach every organization's `aigc_mcp` rows, and each row is written only back to its own organization. |
+| `app/tenancy/secret_audit.py` | `audit_secrets` | Read-only audit that scans configuration columns for leftover plaintext secrets across every tenant; it mutates nothing and never prints a value. |
+| `app/tenancy/backup.py` | `backup_tenant` | Read exactly one organization's rows, files and checkpoints by explicit id to produce a per-tenant backup; every query filters on that `organization_id`. |
 
 Runtime PostgreSQL RLS is *also* bypassed for these paths: `app/db.py` sets the transaction-local
 GUC `app.tenant_bypass` to `on` whenever `current().is_bypass` is true, and each RLS policy on the

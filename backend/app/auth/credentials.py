@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 
 from cryptography.fernet import Fernet, InvalidToken
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.entities import Credential
@@ -77,3 +78,29 @@ class CredentialService:
         current.updater = principal.subject_id
         await db.flush()
         return current
+
+    async def by_purpose(
+        self, db: AsyncSession, organization_id: str, purpose: str,
+    ) -> Credential | None:
+        """Look up a credential by its stable purpose inside one organization only."""
+        return await db.scalar(
+            select(Credential).where(
+                Credential.organization_id == organization_id,
+                Credential.purpose == purpose,
+            )
+        )
+
+    async def read(
+        self, db: AsyncSession, organization_id: str, credential_id: str,
+    ) -> str | None:
+        """Decrypt a credential for internal use.
+
+        Returns ``None`` when the row is missing or belongs to another organization, so a
+        leaked or guessed id from a foreign tenant can never be resolved. Decryption
+        failures raise ``ValueError`` so callers surface them explicitly instead of using
+        an empty secret.
+        """
+        row = await db.get(Credential, credential_id)
+        if row is None or row.organization_id != organization_id:
+            return None
+        return self.decrypt(EncryptedSecret(row.ciphertext, row.key_version))
