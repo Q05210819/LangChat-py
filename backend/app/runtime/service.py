@@ -23,6 +23,7 @@ from app.agents.conversations import ConversationService
 from app.agents.service import resolve_agent
 from app.api.errors import PlatformError
 from app.api.sse import chunk_for_event
+from app.auth.credentials import CredentialService
 from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize
 from app.auth.principal import Principal
@@ -151,7 +152,7 @@ class RunService:
         self.conversations = ConversationService(settings)
         self.connectors = ConnectorService(settings, database)
         self.skills = SkillService(settings, database, connectors=self.connectors)
-        self.mcp = McpService()
+        self.mcp = McpService(credentials=CredentialService(settings))
         self.mcp_manager = McpManager(settings)
         self.admission = Admission(
             settings.global_run_limit, settings.principal_run_limit,

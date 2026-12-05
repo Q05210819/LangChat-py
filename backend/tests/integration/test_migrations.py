@@ -19,6 +19,7 @@ import app.agents.entities  # noqa: F401
 import app.analysis.entities  # noqa: F401
 import app.auth.entities  # noqa: F401
 import app.connectors.entities  # noqa: F401
+import app.features.entities  # noqa: F401
 import app.files.entities  # noqa: F401
 import app.governance.entities  # noqa: F401
 import app.jobs.entities  # noqa: F401
@@ -38,7 +39,7 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0026_signup_invitations'
+HEAD = '0030_account_not_null'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
@@ -46,7 +47,7 @@ ORM_MODULES = (
     'app.mcp.entities', 'app.analysis.entities', 'app.prompts.entities',
     'app.workflows.entities', 'app.connectors.entities', 'app.a2a.entities',
     'app.memory.entities', 'app.governance.entities', 'app.workspace.entities',
-    'app.sandbox.entities', 'app.media.entities',
+    'app.sandbox.entities', 'app.media.entities', 'app.features.entities',
 )
 
 pytestmark = pytest.mark.skipif(UV is None, reason='uv is required to run the Alembic CLI')
@@ -165,7 +166,8 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'aigc_business_connector',
                              'aigc_workspace', 'aigc_workspace_file',
                              'aigc_sandbox_execution', 'aigc_media_task',
-                             'email_verification_tokens', 'organization_invitations'}
+                             'email_verification_tokens', 'organization_invitations',
+                             'organization_profiles', 'organization_feature_flags'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -822,6 +824,21 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'CREATE INDEX ix_organization_invitations_email '
         'ON organization_invitations (email)',
         'CREATE UNIQUE INDEX uq_organizations_slug ON organizations (slug)',
+        # 0027 organization profile and feature override tables
+        'CREATE TABLE organization_profiles',
+        'CREATE TABLE organization_feature_flags',
+        'CONSTRAINT uq_organization_profiles_organization_id UNIQUE (organization_id)',
+        'CONSTRAINT uq_organization_feature_flags_organization_id_feature_key '
+        'UNIQUE (organization_id, feature_key)',
+        'CREATE INDEX ix_organization_feature_flags_organization_id '
+        'ON organization_feature_flags (organization_id)',
+        # 0028 relocates the password hash to the global account
+        'ALTER TABLE users DROP COLUMN password_hash',
+        # 0029 PostgreSQL row-level security (SQLite is a no-op)
+        'ENABLE ROW LEVEL SECURITY',
+        'CREATE POLICY "users_tenant_isolation" ON "users"',
+        # 0030 tightens the account link
+        'ALTER TABLE users ALTER COLUMN account_id SET NOT NULL',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout

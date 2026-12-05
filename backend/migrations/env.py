@@ -19,6 +19,7 @@ import app.agents.entities  # noqa: F401
 import app.analysis.entities  # noqa: F401
 import app.auth.entities  # noqa: F401
 import app.connectors.entities  # noqa: F401
+import app.features.entities  # noqa: F401
 import app.files.entities  # noqa: F401
 import app.governance.entities  # noqa: F401
 import app.jobs.entities  # noqa: F401

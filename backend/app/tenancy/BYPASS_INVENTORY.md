@@ -89,6 +89,32 @@ Wave 1‑C includes a source‑scanning test (`test_bypass_inventory`) that en
 
 The test uses AST parsing and is expected to fail initially, giving developers a checklist of remaining work.
 
+## Wave 2 — explicit `tenant_bypass(...)` sites (enforcement mode)
+
+`app.tenancy.filter.TENANCY_ENFORCE` now defaults to **True**: any tenant-model query issued
+without a `TenantContext` raises `TENANCY_CONTEXT_MISSING`. The only sanctioned escape hatch is
+`app.tenancy.context.tenant_bypass(reason)`. Every use is recorded here and must be grep-able
+(`grep -rn "tenant_bypass(" app`). A bypass is legitimate only where the query must run
+*before* a tenant can be known, or must deliberately span tenants.
+
+| Location | Function | Reason |
+|----------|----------|--------|
+| `app/auth/service.py` | `login` | Resolve the global user handle + session before a tenant (organization) is chosen. |
+| `app/auth/service.py` | `authenticate` | Resolve a session token to a principal before the tenant is known; the context is set immediately afterwards by the caller. |
+| `app/auth/service.py` | `switch_organization` | Move the current session to another organization the account belongs to; the membership lookup deliberately crosses tenants. |
+| `app/tenancy/provisioning.py` | `provision_account_organization` | Bootstrap a brand-new account + organization graph; the org row does not exist yet. |
+| `app/auth/seed.py` | `seed` | Bootstrap the default organization, roles, menus and admin user before any request/tenant exists. |
+| `app/auth/signup_router.py` | `accept_invitation` | Resolve an invitation token to its tenant before a context exists. |
+| `app/files/service.py` | `load_signed` | An HMAC-signed download capability authorises a cross-tenant read; the signature binds the file id + expiry. |
+| `app/agents/api_keys.py` | `authenticate_agent_key` | Resolve a bearer API key to its organization before any tenant context exists. |
+| `app/runtime/service.py` | `interrupt_stale_runs` | Startup recovery must mark every tenant's orphaned runs INTERRUPTED; it only moves rows to a terminal state. |
+| `app/jobs/dispatch.py` | `JobReconciler.run_due` | Scan/claim due jobs across every tenant; each claimed job then runs under its own organization. |
+| `app/knowledge/indexing.py` | `IndexWorker.run_due` | Scan due index jobs across every tenant; each build checks its rows against the job's organization. |
+
+Runtime PostgreSQL RLS is *also* bypassed for these paths: `app/db.py` sets the transaction-local
+GUC `app.tenant_bypass` to `on` whenever `current().is_bypass` is true, and each RLS policy on the
+tenant tables permits access when that GUC is `on`. See migration `0029_tenant_rls.py`.
+
 ## Next steps
 
 - **Wave 1‑D** – de‑globalize auth (password source → accounts)

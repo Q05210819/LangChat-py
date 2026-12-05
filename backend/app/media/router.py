@@ -5,10 +5,11 @@ polled through ``GET /api/v1/media/tasks/{taskId}``. With media disabled the end
 closed with an explicit ``MEDIA_PROVIDER_UNAVAILABLE`` (503) rather than fabricating output.
 """
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 
 from app.api.errors import ok
 from app.auth.router import DB, Current
+from app.features.gate import require_feature
 from app.media.schemas import (
     ImageGenerateInput,
     ImageRecognitionInput,
@@ -25,6 +26,7 @@ def service(request: Request):
 @router.post('/image/generate')
 async def image_generate(
     body: ImageGenerateInput, request: Request, db: DB, current: Current,
+    _feature: None = Depends(require_feature('media')),
 ):
     svc = service(request)
     dto = await svc.image_generate(db, current.principal, body)

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import PlatformError
@@ -24,6 +24,7 @@ from app.auth.entities import (
 from app.auth.principal import Principal
 from app.auth.schemas import LoginDTO, ProfileDTO
 from app.settings import Settings
+from app.tenancy.context import tenant_bypass
 
 _password_hasher = PasswordHasher()
 _dummy_hash = _password_hasher.hash(secrets.token_urlsafe(32))
@@ -131,7 +132,8 @@ async def ensure_account_for_user(db: AsyncSession, user: User) -> Account:
             account = await db.scalar(select(Account).where(Account.email == placeholder))
             if account is None:
                 account = Account(
-                    email=candidate or placeholder, password_hash=user.password_hash,
+                    email=candidate or placeholder,
+                    password_hash=getattr(user, 'password_hash', None) or '',
                 )
                 db.add(account)
                 await db.flush()
@@ -151,6 +153,14 @@ async def ensure_account_for_user(db: AsyncSession, user: User) -> Account:
 
 
 async def login(
+    db: AsyncSession, settings: Settings, username: str, password: str,
+    organization_slug: str | None = None,
+) -> LoginDTO:
+    with tenant_bypass('auth.login: resolve the global user handle before a tenant is chosen'):
+        return await _login(db, settings, username, password, organization_slug)
+
+
+async def _login(
     db: AsyncSession, settings: Settings, username: str, password: str,
     organization_slug: str | None = None,
 ) -> LoginDTO:
@@ -215,7 +225,85 @@ async def login(
     return LoginDTO(**current.profile.model_dump(), token_value=raw)
 
 
+async def list_organizations(
+    db: AsyncSession, account_id: str, current_organization_id: str,
+) -> list[dict]:
+    """Every organization an account may switch to.
+
+    Only global tables are read (``organizations`` and ``user_organizations``), so this
+    needs no tenant context: the account id always comes from the authenticated session.
+    """
+    rows = (await db.execute(
+        select(Organization, UserOrganization)
+        .join(UserOrganization, UserOrganization.organization_id == Organization.id)
+        .where(
+            UserOrganization.account_id == account_id,
+            UserOrganization.status == 'ACTIVE',
+            Organization.status == 'ACTIVE',
+        )
+        .order_by(UserOrganization.is_default.desc(), Organization.name)
+    )).all()
+    return [
+        {
+            'id': organization.id,
+            'name': organization.name,
+            'slug': organization.slug,
+            'isCurrent': organization.id == current_organization_id,
+            'isDefault': bool(membership.is_default),
+        }
+        for organization, membership in rows
+    ]
+
+
+async def switch_organization(
+    db: AsyncSession, session_id: str | None, account_id: str | None,
+    organization_slug: str,
+) -> Identity:
+    """Move the current session to another organization the account belongs to.
+
+    The membership lookup crosses organizations (the caller is still inside the old
+    tenant), so it runs under ``tenant_bypass``. Only an ACTIVE membership of the
+    authenticated account is accepted; the session row then points at the target
+    organization's user, and the caller keeps the same opaque token.
+    """
+    if not session_id or not account_id:
+        raise PlatformError('AUTH_ORG_SWITCH_DENIED', '当前凭据无法切换组织', 403)
+    with tenant_bypass('auth.switch_organization: move the session to another membership'):
+        membership = await db.scalar(
+            select(UserOrganization)
+            .join(Organization, Organization.id == UserOrganization.organization_id)
+            .where(
+                UserOrganization.account_id == account_id,
+                Organization.slug == organization_slug,
+                UserOrganization.status == 'ACTIVE',
+                Organization.status == 'ACTIVE',
+            )
+            .limit(1)
+        )
+        if membership is None:
+            raise PlatformError('AUTH_ORG_NOT_MEMBER', '当前账号不属于该组织', 403)
+        user = await db.get(User, membership.user_id)
+        if user is None or user.status != 1:
+            raise PlatformError('AUTH_ORG_INACTIVE', '该组织下的账号不可用', 403)
+        await db.execute(
+            update(Session)
+            .where(Session.id == session_id)
+            .values(
+                user_id=user.id,
+                organization_id=user.organization_id,
+                active_org_switched_at=now_ms(),
+            )
+        )
+        session = await db.get(Session, session_id)
+        return await identity(db, user, session)
+
+
 async def authenticate(db: AsyncSession, raw: str | None, settings: Settings) -> Identity:
+    with tenant_bypass('auth.authenticate: resolve the session token before a tenant is known'):
+        return await _authenticate(db, raw, settings)
+
+
+async def _authenticate(db: AsyncSession, raw: str | None, settings: Settings) -> Identity:
     if not raw or len(raw) > 512:
         raise PlatformError('AUTH_401', '未登录或登录已过期', 401)
     # Join sessions with users (account_id is already on the session).

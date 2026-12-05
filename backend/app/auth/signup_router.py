@@ -34,7 +34,9 @@ from app.auth.schemas import (
     VerifyEmailInput,
 )
 from app.auth.service import hash_password, token_hash
+from app.features.gate import deployment_feature_enabled, ensure_feature
 from app.tenancy import provisioning
+from app.tenancy.context import tenant_bypass
 
 router = APIRouter(prefix='/api/v1/auth', tags=['identity'])
 
@@ -62,7 +64,10 @@ def _mail_message(to: str, subject: str, body: str):
 @router.post('/signup')
 async def signup(body: SignupInput, request: Request, db: DB):
     settings = request.app.state.settings
-    if not settings.signup_enabled:
+    # Signup runs before any organization exists, so only the deployment-wide decision
+    # (operator hard-disable + default) applies; the per-organization plan/override is
+    # irrelevant here.
+    if not settings.signup_enabled or not deployment_feature_enabled('signup'):
         raise PlatformError('SIGNUP_DISABLED', '当前未开放自助注册', 403)
 
     client_ip = request.client.host if request.client else None
@@ -156,6 +161,9 @@ async def create_invitation(body: InvitationCreateInput, request: Request, db: D
     organization_id = current.principal.organization_id
     email = body.email.strip().lower()
 
+    # Invitations are a plan/override-controlled feature for the inviting organization.
+    await ensure_feature(db, organization_id, 'invitations')
+
     if settings.seats_per_organization:
         members, pending = await provisioning.organization_seat_usage(db, organization_id)
         # Pending invitations already occupy seats, so a new invite only fits below the cap.
@@ -197,6 +205,13 @@ def _unique_username(email: str, existing: bool) -> str:
 
 @router.post('/invitations/accept')
 async def accept_invitation(body: InvitationAcceptInput, request: Request, db: DB):
+    # Unauthenticated: the invitation token resolves the tenant, so there is no request
+    # context yet. Bootstrap the account/user graph under an explicit tenant bypass.
+    with tenant_bypass('auth.invitations.accept: resolve invitation token to tenant'):
+        return await _accept_invitation(body, request, db)
+
+
+async def _accept_invitation(body: InvitationAcceptInput, request: Request, db: DB):
     hashed = token_hash(body.token)
     invitation = await db.scalar(select(OrganizationInvitation).where(
         OrganizationInvitation.token_hash == hashed,
@@ -229,7 +244,7 @@ async def accept_invitation(body: InvitationAcceptInput, request: Request, db: D
         ).limit(1)) is not None
         user = User(
             organization_id=organization_id, username=_unique_username(email, username_taken),
-            password_hash=account.password_hash, email=email, status=1,
+            email=email, status=1,
             account_id=account.id, creator='system', updater='system',
         )
         db.add(user)

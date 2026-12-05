@@ -125,13 +125,12 @@ def is_global_model(entity: Type[DeclarativeBase] | DeclarativeBase) -> bool:
 def should_filter_for_context(
     context: TenantContext | None, model: Type[DeclarativeBase]
 ) -> bool:
-    """Return True if the current tenant context warrants filtering this model.
+    """Return True if an ORM statement for ``model`` must be tenant-filtered.
 
-    Shadow mode (TENANCY_ENFORCE = False) logs warnings but never returns True.
+    Enforcement is fail-closed: a tenant-scoped model is filtered whenever a non-bypass
+    context is present. Statements issued with *no* context are rejected outright by the
+    ``do_orm_execute`` filter itself (``TENANCY_CONTEXT_MISSING``), not handled here.
     """
     if context is None or context.is_bypass:
         return False
-    if model not in TENANT_MODELS:
-        return False
-    # TODO: when TENANCY_ENFORCE is True, return True for enforcement.
-    return False
+    return model in TENANT_MODELS

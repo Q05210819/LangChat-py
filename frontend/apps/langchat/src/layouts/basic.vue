@@ -30,6 +30,7 @@ import { openWindow } from '@vben/utils';
 import { VbenFullScreen, VbenIconButton } from '@vben-core/shadcn-ui';
 
 import LcSidebarProductLinks from '#/components/LcSidebarProductLinks/index.vue';
+import TenantSwitcher from '#/components/TenantSwitcher/index.vue';
 import { LANGCHAT_PRODUCT_LINKS } from '#/constants/product';
 import { useAuthStore } from '#/store';
 import LoginForm from '#/views/_core/authentication/login.vue';
@@ -132,14 +133,17 @@ watch(
 <template>
   <BasicLayout @clear-preferences-and-logout="handleLogout">
     <template #user-dropdown>
-      <UserDropdown
-        :avatar
-        :menus
-        :text="userStore.userInfo?.realName"
-        :description="userStore.userInfo?.desc"
-        tag-text="LangChat"
-        @logout="handleLogout"
-      />
+      <div class="flex items-center">
+        <TenantSwitcher />
+        <UserDropdown
+          :avatar
+          :menus
+          :text="userStore.userInfo?.realName"
+          :description="userStore.userInfo?.desc"
+          tag-text="LangChat"
+          @logout="handleLogout"
+        />
+      </div>
     </template>
     <template #notification>
       <Notification

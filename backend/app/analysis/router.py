@@ -35,6 +35,7 @@ from app.auth import service as auth_service
 from app.auth.policy import require_permission
 from app.auth.router import DB, Current
 from app.auth.service import Identity
+from app.tenancy.context import set_context
 
 router = APIRouter(prefix='/api/v1/datasources', tags=['datasources'])
 analysis_router = APIRouter(prefix='/api/v1/core/data-analysis', tags=['data-analysis'])
@@ -397,9 +398,11 @@ async def catalog(db: DB, current: Current, request: Request):
 async def stream_identity(request: Request) -> Identity:
     # A streaming response must not keep a database transaction open for its lifetime.
     async with request.app.state.database.sessions() as db:
-        return await auth_service.authenticate(
+        identity = await auth_service.authenticate(
             db, request.headers.get('Authorization'), request.app.state.settings,
         )
+    set_context(identity.principal.organization_id, identity.principal.account_id or '')
+    return identity
 
 
 StreamCurrent = Annotated[Identity, Depends(stream_identity)]

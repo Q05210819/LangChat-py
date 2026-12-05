@@ -25,15 +25,18 @@ from app.auth.service import Identity
 from app.models.types import ModelMessage
 from app.runtime.schemas import ChatCompletionInput, ChatResultDTO, UsageDTO
 from app.runtime.types import RunInput
+from app.tenancy.context import set_context
 
 router = APIRouter(tags=['chat'])
 
 
 async def identity(request: Request) -> Identity:
     async with request.app.state.database.sessions() as db:
-        return await auth_service.authenticate(
+        identity = await auth_service.authenticate(
             db, request.headers.get('Authorization'), request.app.state.settings,
         )
+    set_context(identity.principal.organization_id, identity.principal.account_id or '')
+    return identity
 
 
 Current = Annotated[Identity, Depends(identity)]
