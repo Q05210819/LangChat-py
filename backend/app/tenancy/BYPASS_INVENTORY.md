@@ -110,6 +110,10 @@ without a `TenantContext` raises `TENANCY_CONTEXT_MISSING`. The only sanctioned 
 | `app/runtime/service.py` | `interrupt_stale_runs` | Startup recovery must mark every tenant's orphaned runs INTERRUPTED; it only moves rows to a terminal state. |
 | `app/jobs/dispatch.py` | `JobReconciler.run_due` | Scan/claim due jobs across every tenant; each claimed job then runs under its own organization. |
 | `app/knowledge/indexing.py` | `IndexWorker.run_due` | Scan due index jobs across every tenant; each build checks its rows against the job's organization. |
+| `app/billing/lifecycle.py` | `run_billing_tick` | Durable scheduler tick elects one runner via a watermark and enumerates every tenant; each transition is then applied scoped to that organization only. |
+| `app/billing/manual.py` | `grant_plan` | Operator/CLI plan grant resolves the target tenant before any request context exists, then writes only that one organization's subscription. |
+| `app/billing/reconcile_billing.py` | `reconcile_billing` | Read-only reconciliation of the usage ledger against counters/invoices; must span tenants and mutates nothing. |
+| `app/billing/router.py` | `billing_webhook` | Provider delivery is authenticated by HMAC, not a tenant request; the signed event itself carries the `organization_id`. |
 
 Runtime PostgreSQL RLS is *also* bypassed for these paths: `app/db.py` sets the transaction-local
 GUC `app.tenant_bypass` to `on` whenever `current().is_bypass` is true, and each RLS policy on the
