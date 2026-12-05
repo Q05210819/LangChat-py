@@ -116,8 +116,14 @@ async def login(body: LoginInput, request: Request, db: LoginDB):
 
 
 @router.get('/me')
-async def me(current: Current):
-    return ok(current.profile)
+async def me(db: DB, current: Current):
+    """Return the caller's profile plus their organization's effective feature map.
+
+    The feature map is resolved through the plan in force (Wave 3 subscriptions), so a
+    plan change is reflected here on the next call without re-login.
+    """
+    features = await resolve_features(db, current.principal.organization_id)
+    return ok({**current.profile.model_dump(), 'features': features})
 
 
 @router.get('/organization-profile')

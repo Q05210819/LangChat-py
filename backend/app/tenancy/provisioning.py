@@ -39,6 +39,13 @@ from app.auth.entities import (
 )
 from app.auth.seed import DEFAULT_MENUS, DEFAULT_ROLE_MENUS, DEFAULT_ROLES
 from app.auth.service import hash_password, token_hash
+from app.billing.entities import (
+    SUB_STATUS_ACTIVE,
+    SUB_STATUS_TRIALING,
+    Plan,
+    Subscription,
+)
+from app.features.resolver import invalidate_feature_cache
 from app.settings import Settings
 from app.tenancy.context import tenant_bypass
 
@@ -211,6 +218,7 @@ async def _provision_account_organization(
                 account_id=account.id, plan_code=settings.trial_plan_code,
                 reason='self-signup',
             ))
+        await _attach_default_subscription(db, settings, organization)
         await db.flush()
 
         raw_token = await issue_verification_token(db, account, email, settings)
@@ -225,6 +233,42 @@ async def _provision_account_organization(
         account=account, organization=organization, user=user,
         verification_token=raw_token,
     )
+
+
+async def _attach_default_subscription(
+    db: AsyncSession, settings: Settings, organization: Organization,
+) -> None:
+    """Give a freshly provisioned organization its starting plan.
+
+    A trial deployment subscribes the organization to the trial plan (``TRIALING``);
+    otherwise it starts on ``FREE`` (``ACTIVE``). The subscription is the single source
+    of the plan in force, so ``organizations.plan_id`` mirrors it and the feature cache
+    is dropped. When the catalogue has no such plan row (unit-test databases built with
+    ``metadata.create_all`` and no seed) nothing is written and the org stays unlimited,
+    preserving the pre-billing behaviour every legacy test relies on.
+    """
+    code = settings.trial_plan_code if settings.trial_enabled else 'FREE'
+    plan = await db.scalar(select(Plan).where(Plan.code == code))
+    if plan is None and settings.trial_enabled:
+        plan = await db.scalar(select(Plan).where(Plan.code == 'FREE'))
+    if plan is None:
+        return
+    now = now_ms()
+    period_ms = (
+        max(settings.trial_days, 1) * 86400 * 1000
+        if settings.trial_enabled else 30 * 86400 * 1000
+    )
+    organization.plan_id = plan.id
+    db.add(Subscription(
+        organization_id=organization.id,
+        plan_id=plan.id,
+        status=SUB_STATUS_TRIALING if settings.trial_enabled else SUB_STATUS_ACTIVE,
+        current_period_start=now,
+        current_period_end=now + period_ms,
+        trial_ends_at=now + period_ms if settings.trial_enabled else None,
+        seats=0,
+    ))
+    invalidate_feature_cache(organization.id)
 
 
 async def issue_verification_token(
