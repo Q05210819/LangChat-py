@@ -40,6 +40,11 @@ class SignupInput(PlatformDTO):
     turnstile_token: str | None = Field(default=None, max_length=4096)
 
 
+class SwitchOrganizationInput(PlatformDTO):
+    # The public tenant handle: a slug is unambiguous and safe to expose in the UI.
+    organization_slug: str = Field(min_length=1, max_length=80)
+
+
 class SignupResultDTO(PlatformDTO):
     email: str
     organization_slug: str

@@ -20,6 +20,7 @@ from app.api.errors import PlatformError, ok
 from app.auth import service as auth_service
 from app.auth.principal import Principal
 from app.auth.router import DB, Current
+from app.features.gate import require_feature
 from app.files.router import read_upload
 from app.files.service import UploadMetadata
 from app.files.storage import file_ext
@@ -35,26 +36,35 @@ from app.knowledge.schemas import (
     SegmentInput,
 )
 from app.knowledge.service import KnowledgeService
+from app.tenancy.context import set_context
 
 aigc_router = APIRouter(prefix='/api/v1/aigc', tags=['knowledge'])
 core_router = APIRouter(prefix='/api/v1/core', tags=['knowledge'])
 
 
-async def job_principal(request: Request, db: DB) -> Principal:
-    """Accept either a session header or an agent API key for job status lookups."""
+async def job_principal(request: Request) -> Principal:
+    """Accept either a session header or an agent API key for job status lookups.
+
+    Authentication runs in a short session of its own so that the request session used by
+    the endpoint begins its transaction *after* the tenant context is established; that
+    keeps both the ORM tenant filter and PostgreSQL RLS pointed at the right organization.
+    """
     header = request.headers.get('Authorization') or ''
     raw = header.strip()
     token = raw[7:].strip() if raw.lower().startswith('bearer ') else ''
+    settings = request.app.state.settings
     if token.startswith(KEY_PREFIX):
         principal = await AgentApiKeyService(
-            request.app.state.settings, request.app.state.database,
+            settings, request.app.state.database,
         ).authenticate_agent_key(token)
+        set_context(principal.organization_id, principal.account_id or '')
         agent_id = bound_agent_id(principal)
-        resolved = await resolve_agent(db, principal, agent_id)
+        async with request.app.state.database.sessions() as db:
+            resolved = await resolve_agent(db, principal, agent_id)
         return replace(principal, grants=definition_grants(agent_id, resolved.definition))
-    identity = await auth_service.authenticate(
-        db, header, request.app.state.settings,
-    )
+    async with request.app.state.database.sessions() as db:
+        identity = await auth_service.authenticate(db, header, settings)
+    set_context(identity.principal.organization_id, identity.principal.account_id or '')
     return identity.principal
 
 
@@ -96,6 +106,7 @@ async def get_knowledge(knowledge_id: str, db: DB, current: Current, request: Re
 @aigc_router.post('/knowledges')
 async def create_knowledge(
     body: KnowledgeInput, db: DB, current: Current, request: Request,
+    _feature: None = Depends(require_feature('knowledge')),
 ):
     await service(request).create(db, current.principal, body)
     return ok(True)

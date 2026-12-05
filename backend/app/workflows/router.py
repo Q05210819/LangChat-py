@@ -15,6 +15,8 @@ from app.api.errors import PlatformError, ok
 from app.api.sse import platform_sse
 from app.auth import service as auth_service
 from app.auth.service import Identity
+from app.features.gate import ensure_feature
+from app.tenancy.context import set_context
 from app.workflows.entities import WorkflowTemplateRevision
 from app.workflows.execution import WorkflowRunService
 from app.workflows.schemas import (
@@ -33,9 +35,11 @@ router = APIRouter(prefix='/api/v1/aigc', tags=['workflows'])
 
 async def identity(request: Request) -> Identity:
     async with request.app.state.database.sessions() as db:
-        return await auth_service.authenticate(
+        identity = await auth_service.authenticate(
             db, request.headers.get('Authorization'), request.app.state.settings,
         )
+    set_context(identity.principal.organization_id, identity.principal.account_id or '')
+    return identity
 
 
 Current = Annotated[Identity, Depends(identity)]
@@ -72,6 +76,7 @@ async def list_workflows(request: Request, current: Current):
 async def create_workflow(body: WorkflowInput, request: Request, current: Current):
     svc = workflows(request)
     async with request.app.state.database.sessions.begin() as db:
+        await ensure_feature(db, current.principal.organization_id, 'workflows')
         row = await svc.create(db, current.principal, body)
         return ok(await svc.dto(db, row))
 

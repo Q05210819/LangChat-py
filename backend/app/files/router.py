@@ -1,13 +1,15 @@
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, File, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Request, UploadFile
 from starlette.responses import StreamingResponse
 
 from app.api.errors import ok
 from app.auth import service as auth_service
 from app.auth.router import DB, Current
+from app.features.gate import require_feature
 from app.files.entities import StoredFile
 from app.files.service import UploadMetadata
+from app.tenancy.context import set_context
 
 router = APIRouter(prefix='/api/v1/aigc/oss', tags=['files'])
 
@@ -33,7 +35,10 @@ def stream(row: StoredFile, request: Request, *, signed: bool) -> StreamingRespo
 
 
 @router.post('/upload')
-async def upload(request: Request, db: DB, current: Current, file: UploadFile = File(...)):
+async def upload(
+    request: Request, db: DB, current: Current, file: UploadFile = File(...),
+    _feature: None = Depends(require_feature('files')),
+):
     files = request.app.state.file_service
     ref = await files.put(
         db, current.principal, read_upload(file),
@@ -75,5 +80,6 @@ async def content(
     identity = await auth_service.authenticate(
         db, request.headers.get('Authorization'), request.app.state.settings,
     )
+    set_context(identity.principal.organization_id, identity.principal.account_id or '')
     row = await files.load(db, identity.principal, file_id)
     return stream(row, request, signed=False)

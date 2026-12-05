@@ -27,10 +27,12 @@ from app.auth.schemas import (
     RoleDTO,
     RoleInput,
     RoleMenuInput,
+    SwitchOrganizationInput,
     UserDTO,
     UserInput,
     UserRoleInput,
 )
+from app.features.resolver import resolve_features
 from app.tenancy.context import set_context
 
 router = APIRouter(prefix='/api/v1/auth', tags=['identity'])
@@ -57,8 +59,14 @@ async def plain_session(request: Request):
 LoginDB = Annotated[AsyncSession, Depends(plain_session)]
 
 
-async def current_identity(request: Request, db: DB):
-    identity = await service.authenticate(db, request.headers.get('Authorization'), request.app.state.settings)
+async def current_identity(request: Request):
+    # Authenticate in a short session of its own: the tenant context must be established
+    # *before* the endpoint's request transaction begins, otherwise PostgreSQL RLS would
+    # inspect an empty ``app.organization_id`` GUC for every authenticated query.
+    async with request.app.state.database.sessions() as db:
+        identity = await service.authenticate(
+            db, request.headers.get('Authorization'), request.app.state.settings,
+        )
     # Set tenant context for the remainder of the request
     if identity and identity.principal:
         set_context(identity.principal.organization_id, identity.principal.account_id or '')
@@ -104,9 +112,47 @@ async def me(current: Current):
     return ok(current.profile)
 
 
+@router.get('/organization-profile')
+async def organization_profile(db: DB, current: Current):
+    """Return the organization identity plus its effective (resolved) feature map."""
+    features = await resolve_features(db, current.principal.organization_id)
+    return ok({
+        'organizationId': current.principal.organization_id,
+        'features': features,
+    })
+
+
+@router.get('/organizations')
+async def organizations(db: DB, current: Current):
+    """List the organizations the signed-in account can switch between."""
+    account_id = current.principal.account_id
+    if not account_id:
+        raise PlatformError('AUTH_ORG_SWITCH_DENIED', '当前凭据没有账号身份', 403)
+    return ok(await service.list_organizations(
+        db, account_id, current.principal.organization_id,
+    ))
+
+
+@router.post('/switch-organization')
+async def switch_organization(body: SwitchOrganizationInput, db: DB, current: Current):
+    """Switch the current session to another organization membership."""
+    switched = await service.switch_organization(
+        db,
+        current.session.id if current.session else None,
+        current.principal.account_id,
+        body.organization_slug,
+    )
+    return ok(switched.profile)
+
+
 @router.post('/logout')
-async def logout(current: Current):
-    current.session.revoked_at = now_ms()
+async def logout(db: DB, current: Current):
+    # ``Current`` authenticates in its own short session, so the loaded Session row is
+    # detached; persist the revocation through the request session explicitly.
+    if current.session is not None:
+        await db.execute(
+            update(Session).where(Session.id == current.session.id).values(revoked_at=now_ms())
+        )
     return ok(True)
 
 
@@ -170,8 +216,9 @@ async def apply_values(db: AsyncSession, current: service.Identity, entity, body
             bad('新建用户必须提供密码')
         # user_admin special-casing removed: ADMIN role is per‑organization.
         if plaintext:
-            # users.password_hash stays a mirror until 0028; the account hash is
-            # written after the row is complete (see below).
+            # The account is the single owner of the password hash (migration 0028); the
+            # transient attribute is carried until ``ensure_account_for_user`` below
+            # materialises the global account and receives the hash.
             entity.password_hash = await asyncio.to_thread(service.hash_password, plaintext)
             if not creating:
                 await db.execute(update(Session).where(Session.user_id == entity.id).values(revoked_at=now_ms()))
