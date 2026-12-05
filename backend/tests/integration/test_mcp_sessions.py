@@ -198,7 +198,7 @@ async def test_network_discovery_call_and_crud(mcp_app):
         server = listing[0]
         assert server['name'] == 'Echo Server'
         assert server['transport'] == 'HTTP'
-        assert json.loads(server['headers']) == {'Authorization': 'Bearer A'}
+        assert json.loads(server['headers']) == {'Authorization': '***'}
         assert json.loads(server['tags']) == ['demo', 'echo']
         assert server['authorized'] is True
 
@@ -212,7 +212,7 @@ async def test_network_discovery_call_and_crud(mcp_app):
         )).json()['data']
         assert detail['description'] == '更新后的说明'
         assert detail['timeout'] == 20
-        assert json.loads(detail['headers']) == {'Authorization': 'Bearer A'}
+        assert json.loads(detail['headers']) == {'Authorization': '***'}
 
         row = server_row(running.url, name='Echo Server', headers=detail['headers'])
         mgr = manager()

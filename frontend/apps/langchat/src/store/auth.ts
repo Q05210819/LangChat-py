@@ -13,10 +13,12 @@ import { notification } from '#/adapter/naive';
 import { getAccessCodesApi, getUserInfoApi, loginApi, logoutApi } from '#/api';
 import { setRequestClientAuth } from '#/api/request';
 import { $t } from '#/locales';
+import { useTenantStore } from '#/store/tenant';
 
 export const useAuthStore = defineStore('auth', () => {
   const accessStore = useAccessStore();
   const userStore = useUserStore();
+  const tenantStore = useTenantStore();
   const router = useRouter();
 
   const loginLoading = ref(false);
@@ -34,7 +36,7 @@ export const useAuthStore = defineStore('auth', () => {
     let userInfo: null | UserInfo = null;
     try {
       loginLoading.value = true;
-      const { accessToken, tokenName } = await loginApi(params);
+      const { accessToken, organizationId, tokenName } = await loginApi(params);
 
       // 如果成功获取到 accessToken
       if (accessToken) {
@@ -42,6 +44,8 @@ export const useAuthStore = defineStore('auth', () => {
         accessStore.setAccessToken(accessToken);
         // 登录成功后立即同步请求头，避免首个 /me 请求因时序问题缺少鉴权信息。
         setRequestClientAuth(accessToken, tokenName);
+        // 持久化登录响应中的组织身份，避免界面回退到硬编码默认值。
+        tenantStore.setOrganizationId(organizationId);
 
         // 获取用户信息并存储到 accessStore 中
         const [fetchUserInfoResult, accessCodes] = await Promise.all([
@@ -106,6 +110,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
     setRequestClientAuth(null);
     resetAllStores();
+    tenantStore.$reset();
     accessStore.setLoginExpired(false);
 
     // 回登录页带上当前路由地址

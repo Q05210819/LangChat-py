@@ -54,6 +54,22 @@ const coreRoutes: RouteRecordRaw[] = [
           title: 'menu.login',
         },
       },
+      {
+        name: 'Register',
+        path: 'register',
+        component: () => import('#/views/_core/authentication/register.vue'),
+        meta: {
+          title: 'menu.register',
+        },
+      },
+      {
+        name: 'VerifyEmail',
+        path: 'verify-email',
+        component: () => import('#/views/_core/authentication/verify-email.vue'),
+        meta: {
+          title: 'menu.verifyEmail',
+        },
+      },
     ],
   },
 ];

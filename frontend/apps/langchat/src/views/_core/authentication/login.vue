@@ -19,14 +19,12 @@ const formSchema = computed((): VbenFormSchema[] => {
       componentProps: {
         placeholder: $t('auth.form.usernamePlaceholder'),
       },
-      defaultValue: 'admin',
       fieldName: 'username',
       help: $t('auth.form.usernameHelp'),
       label: $t('authentication.username'),
       rules: z
         .string()
-        .min(1, { message: $t('authentication.usernameTip') })
-        .default('admin'),
+        .min(1, { message: $t('authentication.usernameTip') }),
     },
     {
       component: 'VbenInputPassword',
