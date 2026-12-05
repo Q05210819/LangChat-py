@@ -244,6 +244,7 @@ class Settings(BaseSettings):
     tenant_metrics_flush_seconds: int = Field(default=30, gt=0, le=3600)
     tenant_metrics_retention_days: int = Field(default=30, gt=0, le=3650)
     tenant_backup_chunk_rows: int = Field(default=1000, gt=0, le=1_000_000)
+    tenant_backup_max_seconds: int = Field(default=3600, gt=0, le=86400)
 
     @property
     def skill_root(self) -> Path:
