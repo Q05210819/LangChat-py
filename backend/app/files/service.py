@@ -134,6 +134,7 @@ class FileService:
         )[:255]
         # A HARD_BLOCK storage quota caps this upload at the remaining bytes, so the
         # stream is rejected before the excess is ever written.
+        await entitlements.status_gate(db, principal.organization_id)
         max_bytes = self.settings.max_file_bytes
         quota = await entitlements.get_quota(
             db,
