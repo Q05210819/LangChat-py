@@ -2,7 +2,7 @@
 
 状态（M8 / WS12，2026-12-04）：**已完成 0011→0021 升级与恢复演练（隔离库，schema 级）**，见第 6 节。第 3 节为 **2026-12-02 的 0011 历史演练**，继续作为历史证据保留，**不代表本轮复验结果**。本轮数据级一致性（media/workspace OSS、memory 向量、checkpoint、在途 Job）因无真实 embedding/S3/业务数据，按 SKIP 记录，详见第 6 节。
 
-状态（Wave 5，2026-12-05）：迁移演练已**自动化并覆盖到 `0033_tenant_lifecycle`**，见第 7 节。第 6 节的 0011→0021 手工演练作为历史证据保留，升级回环以第 7 节的自动化演练为准。
+状态（Wave 5，2026-12-05）：迁移演练已**自动化并覆盖到 `0033_tenant_lifecycle`**，见第 7 节。第 6 节的 0011→0021 手工演练作为历史证据保留，升级回环以第 7 节的自动化演练为准。2026-12-06 的 `0034`/`0035`（索引迁移）另在真实 PostgreSQL 隔离库完成 `upgrade head` → `downgrade -1` → `upgrade head` 回环，HNSW 索引随 downgrade 清理、随 upgrade 重建。
 
 历史状态（2026-12-02）：已在本地 Docker 隔离环境完成 0011 演练。演练在独立数据库 `langchat_restore`（完整性校验）与 `langchat_restore_app`（应用功能验证）、独立文件卷 `langchat-restore-files` 和独立 API 容器上进行，未触碰其他项目资源。操作步骤见 `deploy/backup-restore.md`。
 
@@ -107,9 +107,9 @@
 
 - **schema 级 0011→0021 升级 + 备份 + 恢复回环：PASS**（空库、隔离环境）。
 - **数据级/向量/OSS/在途 Job 一致性：SKIP**（无真实数据与外部服务）。
-- 若 owner 启用 IdP，需另做 0022 的升级/恢复演练；当前默认无 `0022_federated_identity`。
+- 若 owner 启用 IdP，需另行设计迁移并从当前 head 做升级/恢复演练；SSO / 联邦身份未实现，无 `0022_federated_identity`。
 
-## 7. 2026-12-05 自动化迁移演练（覆盖到 0033_tenant_lifecycle）
+## 7. 2026-12-05 自动化迁移演练（覆盖到 0033_tenant_lifecycle；当前 head 已到 0035）
 
 第 6 节的手工 0011→0021 演练由本节的自动化演练取代：它使用真实的 Alembic 迁移链、
 可重复的合成数据，并在同一隔离库里完成 **0032 → 0033 升级 → 回滚 0032 → 再升级 head**

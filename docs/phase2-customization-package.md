@@ -32,8 +32,8 @@
 | R10 | 媒体任务（图片/视频） | P2 | 默认关闭；无 provider 返回明确 503；启用需注册适配器 | 已实现（默认关） |
 | R11 | 品牌 token 与主题 | P1 | 六类 token；登录/工作台/市场浅暗双色；仅消费设计系统 | 已实现 |
 | R12 | 三角色指南 + 演示脚本 + 验收表 | P1 | 管理员/用户/开发者三份，路径真实可复演 | 已实现 |
-| R13 | 升级/备份/恢复 runbook 与演练 | P0 | HEAD=0021；0011→0021 schema 级演练通过；向量/OSS 部分 SKIP 注明 | 已实现（部分 SKIP） |
-| R14 | IdP / 联邦身份 | P2 | 需 owner 选型并签收后建 `0022_federated_identity` | **未决/待 owner** |
+| R13 | 升级/备份/恢复 runbook 与演练 | P0 | 当前 HEAD=0035；0011→0021 为历史演练，Wave 5 自动化演练含 0032→0033 回环；0034/0035 经真实 PG upgrade/downgrade 验证；向量/OSS 部分 SKIP 注明 | 已实现（部分 SKIP） |
+| R14 | IdP / 联邦身份（SSO） | P2 | **未实现**；不存在 `0022_federated_identity`（0022 实为 `0022_accounts_membership`）；启用需 owner 选型并另行设计迁移 | **未决/待 owner** |
 | R15 | 信创库（达梦/金仓/OceanBase） | P2 | 驱动 + 实例 + 只读账号接入 | **未决/待 owner** |
 | R16 | 媒体/模型计费 | P2 | 计费口径、通知渠道 | **未决/待 owner** |
 
@@ -168,8 +168,8 @@ PostgreSQL 16 + pgvector  ←→  Redis（租约/心跳）
 
 ## 7. 数据迁移 / 回滚策略
 
-- 默认单链：`0001 → … → 0011 → … → 0021_media_tasks`；`alembic upgrade head` 到 **0021**。
-- 可选 `0022_federated_identity`：**仅当 owner 选 IdP** 时创建，`down_revision=0021`；当前不存在。
+- 默认单链：`0001 → … → 0021_media_tasks → … → 0035_knowledge_hnsw_index`；`alembic upgrade head` 到 **0035**（以 `alembic heads` 为准）。
+- SSO / 联邦身份**未实现**：不存在 `0022_federated_identity`；`0022` 实际是 `0022_accounts_membership`。如需 IdP，须 owner 选型后另行设计迁移，不得占用已有序号。
 - 升级前备份：数据库（`pg_dump -Fc --no-owner`）+ 文件卷（`tar`）+ 主密钥/版本，三者同时点。
 - 回滚边界：只承诺 schema 可逆部分；数据回退用备份恢复或 forward fix；不默认重建库。
 - 完整步骤见 `docs/phase2-upgrade-runbook.md`；演练结果见 `docs/restore-report.md`（2026-12-04 schema 级 PASS；向量/OSS/在途 Job 数据级 SKIP）。
@@ -211,7 +211,7 @@ PostgreSQL 16 + pgvector  ←→  Redis（租约/心跳）
 
 | # | 事项 | 状态 | 影响 | 需谁决策 |
 | --- | --- | --- | --- | --- |
-| U1 | IdP / 联邦身份（`0022_federated_identity`） | **未决/待 owner** | 单链保持 0021；无 SSO | 产品/安全 owner |
+| U1 | IdP / 联邦身份（SSO） | **未决/待 owner** | **SSO / 联邦身份未实现**；不存在 `0022_federated_identity`（0022 为 `0022_accounts_membership`）；单链保持 0035 | 产品/安全 owner |
 | U2 | 信创库（达梦/金仓/OceanBase） | **未决/待 owner** | 问数不支持信创库 | 业务 owner / 采购 |
 | U3 | 媒体/模型计费口径与通知渠道 | **未决/待 owner** | 媒体默认关闭；费用不按 0 伪造 | 产品/财务 owner |
 | U4 | 真实模型/媒体/OCR/MinerU 联调 | **未决/待环境** | 相关项保持 SKIP | 运维/业务 owner |
@@ -222,6 +222,6 @@ PostgreSQL 16 + pgvector  ←→  Redis（租约/心跳）
 已知风险：
 
 - 后端全量回归 **346 passed / 10 skipped / 0 failed**（2026-12-04 修复后复跑；同轮首跑曾 1 failed：`test_crud_routes_menu_tree_and_cross_org_relations` 的 `/studio` 旧断言，经 owner 批准仅改测试后转绿，历史见 `docs/integration-matrix.md`）。
-- 无 ANN 向量索引，大规模检索延迟线性增长（见 `docs/capacity-report.md`）。
+- 向量检索：`0035` 已为现有 pgvector collection 建 HNSW 余弦索引（新集合由 `VectorStore` 懒建）；可设 `LANGCHAT_KNOWLEDGE_VECTOR_HNSW_ENABLED=False` 回退精确扫描；超 2000 维仍为精确扫描。
 - 重任务与 API 同进程（单 worker、内联 Job 并发 2），索引会拖慢聊天（实测吞吐 -53%）。
 - 前端 E2E 仅覆盖一期页面与部分二期菜单，二期深层页面未做逐页权限回归。
