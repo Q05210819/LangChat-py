@@ -27,6 +27,9 @@ from app.knowledge.entities import (
 
 _TABLE_NAME = re.compile(r'^[A-Za-z_][A-Za-z0-9_]{0,62}$')
 
+# pgvector's HNSW index only supports ``vector`` columns up to this many dimensions.
+_HNSW_MAX_DIMENSION = 2000
+
 
 async def drop_collection(db: AsyncSession, collection: str) -> None:
     """Drop one vector collection table (PostgreSQL only).
@@ -72,9 +75,12 @@ def _literal(vector: tuple[float, ...]) -> str:
 
 
 class VectorStore:
-    def __init__(self, db: AsyncSession, generation: IndexGeneration):
+    def __init__(
+        self, db: AsyncSession, generation: IndexGeneration, hnsw_enabled: bool = True,
+    ):
         self.db = db
         self.generation = generation
+        self.hnsw_enabled = hnsw_enabled
         self.is_postgres = db.get_bind().dialect.name == 'postgresql'
 
     # -- writes ----------------------------------------------------------------------
@@ -234,3 +240,15 @@ class VectorStore:
             'content_revision INTEGER NOT NULL, '
             f'embedding vector({dimension}) NOT NULL)'
         ))
+        # CD-08: an HNSW cosine index turns retrieval from an exact scan into an ANN search.
+        # pgvector caps HNSW at 2000 dimensions, so higher-dimension models stay on the exact
+        # scan; the flag lets an operator opt out entirely. ``IF NOT EXISTS`` keeps this
+        # idempotent because ``_ensure_collection`` runs on every read and write.
+        if self.is_postgres and self.hnsw_enabled and 0 < dimension <= _HNSW_MAX_DIMENSION:
+            await self.db.execute(text(
+                f'CREATE INDEX IF NOT EXISTS {self._hnsw_index()} '
+                f'ON {self._table()} USING hnsw (embedding vector_cosine_ops)'
+            ))
+
+    def _hnsw_index(self) -> str:
+        return f'{self._table()}_embedding_hnsw'

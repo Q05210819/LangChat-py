@@ -23,7 +23,7 @@ def create_vector_store(
     if backend == 'MILVUS':
         return MilvusVectorStore(db, generation, settings)
     if backend == 'PGVECTOR':
-        return VectorStore(db, generation)
+        return VectorStore(db, generation, hnsw_enabled=settings.knowledge_vector_hnsw_enabled)
     raise PlatformError(
         'KNOWLEDGE_VECTOR_BACKEND_UNSUPPORTED',
         f'不支持的向量后端：{settings.vector_backend}',
