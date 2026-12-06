@@ -20,6 +20,19 @@ x-backend-env: &backend-env
   # run everything inline in the API process again (single-process dev box). Applies to
   # every backend service; only api (enqueue) and worker (consume) actually act on it.
   LANGCHAT_CELERY_ENABLED: ${LANGCHAT_CELERY_ENABLED:-true}
+  # A2: periodic retention cleanup. Production default on; the task itself is still a
+  # no-op unless this switch is true. Dry-run only counts candidates.
+  LANGCHAT_RETENTION_ENABLED: ${LANGCHAT_RETENTION_ENABLED:-true}
+  LANGCHAT_RETENTION_DRY_RUN: ${LANGCHAT_RETENTION_DRY_RUN:-false}
+  LANGCHAT_RETENTION_BATCH_SIZE: ${LANGCHAT_RETENTION_BATCH_SIZE:-200}
+  LANGCHAT_RETENTION_MEMORY_DAYS: ${LANGCHAT_RETENTION_MEMORY_DAYS:-180}
+  LANGCHAT_RETENTION_CHECKPOINT_DAYS: ${LANGCHAT_RETENTION_CHECKPOINT_DAYS:-7}
+  LANGCHAT_RETENTION_RUN_EVENT_DAYS: ${LANGCHAT_RETENTION_RUN_EVENT_DAYS:-90}
+  LANGCHAT_RETENTION_MODEL_CALL_DAYS: ${LANGCHAT_RETENTION_MODEL_CALL_DAYS:-365}
+  LANGCHAT_RETENTION_SECURITY_EVENT_DAYS: ${LANGCHAT_RETENTION_SECURITY_EVENT_DAYS:-365}
+  LANGCHAT_RETENTION_WORKSPACE_MEDIA_DAYS: ${LANGCHAT_RETENTION_WORKSPACE_MEDIA_DAYS:-90}
+  LANGCHAT_RETENTION_BACKUP_DAYS: ${LANGCHAT_RETENTION_BACKUP_DAYS:-30}
+  LANGCHAT_RETENTION_CLEANUP_HOUR_UTC: ${LANGCHAT_RETENTION_CLEANUP_HOUR_UTC:-3}
 
 x-logging: &default-logging
   driver: json-file
@@ -177,8 +190,9 @@ services:
 
   # A5: standalone Celery worker. Executes the heavy jobs the api enqueues
   # (knowledge index/reparse, media generation, sandbox execution) so they no longer run
-  # in the API process. Redis is both broker and result backend. Beat is not added: retry
-  # and periodic reconciliation stay on the `reconciler` service above.
+  # in the API process. Redis is both broker and result backend. Retry and periodic
+  # reconciliation stay on the `reconciler` service above; the A2 retention schedule is
+  # driven by the `beat` service below.
   worker:
     <<: *backend
     command:
@@ -204,6 +218,30 @@ services:
       resources:
         limits:
           memory: 768M
+
+  # A2: Celery beat emits the daily retention cleanup message to the same `langchat`
+  # queue the worker consumes. It reuses the backend image and Redis broker; no extra
+  # dependency. The schedule lives in app.jobs.celery_app.beat_schedule.
+  beat:
+    <<: *backend
+    command:
+      - celery
+      - -A
+      - app.jobs.celery_app:celery_app
+      - beat
+      - --loglevel=INFO
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 256M
 
   nginx:
     image: nginx:1.27.4-alpine

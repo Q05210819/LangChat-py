@@ -150,6 +150,24 @@ class Settings(BaseSettings):
     security_event_retention_seconds: int = Field(default=365 * 86400, gt=0)
     content_flag_retention_seconds: int = Field(default=7 * 86400, gt=0)
 
+    # A2: periodic data-retention / deletion matrix (docs/08-phase2-plan.md §5). The master
+    # switch defaults off in code so tests and local dev never delete data implicitly; the
+    # production compose/.env sets it on. ``retention_dry_run`` only counts candidates and
+    # leaves every row and object byte in place. These day values are the source of truth
+    # for the periodic Celery beat cleanup; the ``*_retention_seconds`` fields above remain
+    # for the older inline helpers and are untouched.
+    retention_enabled: bool = False
+    retention_dry_run: bool = False
+    retention_batch_size: int = Field(default=200, gt=0, le=10_000)
+    retention_memory_days: int = Field(default=180, gt=0, le=3650)
+    retention_checkpoint_days: int = Field(default=7, gt=0, le=3650)
+    retention_run_event_days: int = Field(default=90, gt=0, le=3650)
+    retention_model_call_days: int = Field(default=365, gt=0, le=3650)
+    retention_security_event_days: int = Field(default=365, gt=0, le=3650)
+    retention_workspace_media_days: int = Field(default=90, gt=0, le=3650)
+    retention_backup_days: int = Field(default=30, gt=0, le=3650)
+    retention_cleanup_hour_utc: int = Field(default=3, ge=0, le=23)
+
     # M6 WS7 sandbox execution. Disabled by default (owner decision 3): the API refuses to
     # create execution jobs and no ``sandbox.exec`` handler is registered, so nothing runs.
     # When enabled the runner still requires a real Docker daemon, a seccomp profile and an

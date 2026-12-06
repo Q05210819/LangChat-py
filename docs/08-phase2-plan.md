@@ -868,6 +868,8 @@ WS9 数据权限只依赖本 WS M1 scope resolver（不是反向依赖）；WS1/
 
 未配置 retentionDays 时 defaults 为：memory 180 天（自动抽取 off）；workspace/media/OSS artifact 90 天；terminal run_event 90 天；terminal checkpoint 7 天；model_call/security_event 365 天；backup 30 天。Setting 未配置即用默认值；`governance.retention.cleanup` 每日处理到期数据，安全审计在保留期内 append-only，过期删除同时写最小化清理摘要，不留正文/secret。workspace/media/记忆/向量/OSS 同时做逻辑删除和物理清理；backup 有界保留且到期淘汰。
 
+实现（A2）：上述矩阵由 `backend/app/retention/cleanup.py` 的 `RetentionCleanupService` 以**物理硬删除**执行，由 Celery beat 每日触发 `langchat.retention_cleanup`（`app.jobs.celery_app.beat_schedule`，`beat` compose 服务），分页短事务并按子表→父表顺序删除（checkpoint 同时清理 saver 表与 `aigc_checkpoint_thread` 映射）。总开关 `LANGCHAT_RETENTION_ENABLED`（代码默认 false，生产 compose 默认 true），`LANGCHAT_RETENTION_DRY_RUN` 默认 false（true 时只统计不删）。`ORG` 共享记忆按本节组织共享例外跳过；外部对象存储未配置时跳过 OSS 并告警；backup 无本地制品表，仍只由外部基础设施轮转，不承诺即时物理回删。
+
 ## 6. 自我拷问记录（Grill Log）
 
 | 自问 | 代码事实与来源 | 结论；为何不选另一个方案 |

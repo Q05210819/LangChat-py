@@ -23,6 +23,7 @@ from app.db import Database
 from app.jobs.celery_app import celery_app
 from app.jobs.entities import Job
 from app.knowledge.indexing import IndexingService
+from app.retention.cleanup import RetentionCleanupService
 from app.settings import Settings
 from app.tenancy import context as tenancy
 
@@ -106,4 +107,22 @@ def run_sandbox(self, job_id: str) -> dict:
     settings = Settings()
     worker_id = (self.request.hostname or 'celery')[:100]
     return run_async(_run_registered_job(job_id, worker_id, settings))
+
+
+async def _retention_cleanup(settings: Settings) -> dict:
+    database = Database(settings)
+    try:
+        service = RetentionCleanupService(settings, database)
+        # The service is a no-op returning ``{'status': 'disabled'}`` when the master
+        # switch is off, so the beat task is safe to schedule unconditionally.
+        return await service.run()
+    finally:
+        await database.close()
+
+
+@celery_app.task(name='langchat.retention_cleanup', bind=True)
+def retention_cleanup(self) -> dict:
+    settings = Settings()
+    return run_async(_retention_cleanup(settings))
+
 

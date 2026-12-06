@@ -84,6 +84,8 @@ uv run uvicorn app.main:app --reload --port 8000
 | `LANGCHAT_GLOBAL_RUN_LIMIT` / `LANGCHAT_PRINCIPAL_RUN_LIMIT` | 5 / 2 | 全局与单主体并发运行上限 |
 | `LANGCHAT_RUN_TIMEOUT_SECONDS` | 180 | 单次运行上限 |
 | `LANGCHAT_CELERY_ENABLED` | `false`（开发/测试）；compose 生产默认 `true` | 开启后索引 / reparse / 媒体 / 沙箱等重任务投递到 Celery/Redis，由独立 `worker` 执行；关闭时在 API 进程内联执行 |
+| `LANGCHAT_RETENTION_ENABLED` | `false`（开发/测试）；compose 生产默认 `true` | 开启后 Celery beat 每日执行保留期物理硬删除；关闭时清理任务空转 |
+| `LANGCHAT_RETENTION_DRY_RUN` | `false` | `true` 时只统计过期候选，不删除任何行或对象字节 |
 | `LANGCHAT_JOBS_INLINE_WORKER` | `true` | 未启用 Celery 时在 API 进程内执行任务（含重任务） |
 
 可选连接（默认全部关闭或本地）：`LANGCHAT_VECTOR_BACKEND`（`PGVECTOR`/`MILVUS`）、`LANGCHAT_FILE_STORAGE`（`LOCAL`/`S3`）、`LANGCHAT_DOCUMENT_PARSER`（`BUILTIN`/`DOCLING`/`AUTO`）、`LANGCHAT_OFFICE_CONVERTER_COMMAND`。启用步骤见 [`deploy/optional-services.md`](deploy/optional-services.md)。
@@ -102,7 +104,17 @@ uv run uvicorn app.main:app --reload --port 8000
   LANGCHAT_CELERY_ENABLED=true uv run celery -A app.jobs.celery_app:celery_app worker --loglevel=INFO --concurrency=2 -Q langchat
   ```
 
-- **不启动 worker 时**：`LANGCHAT_CELERY_ENABLED=false` 让重任务回到 API 内联执行；若开启 Celery 却没启动 `worker`，重任务会停留在队列中，直到 `worker` 上线或 `reconciler` 兜底领取。重试与周期对账仍在 `reconciler` 服务，因此不额外引入 `beat`。
+- **不启动 worker 时**：`LANGCHAT_CELERY_ENABLED=false` 让重任务回到 API 内联执行；若开启 Celery 却没启动 `worker`，重任务会停留在队列中，直到 `worker` 上线或 `reconciler` 兜底领取。重试与周期对账仍在 `reconciler` 服务；A2 的保留清理由独立的 `beat` 服务驱动（见下节）。
+
+## 数据保留与定期清理（A2）
+
+`docs/08-phase2-plan.md` §5 的保留矩阵在代码中落为**物理硬删除**：到期数据不仅不可检索，行与对象字节都会被真正删除。
+
+- **总开关**：`LANGCHAT_RETENTION_ENABLED`。代码默认 `false`（测试/本地不会隐式删除数据）；compose 生产模板默认 `true`（`${LANGCHAT_RETENTION_ENABLED:-true}`）。**dry-run**：`LANGCHAT_RETENTION_DRY_RUN` 默认 `false`，设为 `true` 时只统计候选，不删除任何行或对象字节。
+- **调度**：Celery beat 服务 `beat` 每日 `LANGCHAT_RETENTION_CLEANUP_HOUR_UTC`（默认 3 点 UTC）把 `langchat.retention_cleanup` 投递到 `langchat` 队列，由同一 `worker` 执行。开关关闭时任务直接返回 `disabled`，因此调度可常开。
+- **保留矩阵（天）**：memory 180；terminal checkpoint（含 LangGraph saver 表与 thread 映射）7；terminal run_event 90；model_call / security_event 365；workspace / media / OSS 对象 90；backup 30。可按 `LANGCHAT_RETENTION_*_DAYS` 覆盖。
+- **执行方式**：每类按 `LANGCHAT_RETENTION_BATCH_SIZE`（默认 200）分页、每批一个短事务，`FOR UPDATE SKIP LOCKED` 支持多副本并发；删除顺序子表先于父表，checkpoint ref 之前先删 LangGraph saver 行。
+- **例外**：`ORG` 共享记忆永不周期性删除（文档规定的组织共享例外，仅计数告警）；外部对象存储未配置时跳过 OSS 行与字节并告警（不新造 provider）；backup 无本地制品表，`tenant_backup` 只是流式导出，旧备份的物理消失由外部基础设施轮转负责，不承诺即时回删。
 
 ## 模型与 Agent
 
