@@ -21,7 +21,7 @@
 | 真实外部服务 | `uv run pytest tests/connectors/test_real_services.py -q -m external_service -rs` | 6 skipped（全部缺 `LANGCHAT_TEST_*`） | **SKIP** |
 | 前端类型检查 | `pnpm --filter @vben/web-naive typecheck` | 退出 0 | **PASS** |
 | 前端构建 | `pnpm --filter @vben/web-naive build` | 通过，6.97s，产出 dist.zip | **PASS** |
-| 隔离库升级/恢复演练 | 见 `docs/phase2-upgrade-runbook.md` §4.1 | 0011(29 表)→0021(72 表)，dump/restore 回环通过 | **PASS**（schema 级空库） |
+| 隔离库升级/恢复演练 | 见 `docs/phase2-upgrade-runbook.md` §4.1 | 0011(29 表)→0021(72 表)，dump/restore 回环通过；0034/0035 另经真实 PG upgrade/downgrade 验证 | **PASS**（schema 级空库） |
 
 **已修复项（历史保留）**：`tests/integration/test_auth_policy.py::test_crud_routes_menu_tree_and_cross_org_relations` 原断言 `all(route['path'] != '/studio' for route in routes)` 与 M7 提交 `f6a1d9d`（`backend/app/auth/seed.py:45-48` 将 `menu_studio` 及 `menu_studio_image`/`menu_studio_ocr` 改为显示并新增 `menu_studio_video`）冲突，属**测试断言过期**而非后端缺陷。经 owner 批准（2026-12-04），仅修改测试：改为断言管理员路由包含 `/studio` 及子页 `/studio/image-generation`、`/studio/ocr`、`/studio/video`，并新增“普通用户可见 `/studio` 但不可见 `/governance`、`/permissions`”的越权检查；未改 `seed.py`、后端业务代码或迁移。单测通过，全量复跑 **346 passed / 10 skipped / 0 failed**。
 
@@ -195,6 +195,6 @@ uv run pytest tests/connectors/test_real_services.py -q -m external_service -rs
 | 信创库 达梦 DM | `app/analysis/drivers.py`（未启用） | **SKIP** | 驱动未安装、owner 未指定 | DM 实例 + 驱动 + 只读账号 | 业务 owner / DBA |
 | 信创库 人大金仓 Kingbase | 同上 | **SKIP** | 同上 | Kingbase 实例 + 驱动 | 业务 owner / DBA |
 | 信创库 OceanBase | 同上 | **SKIP** | 同上 | OceanBase 实例 + 驱动 | 业务 owner / DBA |
-| IdP / 联邦身份 | 仅规划；**无 `0022_federated_identity`** | **SKIP** | 无 IdP、无迁移；默认单链 HEAD=0021 | IdP 选型 + owner 签收后才建 0022 | 产品 owner / 安全 |
+| IdP / 联邦身份 | 仅规划；**无 `0022_federated_identity`** | **SKIP** | 无 IdP、无迁移；**SSO/联邦身份未实现**，`0022` 实为 `0022_accounts_membership`；默认单链 HEAD=0035 | IdP 选型 + owner 签收后从当前 head 追加迁移 | 产品 owner / 安全 |
 
 > 以上 SKIP 项均在 `docs/phase2-customization-package.md` 的“未决项”中登记，状态为“未决/待 owner”，**未伪装为已批准或已实现**。

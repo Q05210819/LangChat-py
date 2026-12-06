@@ -10,7 +10,7 @@
 - 前端：`frontend/apps/langchat/`（Vben + Naive UI）。
 - 鉴权：登录 `POST /api/v1/auth/login` 获取 `tokenValue`，请求头 `Authorization: <tokenValue>`；Agent 程序化调用可用 Agent API Key 走 `/v1/chat/completions`。
 - 统一错误信封：`{code, message, data, requestId}`（`backend/app/api/errors.py:38-57`）。
-- 迁移单链：`0001 → … → 0021_media_tasks`；不得私增 `0022`（除非 owner 签收 IdP）。
+- 迁移单链：`0001 → … → 0021_media_tasks → … → 0035_knowledge_hnsw_index`；不得私增迁移或占用已有序号（SSO 未实现，无 `0022_federated_identity`）。
 
 ## 3. 分步操作清单
 
@@ -60,7 +60,7 @@
 1. 新增迁移：`cd backend && uv run alembic revision -m "..."`，放 `backend/migrations/versions/`。
 2. `down_revision` 指向当前 head；保持**单链**，禁止多 head。
 3. 迁移必须可 `upgrade` 且对旧数据向前兼容；破坏性变更需 owner 批准并附回滚说明。
-4. 校验：`uv run alembic heads` 应仅输出一个 `0021_media_tasks`。
+4. 校验：`uv run alembic heads` 应仅输出一个 `0035_knowledge_hnsw_index`。
 
 ### 3.7 测试
 
@@ -102,7 +102,7 @@ cd backend && uv run python -c \
 | D4 | 连接器审批 | 未审批 operation 拒绝 | 显式错误码 | ☐ |
 | D5 | SSRF 防护 | 内网地址被拒 | 明确报错 | ☐ |
 | D6 | 扩展点切换 | `VECTOR_BACKEND`/`FILE_STORAGE` 生效 | 重启后路径正确 | ☐ |
-| D7 | 迁移单 head | `alembic heads` 仅 `0021_media_tasks` | 无多 head | ☐ |
+| D7 | 迁移单 head | `alembic heads` 仅 `0035_knowledge_hnsw_index` | 无多 head | ☐ |
 | D8 | 后端回归 | 346 passed / 10 skipped / 0 failed | 与 `docs/integration-matrix.md` 一致 | ☐ |
 | D9 | 前端构建 | typecheck/build 退出 0 | 产物可加载 | ☐ |
 

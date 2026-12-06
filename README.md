@@ -4,7 +4,7 @@ LangChat 的 Python 后端实现，按 `docs/` 中的设计决策与执行计划
 
 当前状态与逐任务证据见 [`docs/implementation-progress.md`](docs/implementation-progress.md)；外部连接的三栏状态见 [`docs/integration-matrix.md`](docs/integration-matrix.md)。**一期本地验收已完成（2026-12-02）**：容量、20k 分段、恢复演练、Playwright E2E 与 MinIO/Milvus/Docling/MySQL/Oracle 联调均有真实结果；真实模型供应商、SQL Server 与 LibreOffice 仍待配置，详见“当前限制”。
 
-> **多租户 SaaS 现状（2026-12-06）**：在既有能力之上已实现并合并 SaaS 五波（PR #1–#6）：共享库 + 行级 `organization_id` 隔离（Wave 2 起 PostgreSQL RLS 强制执行、租户过滤 fail-closed）、自助注册（邮箱验证 + 邀请 + Turnstile + 试用）、套餐/用量/配额与唯一出口计量、计费与订阅生命周期、租户生命周期（停用/导出/擦除）与按租户可观测。迁移 HEAD 为 **`0033_tenant_lifecycle`**。**计费目前仅有 `fake` provider（确定性、不发真实支付请求；默认 `unset` 时 fail-closed 返回 503，真实支付未接）**；**邮件默认 `LOG`（log-only、不触网；SMTP 可配置但仓库不含真实凭据）**。
+> **多租户 SaaS 现状（2026-12-06）**：在既有能力之上已实现并合并 SaaS 五波（PR #1–#6）：共享库 + 行级 `organization_id` 隔离（Wave 2 起 PostgreSQL RLS 强制执行、租户过滤 fail-closed）、自助注册（邮箱验证 + 邀请 + Turnstile + 试用）、套餐/用量/配额与唯一出口计量、计费与订阅生命周期、租户生命周期（停用/导出/擦除）与按租户可观测。迁移 HEAD 为 **`0035_knowledge_hnsw_index`**。**计费目前仅有 `fake` provider（确定性、不发真实支付请求；默认 `unset` 时 fail-closed 返回 503，真实支付未接）**；**邮件默认 `LOG`（log-only、不触网；SMTP 可配置但仓库不含真实凭据）**。
 
 ## 技术栈与目录
 
@@ -155,7 +155,7 @@ pnpm --filter @vben/web-naive build
 - 容量、恢复与浏览器 E2E 已在真实 PostgreSQL/Redis 栈上完成，数字与限制见 [`docs/capacity-report.md`](docs/capacity-report.md) 与 [`docs/restore-report.md`](docs/restore-report.md)。测量使用受控 OpenAI 兼容 stub，**不是真实模型**；真实供应商 Key 仍待配置。
 - MinIO、Milvus、Docling、MySQL、Oracle 已完成真实联调（5 passed）；SQL Server 缺 `aioodbc`/ODBC Driver 18、LibreOffice 缺 `soffice`，均明确跳过，不计通过。
 - 单 Agent API Key 的 principal 并发上限为 2，3/5 路压测实际只有 2 路并行；更高并发需多把 Key/多个主体。
-- 监控聚合在 10 万行下冷查询 8.52 s、热查询中位数 2.32 s，属已知性能缺口；pgvector 当前无 ANN 索引，检索为精确扫描。
+- 监控聚合在 10 万行下冷查询 8.52 s、热查询中位数 2.32 s，属已知性能缺口；`0034` 已补 `aigc_model_call(create_time)` 索引，但概览全窗口聚合无 LIMIT，索引不保证消除序扫（100k/1M 抽样实测未复现正向收益），热查询优化仍待办。pgvector 已有 HNSW 余弦索引（`0035`），可用 `LANGCHAT_KNOWLEDGE_VECTOR_HNSW_ENABLED=False` 回退精确扫描；超 2000 维仍为精确扫描。
 - 前端 typecheck、production build 与 Playwright E2E（11 passed）已通过；S3 预览、Docling 进度、Milvus 检索等外部服务页面未做浏览器验证。
 - 一期本地验收已完成；生产部署仍需补真实模型联调、SQL Server/LibreOffice（如需要）与监控查询优化。
 - **SaaS 计费仍为 `fake` provider（默认 `unset` 时 fail-closed），未接真实支付服务商；邮件默认 `LOG`（log-only），未接真实 SMTP。** 上线前需由 owner 提供支付/邮件凭据并接入真实 provider。

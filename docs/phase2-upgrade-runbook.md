@@ -1,6 +1,6 @@
 # 二期升级运维手册（Upgrade Runbook）
 
-> 适用：LangChat-py 二期（phase2）从一期 0011 基线升级到 0021 默认 HEAD。
+> 适用：LangChat-py 二期（phase2）从一期 0011 基线升级到当前默认 HEAD（`0035_knowledge_hnsw_index`）。
 > 本轮演练执行：2026-12-04；工程版本：`phase2-m8` 分支（HEAD 见文末）。
 > 本文所有命令中的 `<...>` 均为占位符，**不得**替换为真实生产凭据并提交到仓库。
 
@@ -8,7 +8,7 @@
 
 ### 1.1 默认部署（未选 IdP）
 
-默认单链，`alembic upgrade head` 只会走到 **HEAD = `0021_media_tasks`**。实际版本文件与顺序如下（`backend/migrations/versions/`）：
+默认单链，`alembic upgrade head` 走到 **HEAD = `0035_knowledge_hnsw_index`**。一期至二期 M8 的版本文件与顺序如下（`backend/migrations/versions/`）；0022–0035 见 §1.1.1：
 
 | 序号 | revision | 文件 | 内容 |
 | --- | --- | --- | --- |
@@ -26,22 +26,42 @@
 
 > **命名更正**：`docs/08-phase2-plan.md` §3.1（约 779/787 行）把该迁移写作 `0016_knowledge_processing.py` 且称“均是待新增文件”，均为**起草期过时表述**。实际文件名是 `0016_knowledge_retrieval.py`，且 0001–0021 全部已存在于仓库。本手册以实际代码为准；按 Q8 不修改计划文档。
 
+#### 1.1.1 后续迁移（0022–0035）
+
+SaaS 五波与索引优化新增以下迁移；**均为实际存在**，`alembic heads` 只应输出 0035 一个 head。
+
+| 序号 | revision | 文件 |
+| --- | --- | --- |
+| 22 | `0022_accounts_membership` | `0022_accounts_membership.py` |
+| 23 | `0023_sessions_tenant_binding` | `0023_sessions_tenant_binding.py` |
+| 24 | `0024_child_org_columns` | `0024_child_org_columns.py` |
+| 25 | `0025_child_org_backfill` | `0025_child_org_backfill.py` |
+| 26 | `0026_signup_invitations` | `0026_signup_invitations.py` |
+| 27 | `0027_organization_profiles_flags` | `0027_organization_profiles_flags.py` |
+| 28 | `0028_account_password_relocation` | `0028_account_password_relocation.py` |
+| 29 | `0029_tenant_rls` | `0029_tenant_rls.py` |
+| 30 | `0030_account_not_null` | `0030_account_not_null.py` |
+| 31 | `0031_billing_entitlements` | `0031_billing_entitlements.py` |
+| 32 | `0032_billing_lifecycle` | `0032_billing_lifecycle.py` |
+| 33 | `0033_tenant_lifecycle` | `0033_tenant_lifecycle.py` |
+| 34 | `0034_model_call_create_time` | `0034_model_call_create_time_index.py` |
+| 35 | `0035_knowledge_hnsw_index` | `0035_knowledge_hnsw_index.py` |
+
 校验命令：
 
 ```bash
 cd backend
-uv run alembic heads       # 预期仅一行：0021_media_tasks (head)
+uv run alembic heads       # 预期仅一行：0035_knowledge_hnsw_index (head)
 uv run alembic current     # 升级前记录起始 revision
 uv run alembic upgrade head
-uv run alembic current     # 预期：0021_media_tasks
+uv run alembic current     # 升级后预期：0035_knowledge_hnsw_index（升级前记录实际值）
 ```
 
-### 1.2 可选 0022（仅当 owner 选择 IdP/联邦身份）
+### 1.2 SSO / 联邦身份（未实现，无 0022_federated_identity）
 
-- 只有在 **owner 明确选择启用 IdP**、且完成 IdP 对接设计后，才创建 `0022_federated_identity`，其 `down_revision = "0021_media_tasks"`。
-- **默认不创建 0022**。当前仓库不存在 `0022_federated_identity`；任何文档/汇报都不得声称该迁移已存在或已执行。
-- 判定条件与决策人：由产品/业务 owner 在 `docs/phase2-customization-package.md` 的“未决项”中签收后，由后端负责人创建迁移。未签收前保持单链 0021。
-- 若启用，需单独执行一次 0021 → 0022 的升级 + 恢复演练，并单独记录到 `docs/restore-report.md`。
+- **SSO / 联邦身份未实现**；仓库中不存在 `0022_federated_identity`。`0022` 实际是 `0022_accounts_membership`（SaaS 账户与成员关系），不得被 IdP 迁移占用。
+- 若 owner 决定启用 IdP，须先完成选型与对接设计，再**从当前 head（0035）追加**新迁移，并单独执行升级 + 恢复演练、记录到 `docs/restore-report.md`。
+- 判定条件与决策人：由产品/业务 owner 在 `docs/phase2-customization-package.md` 的“未决项”中签收；未签收前保持默认单链 0035。
 
 ## 2. 镜像版本表
 
@@ -104,7 +124,7 @@ tar -C <FILE_ROOT_PARENT> -czf /backup/files_$(date +%Y%m%d).tar.gz <FILE_ROOT_B
 # 升级
 cd backend
 uv run alembic current          # 记录起始 revision
-uv run alembic upgrade head     # 到 0021_media_tasks
+uv run alembic upgrade head     # 到 0035_knowledge_hnsw_index
 uv run alembic current          # 记录结束 revision 与耗时
 ```
 
@@ -117,7 +137,7 @@ tar -C <RESTORE_PARENT> -xzf /backup/files_<date>.tar.gz
 # 用备份时的主密钥/版本启动一个只读实例，核对后再切换流量
 ```
 
-### 4.1 本轮（2026-12-04）隔离演练实测
+### 4.1 历史隔离演练实测（2026-12-04，覆盖到 0021）
 
 环境：本机 Docker（v29.10.1），临时容器 `m8-drill-pg`（`pgvector/pgvector:0.8.0-pg16`）+ 独立 volume，端口 55433，**未触碰**运行中的 `langchat-*` 栈。命令：在本机空库上 `alembic upgrade 0011_observability` → `pg_dump -Fc` → `alembic upgrade head` → `pg_restore` 到第二库 → 再 `alembic upgrade head`。
 
@@ -130,6 +150,8 @@ tar -C <RESTORE_PARENT> -xzf /backup/files_<date>.tar.gz
 | 恢复库再升级 | `0021_media_tasks`，public 表数 72 |
 
 结论：**schema 级 0011→0021 升级与 pg_dump/pg_restore 回环 PASS**。这是**空库**演练，不含业务数据；行数与引用一致性见 §5，数据级/向量/OSS 检查为 SKIP（原因见 §5、`docs/restore-report.md`）。
+
+> 本节数字为 **2026-12-04 历史证据**，不代表当前 head。Wave 5 自动化演练见 `docs/restore-report.md` §7；`0034`/`0035` 已在真实 PostgreSQL 隔离库完成 `upgrade head` → `downgrade -1` → `upgrade head` 回环（HNSW 索引随 downgrade 清理、随 upgrade 重建）。
 
 ## 5. 升级后一致性核对
 
@@ -173,7 +195,7 @@ pnpm --filter @vben/web-naive build     # 产出 apps/langchat/dist 与 dist.zip
 - **只承诺 schema 可逆部分**：`alembic downgrade <revision>` 仅用于隔离环境验证或紧急回退 schema。
 - 二期的数据变更（新表写入、字段回填、向量/对象）**不能靠 downgrade 还原数据**。需要回退数据时，使用**升级前备份恢复**，或做 **forward fix**（前向修复迁移）。
 - **不默认重建库**；重建仅在隔离环境、且确认无生产数据依赖时执行。
-- 若已升级到 0022（仅 IdP 场景），downgrade 到 0021 前需确认联邦身份数据可丢弃或已导出。
+- SSO / 联邦身份未实现，无 `0022_federated_identity` 回滚项；回滚前仍需确认目标 revision 的数据兼容性（`0034`/`0035` 为纯索引，可逆）。
 
 ## 8. 停止条件（何时不要继续）
 
