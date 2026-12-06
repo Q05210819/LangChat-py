@@ -2,10 +2,10 @@
 
 The job row is the durable fact; delivery is best-effort. The dispatcher claims the row,
 reads ``kind`` and routes it through the :class:`~app.jobs.registry.JobRegistry`. With
-Celery enabled, kinds listed in ``CELERY_KINDS`` go to the task queue; other kinds fall
-back to the inline worker so a long-running run is never handed to an indexing-only task.
-Without Redis (the local default) every job runs in the API process under a concurrency
-semaphore.
+Celery enabled, the heavy kinds listed in ``CELERY_KINDS`` (knowledge index / reparse,
+media generation, sandbox execution) go to the task queue; other kinds fall back to the
+inline worker so a long-running run is never handed to an indexing-only task. Without
+Redis (the local default) every job runs in the API process under a concurrency semaphore.
 
 An unregistered kind is failed permanently with ``JOB_KIND_UNSUPPORTED``: silently
 dropping it would leave the resource (a run, a generation) stuck forever.
@@ -32,8 +32,11 @@ from app.jobs import leases
 from app.jobs.entities import Job
 from app.jobs.registry import JOB_KIND_UNSUPPORTED, JobContext, JobRegistry
 from app.knowledge.indexing import JOB_KIND as INDEX_JOB_KIND
+from app.knowledge.reparse import REPARSE_JOB_KIND
+from app.media.service import MEDIA_JOB_KIND
 from app.observability.metrics import inc_counter, observe_histogram
 from app.observability.tenant_metrics import record_tenant_metric
+from app.sandbox.service import SANDBOX_JOB_KIND
 from app.settings import Settings
 from app.tenancy import context as tenancy
 from app.tenancy.entities import LIFECYCLE_ACTIVE
@@ -41,7 +44,9 @@ from app.tenancy.purge import PURGE_JOB_KIND
 
 logger = logging.getLogger(__name__)
 
-CELERY_KINDS = frozenset({INDEX_JOB_KIND})
+CELERY_KINDS = frozenset({
+    INDEX_JOB_KIND, REPARSE_JOB_KIND, MEDIA_JOB_KIND, SANDBOX_JOB_KIND,
+})
 
 
 def parse_payload(raw: str | None) -> dict:
@@ -91,15 +96,24 @@ class JobDispatcher:
                     logger.warning('refusing to schedule jobs outside the tenant: %s', foreign)
                 job_ids = [job_id for job_id in job_ids if job_id in kinds]
         if self.settings.celery_enabled:
+            from app.jobs import tasks as celery_tasks
+
+            task_for_kind = {
+                INDEX_JOB_KIND: celery_tasks.index_document,
+                REPARSE_JOB_KIND: celery_tasks.reparse_document,
+                MEDIA_JOB_KIND: celery_tasks.generate_media,
+                SANDBOX_JOB_KIND: celery_tasks.run_sandbox,
+            }
             remaining: list[str] = []
             for job_id in job_ids:
-                kind = kinds.get(job_id)
-                if kind in CELERY_KINDS:
-                    from app.jobs.tasks import index_document
-
+                task = task_for_kind.get(kinds.get(job_id))
+                if task is not None:
                     # Correlation ids travel as message headers so the worker can set
                     # the tenant/request/job contextvars before running the task.
-                    index_document.delay(job_id, headers={
+                    # ``apply_async`` (not ``delay``) is required here: only
+                    # ``apply_async`` accepts ``headers`` as a message option; ``delay``
+                    # would forward them as a task keyword argument instead.
+                    task.apply_async((job_id,), headers={
                         'organization_id': organizations.get(job_id, ''),
                         'request_id': request_id_context.get() or '',
                         'job_id': job_id,

@@ -1,9 +1,14 @@
-"""Celery entry point for one indexing job.
+"""Celery entry points for the heavy jobs pulled out of the API process (A5).
 
-The task builds its own engine and session because a Celery worker process has no FastAPI
-lifespan. psycopg's async driver cannot run on the Windows Proactor loop, so the same
-Selector policy used by Alembic is applied here. Delivery is only a hint: the job is
-claimed atomically, and a redelivered or late message simply loses the claim.
+A Celery worker process has no FastAPI lifespan, so every task builds its own engine. The
+indexing task drives :class:`IndexingService` directly (it claims its own lease); the
+reparse / media / sandbox tasks go through :func:`build_worker_dispatcher`, which rebuilds
+the same kind-registry the API uses so the dispatcher owns the lease, the tenant scope and
+the terminal state exactly as it does inline.
+
+psycopg's async driver cannot run on the Windows Proactor loop, so the same Selector policy
+used by Alembic is applied here. Delivery is only a hint: the job is claimed atomically and a
+redelivered or late message simply loses the claim, so at-least-once delivery is safe.
 """
 
 from __future__ import annotations
@@ -27,6 +32,19 @@ logger = logging.getLogger(__name__)
 def run_async(coroutine):
     loop_factory = asyncio.SelectorEventLoop if sys.platform == 'win32' else None
     return asyncio.run(coroutine, loop_factory=loop_factory)
+
+
+async def _run_registered_job(job_id: str, worker_id: str, settings: Settings) -> dict:
+    """Claim and execute one job through the worker kind-registry (any heavy kind)."""
+    from app.jobs.worker import build_worker_dispatcher
+
+    database = Database(settings)
+    try:
+        dispatcher = build_worker_dispatcher(settings, database)
+        status = await dispatcher.run_job(job_id, worker_id)
+        return {'status': status}
+    finally:
+        await database.close()
 
 
 async def _index_document(job_id: str, worker_id: str, settings: Settings) -> dict:
@@ -67,3 +85,25 @@ def index_document(self, job_id: str) -> dict:
     settings = Settings()
     worker_id = (self.request.hostname or 'celery')[:100]
     return run_async(_index_document(job_id, worker_id, settings))
+
+
+@celery_app.task(name='langchat.reparse_document', bind=True)
+def reparse_document(self, job_id: str) -> dict:
+    settings = Settings()
+    worker_id = (self.request.hostname or 'celery')[:100]
+    return run_async(_run_registered_job(job_id, worker_id, settings))
+
+
+@celery_app.task(name='langchat.generate_media', bind=True)
+def generate_media(self, job_id: str) -> dict:
+    settings = Settings()
+    worker_id = (self.request.hostname or 'celery')[:100]
+    return run_async(_run_registered_job(job_id, worker_id, settings))
+
+
+@celery_app.task(name='langchat.run_sandbox', bind=True)
+def run_sandbox(self, job_id: str) -> dict:
+    settings = Settings()
+    worker_id = (self.request.hostname or 'celery')[:100]
+    return run_async(_run_registered_job(job_id, worker_id, settings))
+
