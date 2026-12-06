@@ -201,11 +201,22 @@ class VectorStore:
             f'ORDER BY sv.embedding <=> CAST(:embedding AS vector) '
             f'LIMIT :limit'
         ).bindparams(bindparam('knowledge_ids', expanding=True))
-        rows = await self.db.execute(statement, {
-            'embedding': _literal(embedding),
-            'knowledge_ids': list(knowledge_ids),
-            'limit': limit,
-        })
+        # CD-08 opt-out: HNSW indexes created by 0035 or by an earlier session still exist,
+        # and the planner would otherwise use them even with ``hnsw_enabled=False``. Switch
+        # off index scans for this transaction so the query below is a guaranteed exact scan;
+        # restore the flag afterwards because the session may serve later queries.
+        exact_scan = not self.hnsw_enabled
+        if exact_scan:
+            await self.db.execute(text('SET LOCAL enable_indexscan = off'))
+        try:
+            rows = list(await self.db.execute(statement, {
+                'embedding': _literal(embedding),
+                'knowledge_ids': list(knowledge_ids),
+                'limit': limit,
+            }))
+        finally:
+            if exact_scan:
+                await self.db.execute(text('SET LOCAL enable_indexscan = on'))
         return [
             VectorHit(
                 segment_id=row.segment_id,
