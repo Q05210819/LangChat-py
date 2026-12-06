@@ -83,10 +83,26 @@ uv run uvicorn app.main:app --reload --port 8000
 | `LANGCHAT_MAX_FILE_BYTES` | 20 MiB | 单文件上限 |
 | `LANGCHAT_GLOBAL_RUN_LIMIT` / `LANGCHAT_PRINCIPAL_RUN_LIMIT` | 5 / 2 | 全局与单主体并发运行上限 |
 | `LANGCHAT_RUN_TIMEOUT_SECONDS` | 180 | 单次运行上限 |
-| `LANGCHAT_CELERY_ENABLED` | `false` | 开启后索引任务投递到 Celery/Redis |
-| `LANGCHAT_JOBS_INLINE_WORKER` | `true` | 未启用 Celery 时在 API 进程内执行索引任务 |
+| `LANGCHAT_CELERY_ENABLED` | `false`（开发/测试）；compose 生产默认 `true` | 开启后索引 / reparse / 媒体 / 沙箱等重任务投递到 Celery/Redis，由独立 `worker` 执行；关闭时在 API 进程内联执行 |
+| `LANGCHAT_JOBS_INLINE_WORKER` | `true` | 未启用 Celery 时在 API 进程内执行任务（含重任务） |
 
 可选连接（默认全部关闭或本地）：`LANGCHAT_VECTOR_BACKEND`（`PGVECTOR`/`MILVUS`）、`LANGCHAT_FILE_STORAGE`（`LOCAL`/`S3`）、`LANGCHAT_DOCUMENT_PARSER`（`BUILTIN`/`DOCLING`/`AUTO`）、`LANGCHAT_OFFICE_CONVERTER_COMMAND`。启用步骤见 [`deploy/optional-services.md`](deploy/optional-services.md)。
+
+## 独立 worker（Celery 重任务隔离，A5）
+
+索引 / reparse / 媒体生成 / 沙箱执行此前与 API 同进程内联执行，压低 API 吞吐。A5 把它们搬到独立 Celery worker：**开启时 API 只 `apply_async` 入队并立即返回任务 id，由 `worker` 服务领取执行；关闭时保持原有内联行为不变。**
+
+- **开关**：`LANGCHAT_CELERY_ENABLED`。代码默认 `false`（测试/本地开发内联、无需 broker）；compose 生产模板默认 `true`（`${LANGCHAT_CELERY_ENABLED:-true}`）。
+- **Broker / result backend**：复用 `LANGCHAT_REDIS_URL`，无需单独配置 broker URL。投递安全：`task_acks_late=True`、`task_reject_on_worker_lost=True`、`worker_prefetch_multiplier=1`，叠加 Job 行的租约与 `attempt_token` 围栏，重投递/晚到消息只会丢失领取，不会重复执行。
+- **任务**（Celery 任务名，见 `celery_app.tasks`）：`langchat.index_document`、`langchat.reparse_document`、`langchat.generate_media`、`langchat.run_sandbox`。工作流 run 等仍由 `reconciler` 服务执行，不进入 Celery。
+- **运行**：compose 已含 `worker` 服务（`celery -A app.jobs.celery_app:celery_app worker -Q langchat`）。不经 Docker 时手动启动：
+
+  ```bash
+  cd backend
+  LANGCHAT_CELERY_ENABLED=true uv run celery -A app.jobs.celery_app:celery_app worker --loglevel=INFO --concurrency=2 -Q langchat
+  ```
+
+- **不启动 worker 时**：`LANGCHAT_CELERY_ENABLED=false` 让重任务回到 API 内联执行；若开启 Celery 却没启动 `worker`，重任务会停留在队列中，直到 `worker` 上线或 `reconciler` 兜底领取。重试与周期对账仍在 `reconciler` 服务，因此不额外引入 `beat`。
 
 ## 模型与 Agent
 
