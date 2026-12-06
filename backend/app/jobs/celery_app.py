@@ -7,6 +7,7 @@ state transition is fenced by the attempt token (see ``app.jobs.leases``).
 """
 
 from celery import Celery
+from celery.schedules import crontab
 from celery.signals import task_postrun, task_prerun, worker_process_init
 
 from app.settings import Settings
@@ -34,6 +35,17 @@ celery_app.conf.update(
     timezone='UTC',
     enable_utc=True,
 )
+
+# A2: daily periodic retention cleanup. Beat only enqueues; the same `worker` service
+# executes it. The task itself is a no-op unless LANGCHAT_RETENTION_ENABLED=true, so this
+# schedule is always safe to load. Kept off CELERY_KINDS because it has no Job row.
+celery_app.conf.beat_schedule = {
+    'langchat.retention_cleanup': {
+        'task': 'langchat.retention_cleanup',
+        'schedule': crontab(hour=settings.retention_cleanup_hour_utc, minute=0),
+        'options': {'queue': 'langchat'},
+    },
+}
 
 # Per-task token bookkeeping for the correlation contextvars. Celery runs
 # ``task_prerun`` and ``task_postrun`` around the task body in the same worker
