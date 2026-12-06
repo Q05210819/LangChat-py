@@ -54,6 +54,12 @@ class Settings(BaseSettings):
     celery_enabled: bool = False
     index_embed_batch_size: int = Field(default=16, gt=0, le=256)
     vector_backend: Literal['PGVECTOR', 'MILVUS'] = 'PGVECTOR'
+    # CD-08: build an HNSW cosine index on each pgvector collection embedding column so
+    # retrieval is approximate-nearest-neighbour instead of an exact scan. Enabled by
+    # default; disabling it stops new collections from being indexed and forces exact
+    # scan at query time (index scans are switched off for that transaction), so a
+    # deployment that prefers exactness can opt out without dropping existing indexes.
+    knowledge_vector_hnsw_enabled: bool = True
     milvus_uri: str = ''
     milvus_token: SecretStr | None = None
     milvus_timeout_seconds: float = Field(default=10, gt=0, le=120)

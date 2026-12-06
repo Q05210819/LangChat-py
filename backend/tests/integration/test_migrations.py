@@ -41,7 +41,7 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0033_tenant_lifecycle'
+HEAD = '0035_knowledge_hnsw_index'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
@@ -935,6 +935,10 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'ON "aigc_checkpoint_thread"',
         'CREATE POLICY "aigc_tenant_metric_tenant_isolation" '
         'ON "aigc_tenant_metric"',
+        # 0034 CD-07: timestamp index for the observability overview aggregate
+        'CREATE INDEX ix_aigc_model_call_create_time ON aigc_model_call (create_time)',
+        # 0035 CD-08: HNSW cosine index for existing pgvector collections
+        'USING hnsw (embedding vector_cosine_ops)',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout

@@ -13,6 +13,12 @@ class ModelCall(Identity, Base):
     __tablename__ = 'aigc_model_call'
     __table_args__ = (
         Index('ix_aigc_model_call_organization_id_id', 'organization_id', 'id'),
+        # CD-07: supports the observability overview's ``create_time >= :first`` range filter
+        # and ``ORDER BY create_time DESC, id DESC``; the composite ``(organization_id, id)``
+        # prefix above cannot serve the filtered column. The overview loads the whole window
+        # (no LIMIT) and aggregates in Python, so PostgreSQL may still choose a parallel seq
+        # scan for wide fetches; the index mainly serves ordered/narrow-slice access.
+        Index('ix_aigc_model_call_create_time', 'create_time'),
     )
 
     run_id: Mapped[str] = mapped_column(
