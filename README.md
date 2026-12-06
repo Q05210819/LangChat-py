@@ -1,13 +1,15 @@
-# LangChat Python 后端（一期）
+# LangChat Python 后端（多租户 SaaS）
 
 LangChat 的 Python 后端实现，按 `docs/` 中的设计决策与执行计划落地。目标是在保留原前端契约的前提下，提供可部署的模块化单体：身份与权限、模型/Agent、会话与流式运行、知识库与检索、技能与 MCP 工具、数据源问数、对外 OpenAI 兼容 API、Agent 市场与调用监控。
 
 当前状态与逐任务证据见 [`docs/implementation-progress.md`](docs/implementation-progress.md)；外部连接的三栏状态见 [`docs/integration-matrix.md`](docs/integration-matrix.md)。**一期本地验收已完成（2026-12-02）**：容量、20k 分段、恢复演练、Playwright E2E 与 MinIO/Milvus/Docling/MySQL/Oracle 联调均有真实结果；真实模型供应商、SQL Server 与 LibreOffice 仍待配置，详见“当前限制”。
 
+> **多租户 SaaS 现状（2026-12-06）**：在既有能力之上已实现并合并 SaaS 五波（PR #1–#6）：共享库 + 行级 `organization_id` 隔离（Wave 2 起 PostgreSQL RLS 强制执行、租户过滤 fail-closed）、自助注册（邮箱验证 + 邀请 + Turnstile + 试用）、套餐/用量/配额与唯一出口计量、计费与订阅生命周期、租户生命周期（停用/导出/擦除）与按租户可观测。迁移 HEAD 为 **`0033_tenant_lifecycle`**。**计费目前仅有 `fake` provider（确定性、不发真实支付请求；默认 `unset` 时 fail-closed 返回 503，真实支付未接）**；**邮件默认 `LOG`（log-only、不触网；SMTP 可配置但仓库不含真实凭据）**。
+
 ## 技术栈与目录
 
 - Python 3.12、uv、FastAPI、Pydantic 2、SQLAlchemy 2 async、Alembic。
-- LangGraph 运行图、Celery/Redis（可选，默认在 API 进程内以并发 1 执行索引任务）。
+- LangGraph 运行图、Celery/Redis（可选，默认在 API 进程内以并发 2 执行索引任务，由 `LANGCHAT_JOB_INLINE_CONCURRENCY` 控制）。
 - 模块化单体：`backend/app/` 下按 `auth`、`models`、`agents`、`runtime`、`knowledge`、`files`、`skills`、`mcp`、`analysis`、`observability` 等划分。
 - 前端为固定上游提交的完整 workspace 副本，仅做记录在案的最小兼容改动（见 [`docs/frontend-changes.md`](docs/frontend-changes.md)）。
 
@@ -93,16 +95,33 @@ uv run uvicorn app.main:app --reload --port 8000
 - 模型凭据通过平台接口保存，使用主密钥加密；列表不返回明文。
 - Agent 修订不可变；私有/组织共享由 `PRIVATE`/`ORG` 控制，发布引用私有知识库会被拒绝。
 
-## 权限与数据可见性
+## 权限、多租户与数据可见性
 
-- 单组织、多用户；内置 `ADMIN`、`USER`、`OPS`、`ANALYST` 角色，权限在服务端判定。
+- **多租户 SaaS**：单库多组织，所有租户表带 `organization_id` 行级隔离；Wave 2 起在 PostgreSQL 上由 RLS + fail-closed 租户过滤强制执行，缺少租户上下文的租户查询会被拒绝（仅 auth 引导/迁移/平台管理等显式 `tenant_bypass` 例外）。
+- 账号（`accounts`）为全局身份，可属于多个组织（`user_organizations`），每组织独立角色；内置 `ADMIN`、`USER`、`OPS`、`ANALYST` 角色，权限在服务端判定。
 - 资源可见性为 `PRIVATE`（仅所有者）或 `ORG`（组织内可见）；会话默认私有，管理员没有读取他人私有会话的旁路。
-- 运营/监控权限只允许聚合数据，不自动获得他人消息正文或密钥明文。
+- 运营/监控权限只允许聚合数据（按租户的低基数指标），不自动获得他人消息正文或密钥明文。
 - 对外 `/v1/chat/completions` 使用 Agent API Key，错误对象为 OpenAI 形状，不包平台 envelope。
 
 ## 扩展连接
 
 Milvus、S3/MinIO、Docling、LibreOffice 旧版 Office 转换与 MySQL/Oracle/SQL Server 驱动均为按需启用，默认部署不启动这些服务。配置、验证命令与待联调条件见 [`deploy/optional-services.md`](deploy/optional-services.md) 和 [`docs/integration-matrix.md`](docs/integration-matrix.md)。
+
+## 自助注册、套餐与计费（SaaS）
+
+- **自助注册与试用（Wave 1-G）**：`/api/v1/auth/signup` 等接口支持访客注册 → 邮箱验证 → 建组织成为 owner/admin；含组织 slug 校验、邀请、每账号一次性试用（`account_trial_grants` 的 `(account_id, plan_code)` 唯一约束防重复发放）、注册频控、登录锁定与可选 Cloudflare Turnstile 服务端校验。
+- **套餐 / 用量 / 配额（Wave 3，迁移 0031）**：`plans / plan_quotas / subscriptions / usage_counters / usage_events`；所有供应商出口经唯一计量适配器（chat/workflow/OCR/图像/视频/embedding/rerank）reserve-before / settle-after 计量，超限在 run/存储/席位/API Key/Job 并发处返回 `QUOTA_EXCEEDED`。
+- **计费与订阅生命周期（Wave 4，迁移 0032）**：订阅状态机 trial→active→past_due→suspended→canceled，durable tick 驱动、幂等；`SUSPENDED` 可读不可消费；发票对账与 `/billing/usage`、`/billing/subscription` 页面。**计费 provider 现状：`LANGCHAT_BILLING_PROVIDER` 仅支持 `unset`（默认，全部调用 fail-closed 返回 `BILLING_PROVIDER_UNCONFIGURED`/503）与 `fake`（确定性开发桩，不发真实支付请求）；真实支付服务商（Stripe/Paddle 等）尚未接入。**
+
+## 邮件与验证码（SaaS）
+
+- 邮件通过 `Mailer` 抽象发送：默认 `LANGCHAT_MAIL_BACKEND=LOG`，**仅写日志、不触网（log-only）**；设为 `SMTP` 时使用 `LANGCHAT_SMTP_*` 投递，**仓库不提供真实 SMTP 凭据，需部署方自行配置**。
+- Cloudflare Turnstile 为服务器端校验；`LANGCHAT_TURNSTILE_SECRET` 为空时仅在本地开发使用 dev-permissive 模式，生产必须配置真实 secret。
+
+## 租户生命周期与可观测（Wave 5，迁移 0033）
+
+- 租户停用/删除：软删除在 `LANGCHAT_TENANT_DELETION_GRACE_DAYS` 宽限期内可取消，物理清除为可恢复的分步异步 Job；提供 DSAR 导出与擦除接口；每租户备份/恢复/导出 CLI（原子目录 + 哈希清单）。
+- 按租户可观测：ContextVar 注入日志/Celery/子进程，低基数租户指标；管理员可查看每租户指标与运行聚合。
 
 ## 测试与检查
 
@@ -139,6 +158,7 @@ pnpm --filter @vben/web-naive build
 - 监控聚合在 10 万行下冷查询 8.52 s、热查询中位数 2.32 s，属已知性能缺口；pgvector 当前无 ANN 索引，检索为精确扫描。
 - 前端 typecheck、production build 与 Playwright E2E（11 passed）已通过；S3 预览、Docling 进度、Milvus 检索等外部服务页面未做浏览器验证。
 - 一期本地验收已完成；生产部署仍需补真实模型联调、SQL Server/LibreOffice（如需要）与监控查询优化。
+- **SaaS 计费仍为 `fake` provider（默认 `unset` 时 fail-closed），未接真实支付服务商；邮件默认 `LOG`（log-only），未接真实 SMTP。** 上线前需由 owner 提供支付/邮件凭据并接入真实 provider。
 
 ## 故障处理
 
