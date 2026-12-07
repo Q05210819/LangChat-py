@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     session_ttl_seconds: int = Field(default=86400, gt=0, le=2592000)
     file_root: Path = Path("data/files")
     health_timeout_seconds: float = Field(default=2, gt=0, le=30)
+    # Application logger level for the stdout handler installed at startup. Uvicorn keeps
+    # its own logger/access-log configuration; this only governs ``app.*`` records.
+    log_level: Literal['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'] = 'INFO'
     run_timeout_seconds: int = Field(default=180, gt=0)
     model_idle_timeout_seconds: int = Field(default=60, gt=0)
     tool_timeout_seconds: int = Field(default=30, gt=0)
