@@ -31,7 +31,10 @@ cp .env.example .env
 #   POSTGRES_PASSWORD=<强密码>
 #   LANGCHAT_ENCRYPTION_MASTER_KEY=<持久 Fernet 密钥>
 #   LANGCHAT_BOOTSTRAP_ADMIN_PASSWORD=<至少 12 位>
-docker compose up -d --build
+
+# 先在宿主机构建前端 dist（不在 Docker 内构建，见“前端静态资源”一节）
+cd frontend && pnpm install --frozen-lockfile && pnpm --filter @vben/web-naive build
+cd .. && docker compose up -d --build
 ```
 
 生成主密钥：
@@ -53,6 +56,22 @@ docker compose exec api alembic upgrade head
 docker compose down            # 保留卷
 docker compose down -v         # 删除数据卷，仅用于隔离测试
 ```
+
+## 前端静态资源（预构建 dist）
+
+前端为 `frontend/` 下的完整 vben workspace，应用为 `@vben/web-naive`（`frontend/apps/langchat`）。**本项目不在 Docker 内构建前端**：先在本机构建出 `frontend/apps/langchat/dist`，再由 nginx 服务把它以只读方式挂载到容器内的 `/usr/share/nginx/html` 提供静态资源（`compose.yaml` 的 `nginx` 服务已配置该 bind mount）。
+
+构建与环境变量无关（hash 路由、`VITE_BASE=/`、API base `/api`），因此 `/api/...` 请求仍回到同一个 nginx 再转发给 `api:8000`。构建步骤：
+
+```bash
+cd frontend && pnpm install --frozen-lockfile && pnpm --filter @vben/web-naive build
+cd .. && docker compose up -d --build
+```
+
+- 构建完成后 UI 通过 `http://localhost:<LANGCHAT_HTTP_PORT>`（默认 `8080`）访问，与 API 同源。
+- `/api/` 与 `/health/` 路由保持不变，仍反代到 `api:8000`。
+- 若 `dist` 尚未构建（目录缺失或为空），nginx 仍会正常启动，只是 `/` 返回 404（不会崩溃或重启循环）。因此部署顺序必须是“先构建、后 `compose up`”。
+- 说明见 [`deploy/web-static.md`](deploy/web-static.md)。
 
 ## 本地开发（不使用 Docker）
 
