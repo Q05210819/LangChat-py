@@ -69,9 +69,16 @@ async def current_identity(request: Request):
         identity = await service.authenticate(
             db, request.headers.get('Authorization'), request.app.state.settings,
         )
-        # Per-organization plan RPM, enforced for every authenticated request before the
-        # endpoint's own transaction starts. A plan without a rate passes through.
         if identity and identity.principal:
+            # Establish the tenant context *before* any tenant-scoped read below.
+            # ``enforce_rate_limit`` resolves the subscription/plan, both tenant-scoped, and
+            # the ORM filter fails closed with TENANCY_CONTEXT_MISSING when no context is
+            # set. The ContextVar is task-local and is not reset when this session block
+            # exits, so the endpoint's later work still sees it; ``TenantContextMiddleware``
+            # clears it at request end.
+            set_context(identity.principal.organization_id, identity.principal.account_id or '')
+            # Per-organization plan RPM, enforced for every authenticated request before the
+            # endpoint's own transaction starts. A plan without a rate passes through.
             await entitlements.enforce_rate_limit(
                 db, request.app.state.rate_limiter, identity.principal.organization_id,
                 enabled=request.app.state.settings.rate_limit_enabled,
@@ -84,9 +91,6 @@ async def current_identity(request: Request):
                 await lifecycle_gate.enforce_active(
                     db, identity.principal.organization_id,
                 )
-    # Set tenant context for the remainder of the request
-    if identity and identity.principal:
-        set_context(identity.principal.organization_id, identity.principal.account_id or '')
     return identity
 
 
