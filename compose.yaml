@@ -249,6 +249,10 @@ services:
       - "${LANGCHAT_HTTP_PORT:-8080}:80"
     volumes:
       - ./deploy/nginx.conf:/etc/nginx/nginx.conf:ro
+      # Prebuilt frontend (see README "前端静态资源"): build it on the host first, then this
+      # read-only mount is served as the SPA root. Building inside Docker is intentionally
+      # not done here. If the directory is missing/empty, nginx still starts and returns 404.
+      - ./frontend/apps/langchat/dist:/usr/share/nginx/html:ro
     depends_on:
       api:
         condition: service_healthy
