@@ -4,7 +4,14 @@
     "edit": "Edit User"
   },
   "actions": {
-    "create": "New User"
+    "create": "New User",
+    "invite": "Invite User"
+  },
+  "invite": {
+    "title": "Invite User",
+    "emailPlaceholder": "Enter the invitee's email",
+    "submit": "Send Invitation",
+    "emailRequired": "Email is required"
   },
   "form": {
     "username": "Username",
@@ -51,7 +58,8 @@
     "created": "User created",
     "updated": "User updated",
     "deleted": "User deleted",
-    "deleteTitle": "Delete User"
+    "deleteTitle": "Delete User",
+    "invited": "Invitation sent"
   },
   "gender": {
     "male": "Male",

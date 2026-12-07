@@ -3,13 +3,21 @@ import type { VxeGridPropTypes } from '#/adapter/vxe-table';
 import type { AigcRole } from '#/api/auth/role';
 import type { AigcUser, AigcUserRole } from '#/api/auth/user';
 
-import { computed, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 
 import { Page } from '@vben/common-ui';
 import { SquarePen, Trash2 } from '@vben/icons';
 import { $t } from '@vben/locales';
 
-import { NButton, NInput, NSelect, NTag } from 'naive-ui';
+import {
+  NButton,
+  NForm,
+  NFormItem,
+  NInput,
+  NModal,
+  NSelect,
+  NTag,
+} from 'naive-ui';
 
 import { dialog, message } from '#/adapter/naive';
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
@@ -35,6 +43,14 @@ const saving = ref(false);
 const showEdit = ref(false);
 const currentItem = ref<null | UserFormPayload>(null);
 
+// 邀请用户：邮箱 + 角色 code（后端 /invitations 接收 roleCode）
+const showInvite = ref(false);
+const inviting = ref(false);
+const inviteForm = reactive<{ email: string; roleCode: string }>({
+  email: '',
+  roleCode: '',
+});
+
 // 搜索条件：draft 为输入框草稿值，applied 为已生效值（工具栏刷新时沿用生效值）
 const draftKeyword = ref('');
 const draftStatus = ref<null | number>(null);
@@ -54,6 +70,15 @@ const roleOptions = () =>
     label: item.name || item.code || $t('roles.card.unnamed'),
     value: item.id ?? '',
   }));
+
+// 邀请接口接收的是角色 code，而非角色 id
+const roleCodeOptions = () =>
+  roles.value
+    .filter((item) => !!item.code)
+    .map((item) => ({
+      label: item.name || item.code || $t('roles.card.unnamed'),
+      value: item.code as string,
+    }));
 
 function resolveRoleIds(userId?: string) {
   return userRoles.value
@@ -215,6 +240,37 @@ function openCreate() {
   showEdit.value = true;
 }
 
+function openInvite() {
+  const options = roleCodeOptions();
+  inviteForm.email = '';
+  inviteForm.roleCode =
+    options.find((option) => option.value === 'USER')?.value ??
+    options[0]?.value ??
+    'USER';
+  showInvite.value = true;
+}
+
+async function handleInvite() {
+  const email = inviteForm.email.trim();
+  if (!email) {
+    message.warning($t('users.invite.emailRequired'));
+    return;
+  }
+  inviting.value = true;
+  try {
+    await userApi.invite({
+      email,
+      roleCode: inviteForm.roleCode || 'USER',
+    });
+    message.success($t('users.messages.invited'));
+    showInvite.value = false;
+  } catch {
+    // 全局响应拦截器已展示后端返回的 message（如 409 席位已满）。
+  } finally {
+    inviting.value = false;
+  }
+}
+
 function openEdit(item: AigcUser) {
   currentItem.value = {
     ...item,
@@ -346,9 +402,14 @@ async function syncUserRoles(userId: string, nextRoleIds: string[]) {
 
       <Grid class="min-h-0 flex-1" grid-class="px-4 pb-4 pt-3">
         <template #toolbar-tools>
-          <NButton type="primary" @click="openCreate">
-            {{ $t('users.actions.create') }}
-          </NButton>
+          <div class="flex items-center gap-2">
+            <NButton type="primary" @click="openCreate">
+              {{ $t('users.actions.create') }}
+            </NButton>
+            <NButton @click="openInvite">
+              {{ $t('users.actions.invite') }}
+            </NButton>
+          </div>
         </template>
 
         <template #roleColumn="{ row }">
@@ -410,5 +471,43 @@ async function syncUserRoles(userId: string, nextRoleIds: string[]) {
       :saving="saving"
       @save="handleSave"
     />
+
+    <NModal
+      v-model:show="showInvite"
+      class="w-[460px] max-w-[92vw]"
+      preset="card"
+      :title="$t('users.invite.title')"
+      :mask-closable="false"
+    >
+      <NForm label-placement="top">
+        <NFormItem :label="$t('users.form.email')" required>
+          <NInput
+            v-model:value="inviteForm.email"
+            :placeholder="$t('users.invite.emailPlaceholder')"
+          />
+        </NFormItem>
+        <NFormItem :label="$t('users.form.roles')">
+          <NSelect
+            v-model:value="inviteForm.roleCode"
+            :options="roleCodeOptions()"
+          />
+        </NFormItem>
+      </NForm>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <NButton size="small" @click="showInvite = false">
+            {{ $t('common.actions.cancel') }}
+          </NButton>
+          <NButton
+            size="small"
+            type="primary"
+            :loading="inviting"
+            @click="handleInvite"
+          >
+            {{ $t('users.invite.submit') }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
   </Page>
 </template>
