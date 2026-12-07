@@ -25,6 +25,7 @@ from app.api.errors import PlatformError
 from app.billing import entitlements
 from app.models.types import ModelMessage
 from app.runtime.types import RunEvent, RunInput, RunResult
+from app.tenancy.context import set_context
 
 router = APIRouter(tags=['openai'])
 
@@ -162,8 +163,15 @@ async def chat_completions(body: ChatCompletionRequest, request: Request):
     if principal.kind != 'API_KEY':
         raise PlatformError('AUTH_401', '无效的 API Key', 401)
 
-    # API keys are not authenticated through ``current_identity``, so the per-organization
-    # plan RPM is applied here on the short session before a run is admitted.
+    # API keys are not authenticated through ``current_identity``, so the tenant context
+    # has to be established here, before the tenant-scoped plan/subscription read below.
+    # ``authenticate_agent_key`` resolved the key inside a bypassed, now-closed session;
+    # without this the fail-closed ORM filter rejects ``enforce_rate_limit`` and every
+    # subsequent tenant-scoped read (TENANCY_CONTEXT_MISSING).
+    set_context(principal.organization_id, principal.user_id or '')
+
+    # The per-organization plan RPM is applied here on the short session before a run is
+    # admitted.
     settings = request.app.state.settings
     async with request.app.state.database.sessions() as db:
         await entitlements.enforce_rate_limit(

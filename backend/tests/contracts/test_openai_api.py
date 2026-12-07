@@ -15,13 +15,16 @@ import pytest
 from cryptography.fernet import Fernet
 from pydantic import SecretStr
 
+import app.tenancy.filter as tenancy_filter
 from app.api.openai import ChatCompletionRequest, to_run_input
 from app.auth.entities import User
 from app.auth.seed import seed
 from app.auth.service import hash_password
+from app.billing.entities import Plan, Subscription
 from app.db import Base
 from app.main import create_app
 from app.settings import Settings
+from app.tenancy.context import reset_context
 
 PASSWORD = secrets.token_urlsafe(20)
 
@@ -97,6 +100,8 @@ async def stack(tmp_path):
         global_run_limit=4,
         run_timeout_seconds=5,
         model_idle_timeout_seconds=2,
+        # The product default; pinned so the plan-RPM path below is always exercised.
+        rate_limit_enabled=True,
     )
     app = create_app(settings)
     async with app.router.lifespan_context(app):
@@ -108,6 +113,17 @@ async def stack(tmp_path):
             for username in ('alice', 'bob'):
                 db.add(User(organization_id='org_default', username=username, status=1,
                             password_hash=hash_password(PASSWORD)))
+            # A non-zero plan RPM makes ``enforce_rate_limit`` read the tenant-scoped
+            # subscription before any run is admitted, exactly as in production.
+            db.add(Plan(id='plan_rpm', code='RPM', name='RPM', rate_limit_rpm=600))
+            await db.flush()
+            db.add(Subscription(
+                organization_id=settings.default_organization_id,
+                plan_id='plan_rpm',
+                status='ACTIVE',
+                current_period_start=0,
+                current_period_end=10**15,
+            ))
 
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url='http://test',
@@ -310,6 +326,31 @@ async def test_model_field_is_a_compatibility_alias_for_the_bound_agent(stack: S
     assert upstream.seen[-1]['messages'][0] == {
         'role': 'system', 'content': '你是测试助手',
     }
+
+
+async def test_rate_limit_enabled_agent_key_sets_tenant_context(stack: Stack, monkeypatch):
+    """An API-key call must set the tenant context before the plan RPM read.
+
+    With the production switches on (strict tenancy enforcement + ``rate_limit_enabled``),
+    ``enforce_rate_limit`` -> ``resolve_plan`` reads the tenant-scoped ``subscriptions``
+    table. ``authenticate_agent_key`` resolved the key inside a bypassed session that is
+    already closed, so without an explicit ``set_context`` the fail-closed ORM filter
+    turns every API-key chat call into a 500 ``TENANCY_CONTEXT_MISSING``.
+    """
+    use_upstream(stack, Upstream())
+    raw = await create_key(stack, stack.alice)
+
+    # The shared suite disables enforcement for legacy tests; opt back in so this request
+    # exercises the same fail-closed filter as the deployment.
+    monkeypatch.setattr(tenancy_filter, 'TENANCY_ENFORCE', True)
+    reset_context()
+
+    response = await ask(stack, raw, 'A')
+
+    assert response.status_code == 200, response.text
+    assert 'TENANCY_CONTEXT_MISSING' not in response.text
+    choice = response.json()['choices'][0]
+    assert choice['message'] == {'role': 'assistant', 'content': '回复A'}
 
 
 def test_to_run_input_maps_supported_core_fields():
