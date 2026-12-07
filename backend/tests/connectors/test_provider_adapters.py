@@ -12,7 +12,14 @@ import pytest
 
 from app.api.errors import PlatformError
 from app.models.adapters import create_adapter
-from app.models.types import ModelConfig, ModelMessage, ModelRequest, SamplingParams, ToolSpec
+from app.models.types import (
+    EmbeddingBatch,
+    ModelConfig,
+    ModelMessage,
+    ModelRequest,
+    SamplingParams,
+    ToolSpec,
+)
 
 
 def config(**overrides) -> ModelConfig:
@@ -113,6 +120,65 @@ async def test_providers_without_embedding_capability_reject_it_before_http(prov
     assert error.value.code == 'MODEL_CAPABILITY_UNSUPPORTED'
     assert error.value.http_status == 400
     assert calls == []
+
+
+async def test_openai_compatible_embeddings_requests_json_and_parses_batch():
+    seen: dict = {}
+
+    def handler(incoming: httpx.Request) -> httpx.Response:
+        seen['accept'] = incoming.headers['accept']
+        seen['body'] = json.loads(incoming.content)
+        return httpx.Response(200, json={
+            'data': [
+                {'index': 1, 'embedding': [0.0, 1.0, 0.0]},
+                {'index': 0, 'embedding': [1.0, 0.0, 0.0]},
+            ],
+        })
+
+    embedding = config(
+        provider='DASHSCOPE', type='EMBEDDINGS', model='text-embedding-test',
+        config_json={'dimension': 3},
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        batch = await create_adapter(embedding, client).embed(['甲', '乙'])
+
+    assert seen['accept'] == 'application/json'
+    assert 'text/event-stream' not in seen['accept']
+    assert seen['body'] == {
+        'model': 'text-embedding-test', 'input': ['甲', '乙'],
+    }
+    assert isinstance(batch, EmbeddingBatch)
+    assert batch.vectors == ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+    assert batch.dimension == 3
+    assert batch.model_fingerprint == 'DASHSCOPE:text-embedding-test'
+
+
+async def test_openai_compatible_embeddings_rejects_an_sse_body():
+    def handler(incoming: httpx.Request) -> httpx.Response:
+        assert incoming.headers['accept'] == 'application/json'
+        return httpx.Response(
+            200, headers={'content-type': 'text/event-stream'},
+            content=b'data: {"data": [{"index": 0, "embedding": [1.0]}]}\n\n',
+        )
+
+    embedding = config(
+        provider='DASHSCOPE', type='EMBEDDINGS', model='text-embedding-test',
+        config_json={'dimension': 1},
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(PlatformError) as error:
+            await create_adapter(embedding, client).embed(['甲'])
+
+    assert error.value.code == 'MODEL_EMBEDDING_INVALID'
+    assert error.value.http_status == 502
+
+
+async def test_openai_compatible_streaming_still_requests_sse():
+    transport, seen = openai_upstream()
+    async with httpx.AsyncClient(transport=transport) as client:
+        await collect(create_adapter(config(provider='DASHSCOPE'), client), request())
+
+    assert seen['request'].headers['accept'] == 'text/event-stream'
 
 
 async def test_ollama_needs_no_key_and_does_not_pull_a_missing_model():

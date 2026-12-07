@@ -175,10 +175,10 @@ class OpenAICompatibleAdapter(_BaseAdapter):
     def _embeddings_url(self) -> str:
         return f'{self._base_url()}/embeddings'
 
-    def _headers(self) -> dict[str, str]:
+    def _headers(self, accept: str = 'text/event-stream') -> dict[str, str]:
         headers = {
             'Content-Type': 'application/json',
-            'Accept': 'text/event-stream',
+            'Accept': accept,
         }
         if self.config.api_key:
             headers['Authorization'] = f'Bearer {self.config.api_key}'
@@ -292,7 +292,7 @@ class OpenAICompatibleAdapter(_BaseAdapter):
 
     async def embed(self, texts: Sequence[str]) -> EmbeddingBatch:
         self._check_embedding_capability()
-        headers = self._headers()
+        headers = self._headers('application/json')
         try:
             response = await self.client.post(
                 self._embeddings_url(),
