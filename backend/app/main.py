@@ -242,6 +242,9 @@ def create_app(settings: Settings) -> FastAPI:
             reset_billing_provider()
             configure_lease_store(None)
             await app.state.job_dispatcher.drain()
+            # CD-02: release the shared LangGraph checkpoint connection pool before the
+            # database engine is disposed so no pooled Postgres connection outlives the app.
+            await app.state.workflow_runs.aclose()
             await redis.aclose()
             await database.close()
 

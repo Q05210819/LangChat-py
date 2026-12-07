@@ -216,6 +216,12 @@ class WorkflowRunService:
         # deliberate local fallback only: on PostgreSQL a missing saver is a hard error,
         # never a silent InMemorySaver downgrade.
         self._memory_savers: dict[str, Any] = {}
+        # CD-02: one long-lived saver (and its connection pool) per worker/process, created
+        # lazily on first use and reused across runs. ``_saver_lock`` makes the lazy
+        # creation race-free when concurrent runs start together.
+        self._saver: Any | None = None
+        self._saver_pool: Any | None = None
+        self._saver_lock = asyncio.Lock()
 
     # ------------------------------------------------------------------ creation
 
@@ -811,14 +817,48 @@ class WorkflowRunService:
     @asynccontextmanager
     async def _checkpointer(self, thread_id: str):
         if _is_postgres(self.settings):
-            from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+            yield await self._ensure_saver()
+            return
+        from langgraph.checkpoint.memory import InMemorySaver
 
-            cm = AsyncPostgresSaver.from_conn_string(
-                _psycopg_dsn(self.settings.database_url),
+        yield self._memory_savers.setdefault(thread_id, InMemorySaver())
+
+    async def _ensure_saver(self):
+        """Return the process-wide Postgres saver, building it and its pool once.
+
+        CD-02: the previous implementation called ``AsyncPostgresSaver.from_conn_string``
+        on every run, opening and closing a brand-new psycopg connection per execution.
+        Building the saver against a single ``AsyncConnectionPool`` means consecutive (and
+        concurrent) runs reuse pooled connections instead of leaking one connection per
+        run; the pool is released in :meth:`aclose` on application shutdown.
+        """
+        if self._saver is not None:
+            return self._saver
+        async with self._saver_lock:
+            if self._saver is not None:
+                return self._saver
+            from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+            from psycopg.rows import dict_row
+            from psycopg_pool import AsyncConnectionPool
+
+            pool = AsyncConnectionPool(
+                conninfo=_psycopg_dsn(self.settings.database_url),
+                min_size=self.settings.checkpoint_pool_min_size,
+                max_size=self.settings.checkpoint_pool_max_size,
+                timeout=self.settings.checkpoint_pool_timeout_seconds,
+                # ``from_conn_string`` opens the connection with these options; mirror them
+                # so pooled connections behave identically to the per-run ones.
+                kwargs={'autocommit': True, 'prepare_threshold': 0, 'row_factory': dict_row},
+                open=False,
             )
             try:
-                saver = await cm.__aenter__()
+                await pool.open()
+                saver = AsyncPostgresSaver(pool)
             except Exception as exc:
+                try:
+                    await pool.close()
+                except Exception:  # pragma: no cover - best-effort cleanup on failure
+                    pass
                 # The durable saver is mandatory in production: refuse to run without it
                 # instead of silently degrading to an in-memory checkpoint.
                 raise PlatformError(
@@ -826,14 +866,20 @@ class WorkflowRunService:
                     '检查点存储不可用，拒绝启动持久化运行',
                     503,
                 ) from exc
-            try:
-                yield saver
-            finally:
-                await cm.__aexit__(None, None, None)
-            return
-        from langgraph.checkpoint.memory import InMemorySaver
+            self._saver_pool = pool
+            self._saver = saver
+            return saver
 
-        yield self._memory_savers.setdefault(thread_id, InMemorySaver())
+    async def aclose(self) -> None:
+        """Release the shared checkpoint pool (idempotent).
+
+        Wired into the FastAPI lifespan shutdown so a worker process exits without leaving
+        pooled Postgres connections behind.
+        """
+        pool, self._saver_pool = self._saver_pool, None
+        self._saver = None
+        if pool is not None:
+            await pool.close()
 
     async def _save_ref(self, graph, config: dict, run_id: str, thread_id: str) -> None:
         try:

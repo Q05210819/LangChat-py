@@ -40,3 +40,7 @@ Thumbs.db
 /_p3scratch/
 backend/_scratch_*.py
 backend/_spec.txt
+
+# RH-02: internal implementation/planning docs live in the working tree only.
+SAAS-IMPLEMENTATION.md
+REMAINING-IMPLEMENTATION.md
