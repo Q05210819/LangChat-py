@@ -11,6 +11,11 @@ class Settings(BaseSettings):
     database_url: str = Field(
         default="postgresql+psycopg://langchat@localhost:5432/langchat", repr=False
     )
+    # CD-02: the LangGraph checkpoint saver shares one connection pool per worker process
+    # instead of opening (and tearing down) a fresh connection on every workflow run.
+    checkpoint_pool_min_size: int = Field(default=1, gt=0)
+    checkpoint_pool_max_size: int = Field(default=10, gt=0)
+    checkpoint_pool_timeout_seconds: float = Field(default=30, gt=0)
     redis_url: str = Field(default="redis://localhost:6379/0", repr=False)
     encryption_master_key: SecretStr | None = None
     encryption_key_version: str = Field(default="v1", min_length=1, max_length=50)

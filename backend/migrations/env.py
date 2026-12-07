@@ -38,6 +38,7 @@ import app.tenancy.entities  # noqa: F401
 import app.workflows.entities  # noqa: F401
 import app.workspace.entities  # noqa: F401
 from app.db import Base
+from app.schema_drift import include_object
 from app.settings import Settings
 
 config = context.config
@@ -54,7 +55,13 @@ def _is_sqlite(url: str) -> bool:
 
 
 def _configure(**kwargs) -> None:
-    context.configure(target_metadata=target_metadata, **kwargs)
+    # ``include_object`` hides the intentional non-ORM objects recorded in
+    # ``app.schema_drift`` (the LangGraph saver tables/indexes and the full-text expression
+    # index) from autogenerate/``check``. Any *unlisted* drift is still reported, so
+    # ``alembic check`` stays green for the documented baseline and fails on new drift.
+    context.configure(
+        target_metadata=target_metadata, include_object=include_object, **kwargs,
+    )
 
 
 def run_migrations_offline(url: str) -> None:

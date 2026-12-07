@@ -45,6 +45,7 @@ import psycopg
 from sqlalchemy.engine import make_url
 
 from app.auth.entities import now_ms
+from app.schema_drift import KNOWN_PREEXISTING_DRIFT
 from app.settings import Settings
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -59,27 +60,14 @@ NEW_TABLES = (
 )
 
 # Pre-existing autogenerate drift that already exists on ``main`` before Wave 5 and is
-# unrelated to migration 0033. ``alembic check`` diffs the ORM metadata against the live
-# database; these objects are created by raw SQL in earlier migrations but are not
-# modelled in the ORM, so a stock ``alembic check`` always reports them as "removed":
-#
-#   * the LangGraph saver tables + their thread_id indexes (migration 0014_workflows_runs);
-#   * the ``aigc_segment_search`` full-text expression index (migration 0016).
+# unrelated to migration 0033. The canonical list lives in :mod:`app.schema_drift` (the
+# single source of truth shared with ``migrations/env.py``'s ``include_object`` hook); the
+# drill imports it from there and re-exports it for existing tooling/tests.
 #
 # The drill asserts the head drift is a *subset* of this set — i.e. 0033 introduces no
-# new diff on top of the documented baseline. If a future change adds drift, this list
+# new diff on top of the documented baseline. If a future change adds drift, that list
 # (and the reviewer's attention) must be updated rather than the drift being silently
 # tolerated.
-KNOWN_PREEXISTING_DRIFT = frozenset({
-    ('removed', 'table', 'checkpoint_migrations'),
-    ('removed', 'table', 'checkpoints'),
-    ('removed', 'table', 'checkpoint_writes'),
-    ('removed', 'table', 'checkpoint_blobs'),
-    ('removed', 'index', 'checkpoints_thread_id_idx'),
-    ('removed', 'index', 'checkpoint_writes_thread_id_idx'),
-    ('removed', 'index', 'checkpoint_blobs_thread_id_idx'),
-    ('removed', 'index', 'ix_aigc_segment_search_tsv'),
-})
 
 # Scale presets. ``small`` is the default and what CI / the owner's single node use;
 # ``medium`` needs an explicit flag; ``large`` is only ever run on request.
