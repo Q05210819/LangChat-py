@@ -50,6 +50,7 @@ from app.knowledge.indexing import IndexJobHandler
 from app.knowledge.reparse import REPARSE_JOB_KIND, ReparseJobHandler
 from app.knowledge.router import aigc_router as knowledge_aigc_router
 from app.knowledge.router import core_router as knowledge_core_router
+from app.logging import configure_logging
 from app.mailer import create_mailer
 from app.mcp.router import router as mcp_router
 from app.mcp.service import McpService
@@ -112,6 +113,7 @@ async def check_redis(redis: Redis, timeout: float) -> bool:
 def create_app(settings: Settings) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        configure_logging(settings.log_level)
         database = Database(settings)
         redis = Redis.from_url(
             settings.redis_url,
