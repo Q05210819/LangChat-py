@@ -26,7 +26,28 @@ export interface AigcUserRole extends BaseEntity {
   userId?: string;
 }
 
-export const userApi = createCrudApi<AigcUser>('/v1/auth/users');
+/**
+ * 组织邀请实体。
+ */
+export interface AigcInvitation {
+  email: string;
+  roleCode: string;
+  status: string;
+}
+
+/**
+ * 邀请创建入参（后端 DTO 通过 to_camel 别名输出，字段沿用 camelCase）。
+ */
+export interface AigcInvitationPayload {
+  email: string;
+  roleCode?: string;
+}
+
+export const userApi = {
+  ...createCrudApi<AigcUser>('/v1/auth/users'),
+  invite: (payload: AigcInvitationPayload) =>
+    requestClient.post<AigcInvitation>('/v1/auth/invitations', payload),
+};
 
 export const userRoleApi = {
   create: (payload: Partial<AigcUserRole>) =>
