@@ -11,12 +11,13 @@ from uuid import uuid4
 import httpx
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 import app.tenancy.filter as tenancy_filter
 from app.auth import service
 from app.auth.entities import (
     Account,
+    AccountTrialGrant,
     Organization,
     Role,
     User,
@@ -24,9 +25,11 @@ from app.auth.entities import (
     UserRole,
 )
 from app.auth.seed import BOOTSTRAP_ADMIN_USER_ID, seed
+from app.billing.entities import Plan, Subscription
 from app.db import Base
 from app.main import create_app
 from app.settings import Settings
+from app.tenancy.context import tenant_bypass
 
 
 @pytest.fixture
@@ -44,16 +47,22 @@ async def org_app(tmp_path):
             await connection.run_sync(Base.metadata.create_all)
         async with database.sessions.begin() as db:
             await seed(db, settings)
+            # The billing catalogue normally comes from migration 0031; the fixture builds
+            # tables with metadata.create_all, so insert the two plans these tests use.
+            db.add(Plan(id='plan_free', code='FREE', name='FREE', features_json='{}'))
+            db.add(Plan(id='plan_trial', code='TRIAL', name='TRIAL', features_json='{}'))
+            await db.flush()
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url='http://test',
         ) as client:
             yield client, database, password
 
 
-async def login(client, password):
-    response = await client.post('/api/v1/auth/login', json={
-        'username': 'admin', 'password': password,
-    })
+async def login(client, password, username='admin', organization_slug=None):
+    payload = {'username': username, 'password': password}
+    if organization_slug:
+        payload['organizationSlug'] = organization_slug
+    response = await client.post('/api/v1/auth/login', json=payload)
     assert response.status_code == 200, response.text
     data = response.json()['data']
     return {'Authorization': data['tokenValue']}, data
@@ -83,6 +92,41 @@ async def admin_account_id(database) -> str:
         user = await db.get(User, BOOTSTRAP_ADMIN_USER_ID)
         assert isinstance(await db.get(Account, user.account_id), Account)
         return user.account_id
+
+
+async def add_account_with_organization(database, email: str, password: str, slug: str) -> str:
+    """Create an account that has never consumed a trial, with one default membership."""
+    async with database.sessions.begin() as db:
+        account = Account(email=email, password_hash=service.hash_password(password))
+        db.add(account)
+        await db.flush()
+        organization = Organization(
+            id=uuid4().hex, name=email, slug=slug, owner_account_id=account.id,
+        )
+        db.add(organization)
+        await db.flush()
+        user = User(
+            id=uuid4().hex, organization_id=organization.id, username=email, email=email,
+            status=1, account_id=account.id,
+        )
+        db.add(user)
+        await db.flush()
+        db.add(UserOrganization(
+            account_id=account.id, organization_id=organization.id, user_id=user.id,
+            status='ACTIVE', is_default=True,
+        ))
+        account_id = account.id
+    return account_id
+
+
+async def trial_grant_count(database, account_id: str, plan_code: str = 'TRIAL') -> int:
+    async with database.sessions() as db:
+        return int(await db.scalar(
+            select(func.count()).select_from(AccountTrialGrant).where(
+                AccountTrialGrant.account_id == account_id,
+                AccountTrialGrant.plan_code == plan_code,
+            ),
+        ))
 
 
 async def test_login_creates_the_default_membership(org_app):
@@ -210,10 +254,14 @@ async def test_list_still_returns_every_membership_after_switching(org_app, monk
     assert len(current) == 1 and current[0]['id'] == second_org_id
 
 
-async def test_create_organization_returns_owner_and_is_listed(org_app):
+async def test_create_organization_returns_owner_and_is_listed(org_app, monkeypatch):
     client, database, password = org_app
     headers, _data = await login(client, password)
     account_id = await admin_account_id(database)
+
+    # Run the whole create path under production-shaped enforcement. The explicit
+    # tenant_bypass inside provisioning is what keeps the tenant-table writes legal.
+    monkeypatch.setattr(tenancy_filter, 'TENANCY_ENFORCE', True)
 
     response = await client.post(
         '/api/v1/organizations', headers=headers,
@@ -223,26 +271,29 @@ async def test_create_organization_returns_owner_and_is_listed(org_app):
     created = response.json()['data']
     assert created['name'] == 'New Co'
     assert created['slug'] == 'new-co'
-    assert created['isCurrent'] is False
-    assert created['isDefault'] is False
 
-    async with database.sessions() as db:
-        organization = await db.get(Organization, created['id'])
-        assert organization.owner_account_id == account_id
-        owner = await db.scalar(select(User).where(
-            User.organization_id == created['id'], User.account_id == account_id,
-        ))
-        assert owner is not None
-        membership = await db.scalar(select(UserOrganization).where(
-            UserOrganization.organization_id == created['id'],
-            UserOrganization.account_id == account_id,
-        ))
-        assert membership.status == 'ACTIVE'
-        role_code = await db.scalar(
-            select(Role.code)
-            .join(UserRole, UserRole.role_id == Role.id)
-            .where(UserRole.organization_id == created['id'], UserRole.user_id == owner.id),
-        )
+    with tenant_bypass('test: verify the created organization graph'):
+        async with database.sessions() as db:
+            organization = await db.get(Organization, created['id'])
+            assert organization.owner_account_id == account_id
+            owner = await db.scalar(select(User).where(
+                User.organization_id == created['id'], User.account_id == account_id,
+            ))
+            assert owner is not None
+            membership = await db.scalar(select(UserOrganization).where(
+                UserOrganization.organization_id == created['id'],
+                UserOrganization.account_id == account_id,
+            ))
+            assert membership.status == 'ACTIVE'
+            assert membership.is_default is False
+            role_code = await db.scalar(
+                select(Role.code)
+                .join(UserRole, UserRole.role_id == Role.id)
+                .where(
+                    UserRole.organization_id == created['id'],
+                    UserRole.user_id == owner.id,
+                ),
+            )
     assert role_code == 'ADMIN'
 
     listed = await client.get('/api/v1/auth/organizations', headers=headers)
@@ -291,3 +342,109 @@ async def test_create_organization_rejects_uppercase_slug_like_signup(org_app):
     })
     assert signup.status_code == 400, signup.text
     assert signup.json()['code'] == 'COMMON_400'
+
+
+async def test_consumed_trial_account_does_not_get_a_second_trial(org_app):
+    """A normally registered account already owns the one-time grant."""
+    client, database, _password = org_app
+    password = 'correct horse battery'
+    signup = await client.post('/api/v1/auth/signup', json={
+        'email': 'trial-owner@example.com', 'password': password,
+        'orgName': 'Trial Co', 'slug': 'trial-co',
+    })
+    assert signup.status_code == 200, signup.text
+    headers, _data = await login(
+        client, password, username='trial-owner@example.com',
+        organization_slug='trial-co',
+    )
+    async with database.sessions() as db:
+        account = await db.scalar(select(Account).where(
+            Account.email == 'trial-owner@example.com',
+        ))
+        account_id = account.id
+    assert await trial_grant_count(database, account_id) == 1
+
+    response = await client.post(
+        '/api/v1/organizations', headers=headers,
+        json={'name': 'Second Co', 'slug': 'second-co'},
+    )
+    assert response.status_code == 200, response.text
+    created = response.json()['data']
+
+    assert await trial_grant_count(database, account_id) == 1
+    async with database.sessions() as db:
+        subscription = await db.scalar(select(Subscription).where(
+            Subscription.organization_id == created['id'],
+        ))
+    assert subscription is not None
+    assert subscription.status == 'ACTIVE'
+    assert subscription.plan_id == 'plan_free'
+
+
+async def test_first_organization_of_an_unconsumed_account_gets_the_trial(org_app):
+    """An account that never received a grant gets exactly one TRIALING subscription."""
+    client, database, _password = org_app
+    password = 'another long password'
+    account_id = await add_account_with_organization(
+        database, 'fresh-owner@example.com', password, 'fresh-co',
+    )
+    headers, _data = await login(
+        client, password, username='fresh-owner@example.com',
+        organization_slug='fresh-co',
+    )
+
+    response = await client.post(
+        '/api/v1/organizations', headers=headers,
+        json={'name': 'Fresh Two', 'slug': 'fresh-two'},
+    )
+    assert response.status_code == 200, response.text
+    created = response.json()['data']
+
+    assert await trial_grant_count(database, account_id) == 1
+    async with database.sessions() as db:
+        organization = await db.get(Organization, created['id'])
+        subscription = await db.scalar(select(Subscription).where(
+            Subscription.organization_id == created['id'],
+        ))
+    assert organization.trial_ends_at and organization.trial_ends_at > 0
+    assert subscription is not None
+    assert subscription.plan_id == 'plan_trial'
+    assert subscription.status == 'TRIALING'
+
+
+async def test_two_created_organizations_share_at_most_one_trial(org_app):
+    """The second organization of the same account starts on FREE, not another trial."""
+    client, database, _password = org_app
+    password = 'long enough password'
+    account_id = await add_account_with_organization(
+        database, 'twice-owner@example.com', password, 'twice-co',
+    )
+    headers, _data = await login(
+        client, password, username='twice-owner@example.com',
+        organization_slug='twice-co',
+    )
+
+    first = await client.post(
+        '/api/v1/organizations', headers=headers,
+        json={'name': 'Twice One', 'slug': 'twice-one'},
+    )
+    assert first.status_code == 200, first.text
+    second = await client.post(
+        '/api/v1/organizations', headers=headers,
+        json={'name': 'Twice Two', 'slug': 'twice-two'},
+    )
+    assert second.status_code == 200, second.text
+    first_id = first.json()['data']['id']
+    second_id = second.json()['data']['id']
+
+    assert await trial_grant_count(database, account_id) == 1
+    async with database.sessions() as db:
+        subscriptions = list(await db.scalars(select(Subscription).where(
+            Subscription.organization_id.in_([first_id, second_id]),
+        )))
+    by_organization = {row.organization_id: row for row in subscriptions}
+    assert by_organization[first_id].status == 'TRIALING'
+    assert by_organization[first_id].plan_id == 'plan_trial'
+    assert by_organization[second_id].status == 'ACTIVE'
+    assert by_organization[second_id].plan_id == 'plan_free'
+    assert sum(row.status == 'TRIALING' for row in subscriptions) == 1

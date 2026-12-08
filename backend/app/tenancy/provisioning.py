@@ -235,6 +235,34 @@ async def _provision_account_organization(
     )
 
 
+async def _claim_trial_grant(db: AsyncSession, account_id: str, plan_code: str) -> bool:
+    """Reserve the account's one-time trial grant and report whether it was won.
+
+    ``(account_id, plan_code)`` is the hard backstop, so the pre-check only keeps the
+    common path free of a failed insert. A concurrent claim makes the insert violate that
+    unique constraint; the savepoint rolls back just the grant, leaving the surrounding
+    organization transaction usable and the caller on the free/default plan.
+    """
+    consumed = await db.scalar(
+        select(AccountTrialGrant.id).where(
+            AccountTrialGrant.account_id == account_id,
+            AccountTrialGrant.plan_code == plan_code,
+        ).limit(1),
+    )
+    if consumed is not None:
+        return False
+    try:
+        async with db.begin_nested():
+            db.add(AccountTrialGrant(
+                account_id=account_id, plan_code=plan_code,
+                reason='create-organization',
+            ))
+            await db.flush()
+    except IntegrityError:
+        return False
+    return True
+
+
 async def create_organization_for_account(
     db: AsyncSession,
     settings: Settings,
@@ -251,6 +279,10 @@ async def create_organization_for_account(
     recorded as the organization's ``owner_account_id`` and holds its per-organization
     ``ADMIN`` role, so the new tenant is immediately listed by
     :func:`app.auth.service.list_organizations`.
+
+    The one-time free trial belongs to the *account*: only the first organization it
+    creates (or receives at signup) gets a ``TRIALING`` subscription. Every later
+    organization starts on the normal free/default plan and never re-issues the trial.
     """
     with tenant_bypass(
         'tenancy.provisioning: create a new organization owned by an existing account',
@@ -275,6 +307,11 @@ async def _create_organization_for_account(
     slug = slug.strip().lower()
     if not await check_slug_available(db, slug):
         raise PlatformError('SIGNUP_SLUG_TAKEN', '该组织标识已被占用，请更换', 409)
+
+    trial_granted = (
+        await _claim_trial_grant(db, account.id, settings.trial_plan_code)
+        if settings.trial_enabled else False
+    )
 
     try:
         organization = Organization(
@@ -305,7 +342,11 @@ async def _create_organization_for_account(
             role_id=role_ids['ADMIN'],
         ))
 
-        await _attach_default_subscription(db, settings, organization)
+        if trial_granted:
+            organization.trial_ends_at = now_ms() + settings.trial_days * 86400 * 1000
+        await _attach_default_subscription(
+            db, settings, organization, use_trial=trial_granted,
+        )
         await db.flush()
     except IntegrityError as exc:
         # A concurrent request won the slug race; make it a clean business error.
@@ -317,36 +358,42 @@ async def _create_organization_for_account(
 
 
 async def _attach_default_subscription(
-    db: AsyncSession, settings: Settings, organization: Organization,
+    db: AsyncSession,
+    settings: Settings,
+    organization: Organization,
+    *,
+    use_trial: bool | None = None,
 ) -> None:
     """Give a freshly provisioned organization its starting plan.
 
-    A trial deployment subscribes the organization to the trial plan (``TRIALING``);
-    otherwise it starts on ``FREE`` (``ACTIVE``). The subscription is the single source
-    of the plan in force, so ``organizations.plan_id`` mirrors it and the feature cache
-    is dropped. When the catalogue has no such plan row (unit-test databases built with
-    ``metadata.create_all`` and no seed) nothing is written and the org stays unlimited,
-    preserving the pre-billing behaviour every legacy test relies on.
+    ``use_trial`` defaults to the deployment switch, which is the signup behaviour. The
+    create-organization path passes the outcome of its one-time grant claim, so an
+    account that already consumed its trial starts on ``FREE`` (``ACTIVE``) and a first
+    organization starts on the trial plan (``TRIALING``). When the catalogue has no such
+    plan row (unit-test databases built with ``metadata.create_all`` and no seed) nothing
+    is written and the org stays unlimited, preserving the pre-billing behaviour every
+    legacy test relies on.
     """
-    code = settings.trial_plan_code if settings.trial_enabled else 'FREE'
+    trial = settings.trial_enabled if use_trial is None else use_trial
+    code = settings.trial_plan_code if trial else 'FREE'
     plan = await db.scalar(select(Plan).where(Plan.code == code))
-    if plan is None and settings.trial_enabled:
+    if plan is None and trial:
         plan = await db.scalar(select(Plan).where(Plan.code == 'FREE'))
     if plan is None:
         return
     now = now_ms()
     period_ms = (
         max(settings.trial_days, 1) * 86400 * 1000
-        if settings.trial_enabled else 30 * 86400 * 1000
+        if trial else 30 * 86400 * 1000
     )
     organization.plan_id = plan.id
     db.add(Subscription(
         organization_id=organization.id,
         plan_id=plan.id,
-        status=SUB_STATUS_TRIALING if settings.trial_enabled else SUB_STATUS_ACTIVE,
+        status=SUB_STATUS_TRIALING if trial else SUB_STATUS_ACTIVE,
         current_period_start=now,
         current_period_end=now + period_ms,
-        trial_ends_at=now + period_ms if settings.trial_enabled else None,
+        trial_ends_at=now + period_ms if trial else None,
         seats=0,
     ))
     invalidate_feature_cache(organization.id)
