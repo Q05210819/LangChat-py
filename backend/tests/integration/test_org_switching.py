@@ -283,3 +283,11 @@ async def test_create_organization_rejects_uppercase_slug_like_signup(org_app):
     )
     assert response.status_code == 400, response.text
     assert response.json()['code'] == 'COMMON_400'
+
+    # Signup applies the same ``Slug`` type, so the rejection must match there too.
+    signup = await client.post('/api/v1/auth/signup', json={
+        'email': 'upper@example.com', 'password': 'a-long-enough-password',
+        'orgName': 'Upper', 'slug': 'Upper-Co',
+    })
+    assert signup.status_code == 400, signup.text
+    assert signup.json()['code'] == 'COMMON_400'
