@@ -1,132 +1,250 @@
-# 备份与恢复（T14 / M8）
+# 备份、保留与恢复演练（M2）
 
-状态：**已完成隔离演练**（2026-12-02 完成 0011 数据级恢复演练；2026-12-04 完成 0011→0021 schema 级升级/备份/恢复回环），详见 `docs/restore-report.md`。数据级一致性中依赖真实 embedding/S3 的部分仍为 SKIP，未记通过。
+本文件描述**部署级**备份工具：一条命令生成加密备份与 manifest，按天保留，自动在 scratch
+库上做恢复演练。它不替代应用内的租户导出/恢复（`app.tenancy.backup`），后者是产品功能；
+本工具是运维工具，依赖宿主机上的 `pg_dump`/`pg_restore` 或数据库容器。
 
-## 必须一起备份的三样东西
+历史证据：2026-12-02/04 的 0011 数据级与 0011→0021 schema 级隔离演练记录仍见
+`docs/restore-report.md`（其中依赖真实 embedding/S3 的部分为 SKIP）。M2 起以本文件的
+自动演练报告作为持续证据。
 
-1. **PostgreSQL 数据库**：用户、角色、Agent 修订、会话/消息、知识库/分段、索引代际、数据源、API Key 元数据、调用记录。
-2. **文件卷**：`compose.yaml` 中的 `files` 卷（容器内 `/data/files`），包含原始上传文件与技能快照。使用 S3 时改为备份对应桶/前缀。
-3. **加密主密钥**：`LANGCHAT_ENCRYPTION_MASTER_KEY`（以及 `LANGCHAT_ENCRYPTION_KEY_VERSION`）。它加密供应商凭据、Agent API Key 原文并派生文件签名密钥。**丢失主密钥等于丢失所有已保存凭据**；泄露主密钥等于泄露全部凭据。
+## 1. 设计要点
 
-只恢复数据库或只恢复文件卷会造成引用悬空：消息附件/知识文档存在但文件 404，或文件存在但无记录。
+- **一条命令**：`deploy/backup.py` 封装 PostgreSQL、文件卷、S3 三类来源。
+- **静态加密**：每份 payload 在写盘前加密；manifest 只含元数据。默认 AES-256-GCM 流式
+  加密（`cryptography`，已有依赖）；安装了 `age` 且配置了 recipient 时自动改用 `age`。
+  没有可用加密器时工具拒绝运行，**任何情况下不落明文**。
+- **revision 取自代码**：manifest 的 `alembicRevision` 在运行时从 Alembic script
+  directory 读取 head，不再硬编码。
+- **原子发布**：备份先写入隐藏的 `.tmp` 目录，manifest 写完后整体 rename；崩溃不会留下
+  看起来有效的半份备份。
+- **只读导出**：数据库用 `pg_dump -Fc`；文件卷以 `:ro` 挂载进一次性容器；不写任何
+  Docker volume（`pgdata`、`redisdata`、`files` 均不修改）。
 
-## 备份
+产物布局（`LANGCHAT_BACKUP_ROOT`，默认 `backend/data/backups`）：
 
-### 1. 数据库（逻辑备份）
-
-```bash
-# 在项目根目录；输出到宿主机当前目录
-docker compose exec -T postgres \
-  pg_dump -U langchat -d langchat --format=custom --no-owner \
-  > "langchat-db-$(date +%Y%m%d-%H%M%S).dump"
+```text
+<root>/20261208T031500Z-ab12cd/
+    manifest.json                # 元数据：revision、时间、大小、SHA256、加密方式
+    database.dump.enc           # pg_dump --format=custom 的密文
+    files.tar.gz.enc            # 文件卷 tar.gz 的密文（host/docker 来源时）
+    s3-inventory.ndjson.enc     # 仅 S3：对象键与大小清单
+    s3-objects.tar.gz.enc       # 仅 S3：对象字节归档
 ```
 
-`--no-owner` 便于恢复到不同角色名；如部署使用独立数据库账号，恢复时再授权。
+本工具不备份以下内容（见 §8）：WAL/PITR、Redis 卷、`pgdata` 原始卷。
 
-### 2. 文件卷
+## 2. 配置
 
-```bash
-docker run --rm \
-  -v langchat_files:/data:ro \
-  -v "$PWD":/backup \
-  alpine:3.20 \
-  tar -czf "/backup/langchat-files-$(date +%Y%m%d-%H%M%S).tar.gz" -C /data .
-```
+所有配置只通过环境变量或 `.env` 提供，**变量名**如下；真实值不要提交、不要打印：
 
-卷名以 `docker volume ls` 为准（Compose 项目名默认为 `langchat`）。使用 S3 时用桶的版本控制/生命周期或 `mc mirror` 备份，并确认对象键前缀 `LANGCHAT_S3_PREFIX`。
+| 变量 | 作用 |
+| --- | --- |
+| `LANGCHAT_BACKUP_ENCRYPTION_KEY` | **必需**（使用 AES 时）。64 位十六进制或 base64 编码的 32 字节密钥。只从环境读取。 |
+| `LANGCHAT_BACKUP_ENCRYPTOR` | `auto`（默认）/ `aes-256-gcm` / `age`。 |
+| `LANGCHAT_BACKUP_AGE_RECIPIENT` | 使用 age 时的 public recipient。 |
+| `LANGCHAT_BACKUP_AGE_IDENTITY` | 恢复/校验 age 备份时的私钥文件路径。 |
+| `LANGCHAT_BACKUP_ROOT` | 备份根目录，默认 `data/backups`。 |
+| `LANGCHAT_BACKUP_PG_CONTAINER` | 在数据库容器内执行 `pg_dump`/`pg_restore`，例如 `langchat-postgres-1`。Compose 未发布 5432 时必须设置。 |
+| `LANGCHAT_BACKUP_FILES_SOURCE` | `auto` / `none` / `host:<路径>` / `docker:<卷名>`。 |
+| `LANGCHAT_BACKUP_FILES_VOLUME` | 文件卷名；默认 `${COMPOSE_PROJECT_NAME:-langchat}_files`。 |
+| `LANGCHAT_BACKUP_SCRATCH_PREFIX` | 恢复演练 scratch 库名前缀。 |
+| `LANGCHAT_BACKUP_ALERT_COMMAND` | 演练失败时执行的 argv（非 shell）；报告路径追加为最后一个参数。 |
+| `LANGCHAT_RETENTION_BACKUP_DAYS` | 保留天数，默认 30。 |
 
-### 3. 主密钥与配置
-
-- 从部署平台的 secret 存储导出 `LANGCHAT_ENCRYPTION_MASTER_KEY`，存入与数据库/文件**分离**的加密备份位置。
-- 备份 `.env` 中的非密钥配置（数据库地址、端口、可选服务开关）；不要明文提交到仓库。
-- 记录当前镜像/代码版本：`git rev-parse HEAD` 与 `docker compose images`。
-
-### 4. 备份完整性
-
-```bash
-pg_restore --list langchat-db-*.dump | head        # 能列出目录即结构可读
-tar -tzf langchat-files-*.tar.gz | head            # 能列出文件
-```
-
-至少保留一份异地副本；定期做恢复演练而不是只做备份。
-
-### 5. 迁移演练（自动化，覆盖到 0033）
-
-在真实 PostgreSQL + pgvector 上验证 `0032 → 0033` 升级、回滚、再升级的完整回环，并断言
-各租户数据不丢失、所有租户表都有 RLS 策略、迁移不引入新的 autogenerate 漂移：
+生成备份加密密钥（只生成一次；写入权限 `0600` 的 secret 文件，**不要在终端回显**）：
 
 ```bash
-uv run --project backend python -m app.tenancy.drill \
-  --database-url 'postgresql+psycopg://langchat:langchat@127.0.0.1:55432/langchat_drill_manual' \
-  --scale small
+umask 077
+uv run --project backend python -c "import secrets; print(secrets.token_hex(32))" \
+  > /secure/langchat-backup.key
 ```
 
-测试容器可用 `docker compose -f deploy/test-postgres.compose.yaml up -d` 启动。脚本拒绝
-目标等于应用配置库、拒绝复用已存在数据库、默认演练结束即删除 scratch 库。结果与限制
-见 `docs/restore-report.md` 第 7 节。
+**丢失该密钥 = 所有备份不可读**；它不能从 `LANGCHAT_ENCRYPTION_MASTER_KEY` 推导。
+`LANGCHAT_ENCRYPTION_MASTER_KEY` 仍需单独备份（它加密供应商凭据），两者用途不同。
+manifest 中的 `encryptionKeyVersion` 记录的是应用主密钥版本，便于恢复时核对。
 
-## 恢复（隔离环境）
+## 3. 备份
 
-> 绝不在生产业务卷上做破坏性演练。以下命令假设新建隔离 Compose 项目名 `langchat-restore` 与独立卷。
+从 `backend/` 目录运行，复用该目录的 `uv` 环境与 `.env`：
 
-1. **准备隔离目录与配置**：复制 `compose.yaml` 与 `.env`，修改 `COMPOSE_PROJECT_NAME`/卷名与端口，使用**同一主密钥**（恢复生产数据时）。
-2. **只启动数据库**：
+```bash
+cd backend
 
-   ```bash
-   docker compose -p langchat-restore up -d postgres
-   ```
+# 生成一份备份，成功后按保留策略清理过期备份
+LANGCHAT_BACKUP_ENCRYPTION_KEY=... \
+LANGCHAT_BACKUP_PG_CONTAINER=langchat-postgres-1 \
+uv run python ../deploy/backup.py backup
 
-3. **恢复数据库**：
+# 只备份、不清理；或只演练清理决策
+uv run python ../deploy/backup.py backup --no-prune
+uv run python ../deploy/backup.py backup --prune-dry-run
 
-   ```bash
-   docker compose -p langchat-restore exec -T postgres \
-     createdb -U langchat langchat_restore
-   docker compose -p langchat-restore exec -T postgres \
-     pg_restore -U langchat -d langchat_restore --no-owner --clean --if-exists \
-     < langchat-db-YYYYMMDD-HHMMSS.dump
-   ```
+# 显式指定来源
+uv run python ../deploy/backup.py backup --files-source docker:langchat_files
+uv run python ../deploy/backup.py backup --files-source none
+```
 
-   若 `LANGCHAT_DATABASE_URL` 指向 `langchat` 库，可先恢复为临时库再改名，或直接恢复到空库。
+输出是一个 JSON 摘要（stdout），包含 `backup` 目录名、`alembicRevision`、
+`databaseRevision`、每个产物的 `storedBytes`/`plaintextBytes`/`sha256`、`skipped` 项与
+保留结果。**摘要不含密文内容与任何密钥**。失败时退出码非 0，便于 cron/systemd 告警。
 
-4. **恢复文件卷**：
+来源选择规则：
 
-   ```bash
-   docker volume create langchat-restore_files
-   docker run --rm \
-     -v langchat-restore_files:/data \
-     -v "$PWD":/backup \
-     alpine:3.20 \
-     tar -xzf /backup/langchat-files-YYYYMMDD-HHMMSS.tar.gz -C /data
-   ```
+- `auto`：`LANGCHAT_FILE_STORAGE=S3` → S3；否则 `LANGCHAT_FILE_ROOT` 可读 → host tar；
+  否则若对应 Docker 卷存在 → 只读挂载 tar；都没有则记录 `skipped`（备份仍成功）。
+- 数据库：默认使用 host `pg_dump`；Compose 未发布端口时设置 `LANGCHAT_BACKUP_PG_CONTAINER`
+  （`docker compose ps -q postgres` 可确认容器名/ID）。
+- S3：用现有存储客户端分页列出对象，生成 NDJSON 清单并流式打包对象字节；未配置 S3 时
+  在 manifest 的 `skipped` 中记录原因。
 
-5. **启动迁移与 API**（迁移应为 no-op 或向前兼容）：
+## 4. 校验
 
-   ```bash
-   docker compose -p langchat-restore up -d migrate init api nginx
-   docker compose -p langchat-restore logs -f api
-   ```
+```bash
+uv run python ../deploy/backup.py verify            # 默认最新一份
+uv run python ../deploy/backup.py verify --backup-dir data/backups/20261208T031500Z-ab12cd
+```
 
-6. **验证清单**（逐项记录结果）：
-   - 使用原管理员账号登录；角色/菜单与恢复前一致。
-   - 打开一个既有会话，历史消息可读。
-   - 打开一个知识库文档，预览/下载成功（证明文件卷与数据库记录一致）。
-   - 触发一次知识检索，命中引用且无越权。
-   - 使用既有模型配置发起一次聊天；若配置了真实模型则验证凭据可解密（证明主密钥正确），无凭据时至少验证“解密失败会显式报错”而非静默 401。
-   - 使用既有 Agent API Key 调用 `/v1/chat/completions`（无真实模型时验证鉴权与路由，不伪造模型成功）。
-   - 检查 `GET /health/ready` 为就绪。
+逐个产物比对密文大小/SHA256，解密后比对明文大小/SHA256，并核对 manifest 的
+`alembicRevision` 等于**当前代码**的 Alembic head。任何一项不一致即 FAIL（退出码 1）。
+校验只在内存中解密，不落明文文件。
 
-7. **切换**（仅在演练通过后）：停止生产写入 → 做最终增量备份 → 按上述步骤恢复到生产卷 → 启动并重复验证。
+## 5. 保留
 
-## 恢复后的注意
+```bash
+uv run python ../deploy/backup.py prune --dry-run    # 只报告
+uv run python ../deploy/backup.py prune              # 删除过期备份
+```
 
-- **主密钥不一致**会导致凭据解密失败（`AUTH_*`/凭据错误），不要通过重新生成主密钥“修复”，应找回原密钥。
-- 恢复旧数据库后，若代码已升级，先运行 `alembic upgrade head`；不要跳过迁移。
-- 文件卷恢复后检查属主/权限；容器内以 uid 10001 运行，必要时 `chown -R 10001:10001`。
-- 恢复不会自动重放中断的索引任务；等待租约过期后的 reconciler 重试，或重新触发索引。
-- 清理隔离环境：`docker compose -p langchat-restore down -v`（确认卷名后再执行）。
+规则：只考虑根目录下**带本工具 manifest** 的目录；按 manifest 的 `createdAt` 计算是否超过
+`LANGCHAT_RETENTION_BACKUP_DAYS`；`--dry-run` 只列出 `would-remove`。非本工具的目录、符号
+链接、损坏的 manifest 一律跳过且不删除。`backup` 默认在成功后执行同样的清理，可用
+`--no-prune` 关闭。
 
-## 待完成
+建议在保留期之外再做**异地副本**：加密备份可以直接用 `rclone`/`rsync` 复制到对象存储或
+另一台主机（保持目录结构，包含 `manifest.json`）。**不要把备份密钥与备份放在一起。**
+定期从异地副本取回一份执行 `verify` 与 `drill`，验证副本不是“只写成功、读不回来”。
 
-- 在隔离卷上完整执行一次“备份 → 恢复 → 验证”并记录耗时、数据量、失败项到 `docs/restore-report.md`。
-- 验证使用 S3 时的文件恢复流程（桶镜像/版本回滚）。
-- 验证主密钥丢失场景的显式失败提示与运维手册。
+## 6. 自动恢复演练
+
+```bash
+uv run python ../deploy/backup.py drill              # 恢复最新备份并跑 smoke
+uv run python ../deploy/backup.py drill --keep       # 保留 scratch 库供人工检查
+uv run python ../deploy/backup.py drill --strict     # 跳过项视为失败
+```
+
+行为：
+
+1. 生成本地校验过的 scratch 库名（前缀 + UTC 时间 + 随机 token，仅 `[a-z0-9_]`），并与源库
+   及 `postgres`/`template0`/`template1` 比较；已存在则拒绝覆盖。
+2. `CREATE DATABASE` 后，**在内存中解密**数据库产物并流式送入 `pg_restore` stdin；不落明文
+   dump 文件。随后比对解密后的大小/SHA256 与 manifest。
+3. 检查恢复库的 `alembic_version` 等于 manifest 的代码 head，然后执行 smoke：
+   - `session-read`：会话 JOIN 用户/账户可读（空部署记为 PASS，schema 关联可用）；
+   - `file-download`：取一条有效文件记录，从 files/S3 tar 中流式读取对象并比对 size/SHA256；
+   - `credential-decrypt`：取一条凭据，用部署主密钥实际解密（空部署记为 PASS）。
+4. 默认在 `finally` 删除 scratch 库（`DROP DATABASE ... WITH (FORCE)`，失败时降级重试）；
+   `--keep` 保留。
+5. 报告写入 `<LANGCHAT_BACKUP_ROOT>/drill-reports/<UTC>-<pass|fail>.json`，同名 `.log` 摘要。
+   报告只含库名、revision、摘要、状态与耗时，**不含凭据/密文/连接串**。失败时若配置了
+   `LANGCHAT_BACKUP_ALERT_COMMAND`，执行该 argv 并把报告路径作为末位参数。
+6. 只有状态 PASS 才退出 0；FAIL/异常退出 1。
+
+建议每周至少一次演练。RTO/RPO 的实测值以报告的 `elapsedSeconds` 为准。
+
+## 7. 调度
+
+**选择 cron/systemd，而不是 Celery beat。** 原因：备份需要 `pg_dump`/`pg_restore`（或
+docker CLI/套接字）；生产 worker 镜像基于 `python:3.12-slim`，不包含这些二进制，给 worker
+挂载 Docker 套接字又会扩大攻击面。Celery beat 适合应用任务，不适合宿主机运维工具。用
+systemd timer 还能复用 `EnvironmentFile`（root 可读的密钥文件）与 journal 退出码告警。
+
+systemd（推荐，密钥文件权限 `0600`，仅 root/运维用户可读）：
+
+> 若使用 `LANGCHAT_BACKUP_PG_CONTAINER`/Docker 卷来源，运行用户必须能访问 Docker 套接字
+> （例如加入 `docker` 组）；若使用宿主机 `pg_dump`，则保证该用户 PATH 中有 PostgreSQL 客户端。
+
+```ini
+# /etc/systemd/system/langchat-backup.service
+[Unit]
+Description=LangChat encrypted deployment backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=langchat
+WorkingDirectory=/srv/langchat/backend
+EnvironmentFile=/etc/langchat/backup.env
+ExecStart=/usr/bin/uv run python ../deploy/backup.py backup
+ExecStartPost=/usr/bin/uv run python ../deploy/backup.py drill
+```
+
+`/etc/systemd/system/langchat-backup.timer`：
+
+```ini
+[Unit]
+Description=Nightly LangChat backup + restore drill
+
+[Timer]
+OnCalendar=*-*-* 02:17:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target
+```
+
+执行 `systemctl daemon-reload && systemctl enable --now langchat-backup.timer`。备份失败时
+`ExecStartPost` 不会运行、systemd 记录非零退出码；演练失败则整个 unit 失败。
+
+cron 等价写法（把密钥放在权限受限的 env 文件并由 shell 读取）：
+
+```cron
+17 2 * * * cd /srv/langchat/backend && set -a && . /etc/langchat/backup.env && set +a && /usr/bin/uv run python ../deploy/backup.py backup >> /var/log/langchat-backup.log 2>&1
+```
+
+无论哪种方式：备份与演练应串行（演练读取最新备份）；保留策略随 `backup` 自动执行；异地
+复制作为单独的定时任务，且在本地备份成功之后运行。
+
+## 8. 当前 RPO / RTO 与明确未覆盖项
+
+- **RPO**：按每日一次调度，最坏约 24 小时；手动 `backup` 可以缩短间隔，但没有持续归档。
+- **RTO**：取决于数据库与文件体量、解密与 `pg_restore` 速度以及 scratch 资源；当前**没有
+  生产规模实测值**，以演练报告的 `elapsedSeconds` 为唯一可信数据。演练不替代真实切换
+  演练，切换窗口还应计入 DNS/入口与缓存切换。
+- **未覆盖：PITR / WAL 归档**。本工具只有逻辑快照，不能恢复到两次备份之间的任意时间点；
+  需要分钟级 RPO 时应另配 WAL 归档与基础备份。
+- **未覆盖：Redis 卷**。Celery 队列/结果与 beat 状态不备份；恢复后未完成任务丢失，需要
+  由 reconciler/重试机制补做。Redis 不被视作业务事实来源。
+- **未覆盖：`pgdata` 原始卷**。不对运行中的 PostgreSQL 数据目录做文件级热拷贝（不一致且
+  危险）；恢复只使用逻辑 dump。
+- 未覆盖：S3 服务端版本历史/生命周期；工具只导出运行时可见对象，桶策略由云侧管理。
+- 未覆盖：主密钥托管本身；`LANGCHAT_ENCRYPTION_MASTER_KEY` 与备份密钥必须由外部 secret
+  存储单独保管并演练找回。
+
+## 9. 回滚
+
+“回滚”指**恢复到上一份已知良好备份**，不是依赖 `alembic downgrade`：
+
+1. 停止写入（停 API/worker，或切维护页），避免恢复期间产生新数据。
+2. 选一份通过 `verify` 的备份；确认其 `alembicRevision` 与将要运行的代码版本兼容。若代码
+   已前进，先恢复数据，再在该库上执行 `alembic upgrade head`（迁移应向前兼容）；不要跳过
+   迁移。
+3. 在隔离环境先演练：用 `drill` 或按旧版手工流程恢复到 scratch/隔离 Compose，跑 smoke，
+   记录结果。
+4. 生产恢复：`pg_restore`（或新建库后切换 `LANGCHAT_DATABASE_URL`）、恢复文件卷、保持
+   原 `LANGCHAT_ENCRYPTION_MASTER_KEY` 不变；重启并重复 §6 的 smoke 清单。
+5. 若新版本已写入不可回退的数据，优先**前滚修复**；只有在确认可接受数据丢失时才回退到
+   旧备份。回退后重新启用调度，并立即做一次 `backup` + `drill` 建立新的基线。
+
+更细的隔离恢复步骤（独立 Compose 项目、独立卷、逐项验证）仍可参考本文件旧版的
+“恢复（隔离环境）”流程；生产切换前必须完成一次完整演练并保留报告。
+
+## 10. 变更与轮换注意
+
+- 轮换备份密钥后，旧备份仍需旧密钥才能读取；在旧备份全部过期前保留旧密钥（离线保管）。
+- 修改 `LANGCHAT_BACKUP_ROOT` 不会迁移旧备份；先手工移动并保留 manifest。
+- manifest 的 `alembicRevision` 每次运行都会与当时代码 head 对齐；若备份后代码升级，
+  `verify` 会报告 manifest 与当前 head 不一致——这表示“该备份对应旧代码”，不表示损坏，
+  恢复时应按 §9 先恢复数据再升级。

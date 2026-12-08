@@ -48,7 +48,7 @@ from app.tenancy.entities import (
     TenantDeletionStep,
     TenantLifecycleEvent,
 )
-from app.tenancy.export import export_stream
+from app.tenancy.export import ALEMBIC_REVISION, export_stream
 from app.tenancy.purge import (
     KEEP_TABLES,
     PURGE_JOB_KIND,
@@ -633,7 +633,7 @@ async def test_organization_export_is_scoped_redacted_and_stable(lifecycle_app):
     assert documents[0]['type'] == 'manifest'
     assert documents[0]['organizationId'] == organization_id
     assert documents[0]['schemaVersion'] == 1
-    assert documents[0]['alembicRevision'] == '0033_tenant_lifecycle'
+    assert documents[0]['alembicRevision'] == ALEMBIC_REVISION
     assert documents[0]['redactedColumns']
 
     rows = [document for document in documents[1:] if document['type'] == 'table']

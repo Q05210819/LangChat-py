@@ -261,3 +261,44 @@ def test_storage_factory_keeps_local_default_and_requires_complete_s3_config():
     ))
     assert isinstance(remote, S3Storage)
     assert remote.platform == 'S3'
+
+
+def test_list_keys_follows_continuation_tokens_and_strips_the_prefix():
+    token = 'tok en/+='
+    page_one = (
+        '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+        '<IsTruncated>true</IsTruncated>'
+        f'<NextContinuationToken>{token}</NextContinuationToken>'
+        '<Contents><Key>media/a.png</Key><Size>3</Size></Contents>'
+        '<Contents><Key>media/dir/</Key><Size>0</Size></Contents>'
+        '</ListBucketResult>'
+    ).encode()
+    page_two = (
+        '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+        '<IsTruncated>false</IsTruncated>'
+        '<Contents><Key>media/sub/b.bin</Key><Size>7</Size></Contents>'
+        '</ListBucketResult>'
+    ).encode()
+    seen: list[httpx.QueryParams] = []
+
+    def handler(incoming: httpx.Request) -> httpx.Response:
+        seen.append(incoming.url.params)
+        if incoming.url.params.get('continuation-token'):
+            return httpx.Response(200, content=page_two)
+        return httpx.Response(200, content=page_one)
+
+    target = storage(sync_handler=handler, prefix='media')
+
+    assert list(target.list_keys()) == [('a.png', 3), ('sub/b.bin', 7)]
+    assert len(seen) == 2
+    assert seen[0]['list-type'] == '2'
+    assert seen[0]['max-keys'] == '1000'
+    assert seen[0]['prefix'] == 'media/'
+    assert 'continuation-token' not in seen[0]
+    assert seen[1]['continuation-token'] == token
+    assert seen[1]['prefix'] == 'media/'
+
+
+def test_list_keys_rejects_an_out_of_range_page_size():
+    with pytest.raises(ValueError):
+        list(storage().list_keys(page_size=0))

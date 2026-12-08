@@ -278,6 +278,21 @@ class Settings(BaseSettings):
     tenant_backup_chunk_rows: int = Field(default=1000, gt=0, le=1_000_000)
     tenant_backup_max_seconds: int = Field(default=3600, gt=0, le=86400)
 
+    # M2 deployment backup/restore drill. Only names, never values, are documented; the
+    # encryption key is read exclusively from LANGCHAT_BACKUP_ENCRYPTION_KEY.
+    backup_root: Path = Path('data/backups')
+    backup_encryption_key: SecretStr | None = None
+    backup_encryptor: Literal['auto', 'aes-256-gcm', 'age'] = 'auto'
+    backup_age_recipient: str = ''
+    backup_age_identity: str = ''
+    backup_pg_container: str = ''
+    backup_files_volume: str = ''
+    backup_files_source: str = 'auto'
+    backup_scratch_prefix: str = Field(
+        default='langchat_restore_drill_', min_length=1, max_length=40,
+    )
+    backup_alert_command: str = ''
+
     @property
     def skill_root(self) -> Path:
         """Directory holding immutable skill version snapshots."""
