@@ -235,6 +235,87 @@ async def _provision_account_organization(
     )
 
 
+async def create_organization_for_account(
+    db: AsyncSession,
+    settings: Settings,
+    *,
+    account_id: str,
+    name: str,
+    slug: str,
+) -> Organization:
+    """Create an additional organization owned by an existing global account.
+
+    The account already belongs to at least one organization, so this is a cross-tenant
+    bootstrap: it runs under an explicit ``tenant_bypass`` and the only account it ever
+    touches is the authenticated ``account_id`` chosen by the caller. The creator is
+    recorded as the organization's ``owner_account_id`` and holds its per-organization
+    ``ADMIN`` role, so the new tenant is immediately listed by
+    :func:`app.auth.service.list_organizations`.
+    """
+    with tenant_bypass(
+        'tenancy.provisioning: create a new organization owned by an existing account',
+    ):
+        return await _create_organization_for_account(
+            db, settings, account_id=account_id, name=name, slug=slug,
+        )
+
+
+async def _create_organization_for_account(
+    db: AsyncSession,
+    settings: Settings,
+    *,
+    account_id: str,
+    name: str,
+    slug: str,
+) -> Organization:
+    account = await db.get(Account, account_id)
+    if account is None:
+        raise PlatformError('COMMON_404', '账户不存在', 404)
+
+    slug = slug.strip().lower()
+    if not await check_slug_available(db, slug):
+        raise PlatformError('SIGNUP_SLUG_TAKEN', '该组织标识已被占用，请更换', 409)
+
+    try:
+        organization = Organization(
+            id=uuid4().hex, name=name.strip(), slug=slug,
+            owner_account_id=account.id,
+        )
+        db.add(organization)
+        await db.flush()
+
+        # A fresh organization cannot collide on (organization_id, username), so the
+        # account's own email is a stable, recognizable handle for the owner's user row.
+        user = User(
+            organization_id=organization.id, username=(account.email or account.id)[:100],
+            email=account.email, status=1, account_id=account.id,
+            real_name=name.strip(), creator=account.id, updater=account.id,
+        )
+        db.add(user)
+        await db.flush()
+
+        db.add(UserOrganization(
+            account_id=account.id, organization_id=organization.id, user_id=user.id,
+            status='ACTIVE', is_default=False, invited_by=None,
+        ))
+
+        role_ids = await seed_organization_auth(db, organization.id)
+        db.add(UserRole(
+            organization_id=organization.id, user_id=user.id,
+            role_id=role_ids['ADMIN'],
+        ))
+
+        await _attach_default_subscription(db, settings, organization)
+        await db.flush()
+    except IntegrityError as exc:
+        # A concurrent request won the slug race; make it a clean business error.
+        raise PlatformError(
+            'SIGNUP_409_CONFLICT', '组织标识已被占用，请更换后重试', 409,
+        ) from exc
+
+    return organization
+
+
 async def _attach_default_subscription(
     db: AsyncSession, settings: Settings, organization: Organization,
 ) -> None:

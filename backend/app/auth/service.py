@@ -230,19 +230,25 @@ async def list_organizations(
 ) -> list[dict]:
     """Every organization an account may switch to.
 
-    Only global tables are read (``organizations`` and ``user_organizations``), so this
-    needs no tenant context: the account id always comes from the authenticated session.
+    The membership table is tenant-scoped, so without a bypass the ORM filter would
+    restrict the result to the session's *current* organization. This deliberately spans
+    tenants under an explicit bypass, but stays safe because the only membership rows it
+    reads are the authenticated account's own (``account_id`` is always taken from the
+    session, never from caller input).
     """
-    rows = (await db.execute(
-        select(Organization, UserOrganization)
-        .join(UserOrganization, UserOrganization.organization_id == Organization.id)
-        .where(
-            UserOrganization.account_id == account_id,
-            UserOrganization.status == 'ACTIVE',
-            Organization.status == 'ACTIVE',
-        )
-        .order_by(UserOrganization.is_default.desc(), Organization.name)
-    )).all()
+    with tenant_bypass(
+        'auth.list_organizations: list every ACTIVE membership of the authenticated account',
+    ):
+        rows = (await db.execute(
+            select(Organization, UserOrganization)
+            .join(UserOrganization, UserOrganization.organization_id == Organization.id)
+            .where(
+                UserOrganization.account_id == account_id,
+                UserOrganization.status == 'ACTIVE',
+                Organization.status == 'ACTIVE',
+            )
+            .order_by(UserOrganization.is_default.desc(), Organization.name)
+        )).all()
     return [
         {
             'id': organization.id,

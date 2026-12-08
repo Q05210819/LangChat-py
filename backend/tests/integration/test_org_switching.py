@@ -11,8 +11,18 @@ from uuid import uuid4
 import httpx
 import pytest
 from pydantic import SecretStr
+from sqlalchemy import select
 
-from app.auth.entities import Account, Organization, User, UserOrganization
+import app.tenancy.filter as tenancy_filter
+from app.auth import service
+from app.auth.entities import (
+    Account,
+    Organization,
+    Role,
+    User,
+    UserOrganization,
+    UserRole,
+)
 from app.auth.seed import BOOTSTRAP_ADMIN_USER_ID, seed
 from app.db import Base
 from app.main import create_app
@@ -141,3 +151,135 @@ async def test_switch_rejects_an_organization_the_account_does_not_belong_to(org
     )
     assert response.status_code == 403, response.text
     assert response.json()['code'] == 'AUTH_ORG_NOT_MEMBER'
+
+
+async def test_list_returns_every_membership_under_tenant_enforcement(org_app, monkeypatch):
+    """Regression: the ORM tenant filter used to cut the list down to the current org."""
+    client, database, password = org_app
+    headers, data = await login(client, password)
+    account_id = await admin_account_id(database)
+    second_org_id = await add_second_organization(database, account_id)
+
+    # Enforcement is off for the fixture's bootstrap writes; turn it on for the read under
+    # test so the membership table is actually tenant-filtered without the bypass.
+    monkeypatch.setattr(tenancy_filter, 'TENANCY_ENFORCE', True)
+
+    response = await client.get('/api/v1/auth/organizations', headers=headers)
+    assert response.status_code == 200, response.text
+    organizations = response.json()['data']
+    assert len(organizations) == 2
+    assert {organization['id'] for organization in organizations} == {
+        data['tenantId'], second_org_id,
+    }
+    current = [o for o in organizations if o['isCurrent']]
+    assert len(current) == 1 and current[0]['id'] == data['tenantId']
+
+
+async def test_list_returns_empty_for_an_account_without_memberships(org_app, monkeypatch):
+    """The bypass must still be bounded by the authenticated account id."""
+    _client, database, _password = org_app
+    async with database.sessions.begin() as db:
+        account = Account(email='no-memberships@example.com', password_hash='x')
+        db.add(account)
+        await db.flush()
+        account_id = account.id
+
+    monkeypatch.setattr(tenancy_filter, 'TENANCY_ENFORCE', True)
+    async with database.sessions() as db:
+        listed = await service.list_organizations(db, account_id, 'org_default')
+    assert listed == []
+
+
+async def test_list_still_returns_every_membership_after_switching(org_app, monkeypatch):
+    client, database, password = org_app
+    headers, _data = await login(client, password)
+    account_id = await admin_account_id(database)
+    second_org_id = await add_second_organization(database, account_id)
+    switched = await client.post(
+        '/api/v1/auth/switch-organization', headers=headers,
+        json={'organizationSlug': 'acme'},
+    )
+    assert switched.status_code == 200, switched.text
+
+    monkeypatch.setattr(tenancy_filter, 'TENANCY_ENFORCE', True)
+    response = await client.get('/api/v1/auth/organizations', headers=headers)
+    assert response.status_code == 200, response.text
+    organizations = response.json()['data']
+    assert len(organizations) == 2
+    current = [o for o in organizations if o['isCurrent']]
+    assert len(current) == 1 and current[0]['id'] == second_org_id
+
+
+async def test_create_organization_returns_owner_and_is_listed(org_app):
+    client, database, password = org_app
+    headers, _data = await login(client, password)
+    account_id = await admin_account_id(database)
+
+    response = await client.post(
+        '/api/v1/organizations', headers=headers,
+        json={'name': '  New Co  ', 'slug': 'new-co'},
+    )
+    assert response.status_code == 200, response.text
+    created = response.json()['data']
+    assert created['name'] == 'New Co'
+    assert created['slug'] == 'new-co'
+    assert created['isCurrent'] is False
+    assert created['isDefault'] is False
+
+    async with database.sessions() as db:
+        organization = await db.get(Organization, created['id'])
+        assert organization.owner_account_id == account_id
+        owner = await db.scalar(select(User).where(
+            User.organization_id == created['id'], User.account_id == account_id,
+        ))
+        assert owner is not None
+        membership = await db.scalar(select(UserOrganization).where(
+            UserOrganization.organization_id == created['id'],
+            UserOrganization.account_id == account_id,
+        ))
+        assert membership.status == 'ACTIVE'
+        role_code = await db.scalar(
+            select(Role.code)
+            .join(UserRole, UserRole.role_id == Role.id)
+            .where(UserRole.organization_id == created['id'], UserRole.user_id == owner.id),
+        )
+    assert role_code == 'ADMIN'
+
+    listed = await client.get('/api/v1/auth/organizations', headers=headers)
+    assert listed.status_code == 200, listed.text
+    assert created['id'] in {o['id'] for o in listed.json()['data']}
+
+
+async def test_create_organization_rejects_taken_slug(org_app):
+    client, _database, password = org_app
+    headers, _data = await login(client, password)
+    first = await client.post(
+        '/api/v1/organizations', headers=headers, json={'name': 'Taken', 'slug': 'taken-co'},
+    )
+    assert first.status_code == 200, first.text
+
+    response = await client.post(
+        '/api/v1/organizations', headers=headers, json={'name': 'Taken too', 'slug': 'taken-co'},
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()['code'] == 'SIGNUP_SLUG_TAKEN'
+
+
+async def test_create_organization_requires_authentication(org_app):
+    client, _database, _password = org_app
+    response = await client.post(
+        '/api/v1/organizations', json={'name': 'Anonymous', 'slug': 'anon-co'},
+    )
+    assert response.status_code == 401, response.text
+    assert response.json()['code'] == 'AUTH_401'
+
+
+async def test_create_organization_rejects_uppercase_slug_like_signup(org_app):
+    client, _database, password = org_app
+    headers, _data = await login(client, password)
+    response = await client.post(
+        '/api/v1/organizations', headers=headers,
+        json={'name': 'Upper', 'slug': 'Upper-Co'},
+    )
+    assert response.status_code == 400, response.text
+    assert response.json()['code'] == 'COMMON_400'

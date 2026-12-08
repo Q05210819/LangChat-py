@@ -1,13 +1,16 @@
 """Manifest contract: layout, staging/publish, digests, validation, safe deletion."""
 
+import argparse
 import hashlib
 import json
 import os
 import time
+from pathlib import Path
 
 import pytest
 
-from app.backup.crypto import EncryptionResult
+from app.backup import cli
+from app.backup.crypto import ENCRYPTOR_AES, EncryptionResult, EncryptorSpec
 from app.backup.manifest import (
     KIND,
     BackupManifestError,
@@ -24,6 +27,8 @@ from app.backup.manifest import (
     utc_iso,
     write_manifest,
 )
+from app.backup.sources import FilePlan
+from app.settings import Settings
 
 RESULT = EncryptionResult(
     encryptor='aes-256-gcm', suffix='.enc', stored_bytes=10, stored_sha256='a' * 64,
@@ -39,7 +44,7 @@ def _manifest(created_at: int = 1_700_000_000_000) -> dict:
         encryptor='aes-256-gcm',
         database='langchat',
         database_host='127.0.0.1',
-        encryption_key_version='v1',
+        encryption_active_version='v1',
         retention_days=30,
         artifacts=[artifact_entry('database.dump.enc', 'database', RESULT)],
         skipped=[{'kind': 's3', 'reason': 'not configured'}],
@@ -179,3 +184,77 @@ def test_manifest_contains_no_secret_fields():
     assert 'backup_encryption_key' not in text
     assert manifest['artifacts'][0]['encrypted'] is True
     assert isinstance(manifest['source']['database'], str)
+
+
+def test_run_backup_records_the_active_encryption_version(tmp_path, monkeypatch):
+    """Regression: the manifest used to record the legacy ``encryption_key_version``."""
+    settings = Settings(
+        _env_file=None,
+        database_url='sqlite+aiosqlite:///unused.db',
+        backup_root=str(tmp_path / 'root'),
+        encryption_keys='v1:legacy-key,v2:active-key',
+        encryption_key_version='v1',
+        encryption_active_version='v2',
+    )
+    assert settings.encryption_key_version == 'v1'
+    assert settings.active_encryption_version == 'v2'
+
+    args = argparse.Namespace(
+        out_dir='', database_url='', pg_container=None, files_source='none',
+        retention_days=30, encryptor='', no_prune=True, prune_dry_run=False,
+    )
+    spec = EncryptorSpec(ENCRYPTOR_AES, key=b'k' * 32)
+
+    def fake_encrypt(chunks, path, _spec):
+        payload = b''.join(chunks)
+        path.write_bytes(payload)
+        digest = hashlib.sha256(payload).hexdigest()
+        return EncryptionResult(
+            encryptor=ENCRYPTOR_AES, suffix='.enc', stored_bytes=len(payload),
+            stored_sha256=digest, plaintext_bytes=len(payload), plaintext_sha256=digest,
+        )
+
+    monkeypatch.setattr(cli, '_encryptor_for_backup', lambda _args, _settings: spec)
+    monkeypatch.setattr(cli, 'database_revision', lambda url, container=None: ('0035_test', ''))
+    monkeypatch.setattr(cli, 'pg_dump_chunks', lambda url, container=None: iter([b'row']))
+    monkeypatch.setattr(cli, 'encrypt_stream', fake_encrypt)
+    monkeypatch.setattr(
+        cli, 'resolve_files_plan', lambda _settings, _requested: FilePlan('none', reason='none'),
+    )
+    monkeypatch.setattr(cli, 's3_configured', lambda _settings: False)
+
+    summary = cli.run_backup(args, settings)
+    assert summary['status'] == 'PASS', summary
+    manifest = read_manifest(Path(summary['directory']))
+    assert manifest['settings']['encryptionKeyVersion'] == 'v2'
+    assert manifest['settings']['retentionDays'] == 30
+
+
+def test_legacy_v1_manifest_still_reads(tmp_path):
+    """Old manifests kept the legacy label; the read path must stay tolerant."""
+    directory = tmp_path / 'legacy'
+    directory.mkdir()
+    legacy = {
+        'schemaVersion': 1,
+        'kind': KIND,
+        'createdAt': 1_600_000_000_000,
+        'createdAtIso': '2020-09-13T12:26:40Z',
+        'alembicRevision': '0001_legacy_head',
+        'encryptor': 'aes-256-gcm',
+        'source': {'database': 'langchat', 'databaseHost': '127.0.0.1'},
+        'settings': {'encryptionKeyVersion': 'v1', 'retentionDays': 7},
+        'artifacts': [
+            {
+                'name': 'database.dump.enc', 'kind': 'database', 'encrypted': True,
+                'plaintextBytes': 1, 'plaintextSha256': 'a' * 64,
+                'storedBytes': 2, 'storedSha256': 'b' * 64,
+            },
+        ],
+        'skipped': [],
+    }
+    write_manifest(directory, legacy)
+
+    assert read_manifest(directory) == legacy
+    info = manifest_info(directory)
+    assert info.created_at == legacy['createdAt']
+    assert info.revision == '0001_legacy_head'

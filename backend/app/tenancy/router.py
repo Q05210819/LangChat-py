@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import json
 import secrets
+from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
+from pydantic import StringConstraints
 from sqlalchemy import func, select, update
 
 from app.api.errors import PlatformDTO, PlatformError, ok, request_id_context
@@ -32,8 +34,10 @@ from app.auth.entities import (
     now_ms,
 )
 from app.auth.router import DB, Current
+from app.auth.schemas import Slug
 from app.auth.service import token_hash
 from app.jobs.entities import Job
+from app.tenancy import provisioning
 from app.tenancy.account_erase import erase_account
 from app.tenancy.account_export import account_export_stream
 from app.tenancy.audit import record_lifecycle_event
@@ -87,6 +91,13 @@ class TransferOwnershipInput(PlatformDTO):
     target_account_id: str
     reason: str | None = None
     idempotency_key: str | None = None
+
+
+class CreateOrganizationInput(PlatformDTO):
+    # Same fields and slug rules as self-service signup (``SignupInput``); there is no
+    # auto-generated slug, matching the existing convention that the client chooses one.
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    slug: Slug
 
 
 def _key(request: Request, body: LifecycleInput | DeleteInput | None) -> str | None:
@@ -179,6 +190,33 @@ async def _fail_queued_jobs(db, organization_id: str) -> None:
         Job.organization_id == organization_id,
         Job.status == 'queued',
     ).values(status='failed', error=INACTIVE_ERROR))
+
+
+@router.post('/organizations')
+async def create_organization(
+    body: CreateOrganizationInput,
+    request: Request,
+    db: DB,
+    current: Current,
+):
+    """Create a new organization owned by the signed-in account.
+
+    There is no organization-count quota today (no plan metric limits how many
+    organizations an account may own); when one is added it must be enforced here rather
+    than bypassed. The creator becomes the organization owner and holds its ADMIN role.
+    """
+    account_id = _account_id(current)
+    organization = await provisioning.create_organization_for_account(
+        db, request.app.state.settings,
+        account_id=account_id, name=body.name, slug=body.slug,
+    )
+    return ok({
+        'id': organization.id,
+        'name': organization.name,
+        'slug': organization.slug,
+        'isCurrent': False,
+        'isDefault': False,
+    })
 
 
 @router.post('/organizations/{organization_id}/deactivate')

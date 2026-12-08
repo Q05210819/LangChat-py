@@ -102,7 +102,9 @@ without a `TenantContext` raises `TENANCY_CONTEXT_MISSING`. The only sanctioned 
 | `app/auth/service.py` | `login` | Resolve the global user handle + session before a tenant (organization) is chosen. |
 | `app/auth/service.py` | `authenticate` | Resolve a session token to a principal before the tenant is known; the context is set immediately afterwards by the caller. |
 | `app/auth/service.py` | `switch_organization` | Move the current session to another organization the account belongs to; the membership lookup deliberately crosses tenants. |
+| `app/auth/service.py` | `list_organizations` | List every ACTIVE membership of the authenticated account across tenants; the query is explicitly bounded by that account's `account_id`. |
 | `app/tenancy/provisioning.py` | `provision_account_organization` | Bootstrap a brand-new account + organization graph; the org row does not exist yet. |
+| `app/tenancy/provisioning.py` | `create_organization_for_account` | Add an organization to an existing account: the new tenant does not exist yet and the write is bounded by the authenticated `account_id`. |
 | `app/auth/seed.py` | `seed` | Bootstrap the default organization, roles, menus and admin user before any request/tenant exists. |
 | `app/auth/signup_router.py` | `accept_invitation` | Resolve an invitation token to its tenant before a context exists. |
 | `app/files/service.py` | `load_signed` | An HMAC-signed download capability authorises a cross-tenant read; the signature binds the file id + expiry. |
