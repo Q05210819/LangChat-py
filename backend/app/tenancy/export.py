@@ -19,12 +19,15 @@ from sqlalchemy import Table, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.entities import now_ms
+from app.backup.alembic import alembic_head
 from app.db import Base, Database
 from app.settings import Settings
 from app.tenancy.pii import redact_row, redacted_columns
 
 SCHEMA_VERSION = 1
-ALEMBIC_REVISION = '0033_tenant_lifecycle'
+# Read from the checked-in migration scripts at import time; the old hand-written
+# ``'0033'`` went stale and made every export/manifest claim the wrong revision.
+ALEMBIC_REVISION = alembic_head()
 EXPORT_MEDIA_TYPE = 'application/x-ndjson; charset=utf-8'
 
 # Only these columns leave the database for the credentials table. The ciphertext itself

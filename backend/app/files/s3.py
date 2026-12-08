@@ -16,8 +16,9 @@ import hmac
 import logging
 from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import UTC, datetime
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 from uuid import uuid4
+from xml.etree import ElementTree
 
 import httpx
 
@@ -41,9 +42,21 @@ def _canonical_query(query: str) -> str:
     pairs = []
     for part in query.split('&'):
         name, _, value = part.partition('=')
-        pairs.append((quote(name, safe='-_.~'), quote(value, safe='-_.~')))
+        # Values in the URL may already be percent-encoded (continuation tokens); the
+        # signature is over the encoded form once, not twice.
+        pairs.append((
+            quote(unquote(name), safe='-_.~'),
+            quote(unquote(value), safe='-_.~'),
+        ))
     pairs.sort()
     return '&'.join(f'{name}={value}' for name, value in pairs)
+
+
+def _query_string(pairs: list[tuple[str, str]]) -> str:
+    return '&'.join(
+        f'{quote(name, safe="-_.~")}={quote(value, safe="-_.~")}'
+        for name, value in pairs
+    )
 
 
 def sign_v4(
@@ -153,6 +166,15 @@ class S3Storage:
         parsed = urlsplit(self.endpoint)
         port = f':{parsed.port}' if parsed.port else ''
         return f'{parsed.scheme}://{self.bucket}.{parsed.hostname}{port}/{path}'
+
+    def _list_url(self, query: str) -> str:
+        if self.force_path_style:
+            base = f'{self.endpoint}/{self.bucket}'
+        else:
+            parsed = urlsplit(self.endpoint)
+            port = f':{parsed.port}' if parsed.port else ''
+            base = f'{parsed.scheme}://{self.bucket}.{parsed.hostname}{port}'
+        return f'{base}?{query}' if query else base
 
     # -- signing ---------------------------------------------------------------------
 
@@ -267,6 +289,73 @@ class S3Storage:
             return False
         self._raise_for_status(response)
         return True
+
+    def list_keys(self, *, page_size: int = 1000) -> Iterator[tuple[str, int]]:
+        """Yield ``(key_without_prefix, size)`` for every stored object.
+
+        Used only by the operator backup tool, so it stays a synchronous iterator like
+        :meth:`iter_chunks`. Pagination follows ``IsTruncated``/``NextContinuationToken``
+        and the returned keys are made relative to the configured S3 prefix; that is the
+        form :meth:`iter_chunks` expects back.
+        """
+        if not 1 <= page_size <= 1000:
+            raise ValueError('page_size must be between 1 and 1000')
+        server_prefix = f'{self.prefix}/' if self.prefix else ''
+        token = ''
+        while True:
+            params: list[tuple[str, str]] = [
+                ('list-type', '2'), ('max-keys', str(page_size)),
+            ]
+            if server_prefix:
+                params.append(('prefix', server_prefix))
+            if token:
+                params.append(('continuation-token', token))
+            url = self._list_url(_query_string(params))
+            headers = self._signed_headers('GET', url, EMPTY_SHA256)
+            try:
+                with self.sync_client_factory() as client:
+                    response = client.get(
+                        url, headers=headers, timeout=self.timeout_seconds,
+                    )
+            except httpx.HTTPError as exc:
+                self._raise_for_network(exc)
+                raise
+            self._raise_for_status(response)
+            try:
+                root = ElementTree.fromstring(response.content)
+            except ElementTree.ParseError as exc:
+                raise PlatformError(
+                    'FILE_STORAGE_ERROR', '对象存储返回了无效的清单', 502,
+                ) from exc
+            truncated = False
+            token = ''
+            for element in root.iter():
+                name = element.tag.rsplit('}', 1)[-1]
+                if name == 'IsTruncated':
+                    truncated = (element.text or '').strip().lower() == 'true'
+                elif name == 'NextContinuationToken':
+                    token = (element.text or '').strip()
+                elif name == 'Contents':
+                    key = ''
+                    size = 0
+                    for child in element:
+                        child_name = child.tag.rsplit('}', 1)[-1]
+                        if child_name == 'Key':
+                            key = child.text or ''
+                        elif child_name == 'Size':
+                            size = int(child.text or '0')
+                    if not key or key.endswith('/'):
+                        continue
+                    if server_prefix and key.startswith(server_prefix):
+                        key = key[len(server_prefix):]
+                    if key:
+                        yield key, size
+            if not truncated:
+                return
+            if not token:
+                raise PlatformError(
+                    'FILE_STORAGE_ERROR', '对象存储清单分页缺少 continuation token', 502,
+                )
 
     def delete(self, object_key: str) -> None:
         url = self._url(object_key)
