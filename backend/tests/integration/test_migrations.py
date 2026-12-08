@@ -41,7 +41,7 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0035_knowledge_hnsw_index'
+HEAD = '0036_content_check_keyver'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
@@ -186,6 +186,61 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
 
     alembic(tmp_path, url, 'upgrade', 'head')
     assert schema(database) == migrated
+
+
+def test_0036_backfills_payload_key_version_for_pending_payloads_only(tmp_path):
+    database = tmp_path / 'content_key_version.db'
+    url = sqlite_url(database).render_as_string()
+
+    alembic(tmp_path, url, 'upgrade', '0035_knowledge_hnsw_index')
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO organizations (id, name) VALUES ('org-1', 'Org')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO aigc_content_check (id, organization_id, direction, category, "
+                "provider, action, status, content_hash, payload_ciphertext, create_time) "
+                "VALUES ('cc-pending', 'org-1', 'INPUT', 'pii', 'local', 'FLAG', "
+                "'PENDING_REVIEW', 'hash', 'ciphertext', 0), "
+                "('cc-decided', 'org-1', 'INPUT', 'pii', 'local', 'FLAG', 'APPROVED', "
+                "'hash', NULL, 0)"
+            )
+    finally:
+        engine.dispose()
+
+    alembic(tmp_path, url, 'upgrade', 'head')
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.connect() as connection:
+            versions = dict(tuple(row) for row in connection.exec_driver_sql(
+                'SELECT id, payload_key_version FROM aigc_content_check ORDER BY id'
+            ))
+    finally:
+        engine.dispose()
+    # Only a still-encrypted payload needs a version; a decided row has no ciphertext.
+    assert versions == {'cc-decided': None, 'cc-pending': 'v1'}
+
+    # Downgrade drops the column; re-upgrade backfills the surviving payload again.
+    alembic(tmp_path, url, 'downgrade', '0035_knowledge_hnsw_index')
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        columns = {c['name'] for c in inspect(engine).get_columns('aigc_content_check')}
+    finally:
+        engine.dispose()
+    assert 'payload_key_version' not in columns
+
+    alembic(tmp_path, url, 'upgrade', 'head')
+    engine = create_engine(sqlite_url(database, 'sqlite'))
+    try:
+        with engine.connect() as connection:
+            pending = connection.exec_driver_sql(
+                "SELECT payload_key_version FROM aigc_content_check WHERE id = 'cc-pending'"
+            ).scalar()
+    finally:
+        engine.dispose()
+    assert pending == 'v1'
 
 
 def test_0018_upgrade_preserves_existing_rows(tmp_path):
@@ -939,6 +994,9 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         'CREATE INDEX ix_aigc_model_call_create_time ON aigc_model_call (create_time)',
         # 0035 CD-08: HNSW cosine index for existing pgvector collections
         'USING hnsw (embedding vector_cosine_ops)',
+        # 0036 M1: versioned key ring for pending content-review payloads
+        'ALTER TABLE aigc_content_check ADD COLUMN payload_key_version VARCHAR(50)',
+        'UPDATE aigc_content_check SET payload_key_version =',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout

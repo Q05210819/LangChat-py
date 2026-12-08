@@ -122,6 +122,8 @@ without a `TenantContext` raises `TENANCY_CONTEXT_MISSING`. The only sanctioned 
 | `app/observability/tenant_metrics.py` | `purge_tenant_metrics` | Retention cleanup deletes expired metric windows across every tenant; the delete is bounded by `window_start`, not a tenant. |
 | `app/mcp/rekey.py` | `rekey_tenant_secrets` | One-shot ops migration of legacy plaintext/sealed MCP secrets: it must reach every organization's `aigc_mcp` rows, and each row is written only back to its own organization. |
 | `app/tenancy/secret_audit.py` | `audit_secrets` | Read-only audit that scans configuration columns for leftover plaintext secrets across every tenant; it mutates nothing and never prints a value. |
+| `app/tenancy/secret_audit.py` | `fix_secrets` | One-shot ops repair of leftover plaintext (MCP, connector, custom tool, A2A) must reach every organization's configuration rows; each row is written only back to its own organization and the report is counts-only. |
+| `app/tenancy/rekey.py` | `rekey_secrets` | Batch re-encryption walks every tenant's credential/query-review/content-check rows onto a new key version; each row keeps its own organization and the report contains counts and version labels only. |
 | `app/tenancy/backup.py` | `backup_tenant` | Read exactly one organization's rows, files and checkpoints by explicit id to produce a per-tenant backup; every query filters on that `organization_id`. |
 | `app/retention/cleanup.py` | `RetentionCleanupService.run` | Periodic platform-wide retention sweeps every tenant's expired rows and objects; each delete is bounded by the documented retention cutoff, aborts on referenced objects, and never exposes data. |
 

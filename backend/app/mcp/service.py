@@ -106,7 +106,8 @@ class McpService:
         if not self._can_encrypt():
             raise PlatformError(
                 'ENCRYPTION_KEY_REQUIRED',
-                '未配置加密主密钥，无法安全保存 MCP 凭据；请配置 LANGCHAT_ENCRYPTION_MASTER_KEY',
+                '未配置加密主密钥，无法安全保存 MCP 凭据；请配置 '
+                'LANGCHAT_ENCRYPTION_MASTER_KEY 或 LANGCHAT_ENCRYPTION_KEYS',
                 503,
             )
         return self.credentials

@@ -16,28 +16,47 @@ class EncryptedSecret:
 
 
 class CredentialService:
-    def __init__(self, settings: Settings):
-        self.version = settings.encryption_key_version
-        key = settings.encryption_master_key
-        self.cipher = None
-        if key and key.get_secret_value():
-            try:
-                self.cipher = Fernet(key.get_secret_value().encode())
-            except (ValueError, TypeError) as exc:
-                raise ValueError('加密主密钥必须是 URL-safe base64 编码的 32 字节密钥') from exc
+    """Version-aware encryption.
 
-    def encrypt(self, value: str) -> EncryptedSecret:
-        if self.cipher is None:
-            raise ValueError('未配置加密主密钥')
-        return EncryptedSecret(self.cipher.encrypt(value.encode()).decode(), self.version)
+    Every configured key can decrypt; only the *active* version encrypts new values. A row's
+    ``key_version`` selects the key, so rotating the active version does not break existing
+    ciphertext and a rekey pass can move rows to the new key at its own pace.
+    """
+
+    def __init__(self, settings: Settings):
+        self.version = settings.active_encryption_version
+        self.ciphers: dict[str, Fernet] = {}
+        for version, secret in settings.encryption_key_ring.items():
+            raw = secret.get_secret_value() if hasattr(secret, 'get_secret_value') else str(secret)
+            if not raw:
+                continue
+            try:
+                self.ciphers[version] = Fernet(raw.encode())
+            except (ValueError, TypeError) as exc:
+                # The version label is not key material; the key itself is never echoed.
+                raise ValueError(
+                    f'加密主密钥（版本 {version}）必须是 URL-safe base64 编码的 32 字节密钥'
+                ) from exc
+        # Compatibility attribute: callers use it to decide whether encryption is available.
+        self.cipher = self.ciphers.get(self.version)
+
+    def encrypt(self, value: str, *, version: str | None = None) -> EncryptedSecret:
+        target = version or self.version
+        cipher = self.ciphers.get(target)
+        if cipher is None:
+            if not self.ciphers:
+                raise ValueError('未配置加密主密钥')
+            raise ValueError(f'加密失败：未知密钥版本 {target}')
+        return EncryptedSecret(cipher.encrypt(value.encode()).decode(), target)
 
     def decrypt(self, secret: EncryptedSecret) -> str:
-        if self.cipher is None:
+        if not self.ciphers:
             raise ValueError('未配置加密主密钥')
-        if secret.key_version != self.version:
-            raise ValueError('凭据解密失败：密钥版本不匹配')
+        cipher = self.ciphers.get(secret.key_version)
+        if cipher is None:
+            raise ValueError(f'凭据解密失败：未知密钥版本 {secret.key_version}')
         try:
-            return self.cipher.decrypt(secret.ciphertext.encode()).decode()
+            return cipher.decrypt(secret.ciphertext.encode()).decode()
         except (InvalidToken, ValueError, UnicodeError) as exc:
             raise ValueError('凭据解密失败') from exc
 

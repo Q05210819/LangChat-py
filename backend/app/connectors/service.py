@@ -157,10 +157,17 @@ def _spec_has_secret(spec: dict) -> bool:
     return False
 
 
+def _is_credential_ref(value: Any) -> bool:
+    """Mirror of ``app.mcp.service.is_credential_ref`` (shared ``$credential`` wire format)."""
+    return isinstance(value, dict) and set(value) == {'$credential'}
+
+
 def _schema_has_secret_default(schema: Any, *, property_name: str | None = None) -> bool:
     if isinstance(schema, dict):
         default = schema.get('default')
-        if default not in (None, '', {}, []):
+        # A credential reference is the safe replacement for a plaintext default; a second
+        # cleanup run must not report it again (or reject an otherwise valid update).
+        if default not in (None, '', {}, []) and not _is_credential_ref(default):
             text = default if isinstance(default, str) else json.dumps(default, ensure_ascii=False)
             if _SECRET_VALUE_RE.search(text):
                 return True

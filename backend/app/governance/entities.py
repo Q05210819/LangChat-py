@@ -209,6 +209,7 @@ class ContentCheck(Identity, Base):
     content_hash: Mapped[str] = mapped_column(String(64))
     redacted_excerpt: Mapped[str | None] = mapped_column(Text)
     payload_ciphertext: Mapped[str | None] = mapped_column(Text)
+    payload_key_version: Mapped[str | None] = mapped_column(String(50))
     reviewed_by: Mapped[str | None] = mapped_column(String(50))
     reviewed_at: Mapped[int | None] = mapped_column(BigInteger)
     create_time: Mapped[int] = mapped_column(BigInteger, default=now_ms)

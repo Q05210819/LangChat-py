@@ -65,6 +65,7 @@ class RetentionCleanupService:
             for review in stale_reviews:
                 review.status = 'REJECTED'
                 review.payload_ciphertext = None
+                review.payload_key_version = None
                 review.reviewed_at = now
             await db.flush()
             await leases.complete_job(db, lease)

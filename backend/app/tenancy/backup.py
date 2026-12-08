@@ -824,10 +824,11 @@ async def restore_backup(
     await verify_backup(settings, database, in_dir)
 
     table_counts = {entry['name']: int(entry['count']) for entry in manifest['tables']}
-    if table_counts.get('credentials', 0) > 0 and settings.encryption_master_key is None:
+    if table_counts.get('credentials', 0) > 0 and not settings.encryption_key_ring:
         raise PlatformError(
             'TENANT_RESTORE_NO_KEY',
-            '备份包含加密凭据，但未配置 LANGCHAT_ENCRYPTION_MASTER_KEY，无法完成还原',
+            '备份包含加密凭据，但未配置 LANGCHAT_ENCRYPTION_MASTER_KEY 或 '
+            'LANGCHAT_ENCRYPTION_KEYS，无法完成还原',
             409,
         )
 
