@@ -112,6 +112,23 @@ const routes: RouteRecordRaw[] = [
   },
 
   // ========================
+  // 账户设置（从用户菜单进入）
+  // ========================
+  {
+    path: '/account/settings',
+    name: 'AccountSettings',
+    component: () => import('#/views/account/settings.vue'),
+    meta: {
+      activePath: '/account/settings',
+      hideInBreadcrumb: false,
+      hideInMenu: true,
+      hideInTab: false,
+      keepAlive: false,
+      title: 'menu.accountSettings',
+    },
+  },
+
+  // ========================
   // 关于
   // ========================
   {

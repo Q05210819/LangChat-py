@@ -24,9 +24,10 @@ from app.db import Base, Database
 from app.settings import Settings
 from app.tenancy.pii import redact_row, redacted_columns
 
-SCHEMA_VERSION = 1
-# Read from the checked-in migration scripts at import time; the old hand-written
-# ``'0033'`` went stale and made every export/manifest claim the wrong revision.
+SCHEMA_VERSION = 2
+# Read from the checked-in migration scripts at import time; a hand-written string went
+# stale (``'0033'`` while head was ``0035``) and made manifests claim the wrong revision.
+# The resolved head also confirms M1's and M3's migrations share one linear chain.
 ALEMBIC_REVISION = alembic_head()
 EXPORT_MEDIA_TYPE = 'application/x-ndjson; charset=utf-8'
 
@@ -127,10 +128,14 @@ async def export_stream(
     max_rows = settings.tenant_export_max_rows
     async with database.sessions() as db:
         counts = []
+        truncated_tables = []
         for table in tables:
             total = await count_rows(db, table, organization_id)
-            counts.append({'name': table.name, 'count': min(total, max_rows)})
-        yield line({
+            exported = min(total, max_rows)
+            counts.append({'name': table.name, 'count': total, 'exported': exported})
+            if exported < total:
+                truncated_tables.append(table.name)
+        manifest = {
             'type': 'manifest',
             'schemaVersion': SCHEMA_VERSION,
             'organizationId': organization_id,
@@ -138,7 +143,18 @@ async def export_stream(
             'alembicRevision': ALEMBIC_REVISION,
             'tables': counts,
             'redactedColumns': redacted_columns(),
-        })
+            'maxRows': max_rows,
+            'truncated': bool(truncated_tables),
+            'truncatedTables': truncated_tables,
+        }
+        if truncated_tables:
+            # Never silently drop rows: the total is in ``count`` and the cap is explicit.
+            manifest['warnings'] = [
+                f"table '{name}' has {next(item['count'] for item in counts if item['name'] == name)}"
+                f" rows but only {max_rows} were exported"
+                for name in truncated_tables
+            ]
+        yield line(manifest)
         for table in tables:
             async for row in iter_rows(
                 db, table, organization_id,

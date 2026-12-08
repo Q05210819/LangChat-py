@@ -41,7 +41,7 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0036_content_check_keyver'
+HEAD = '0037_data_subject_request'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
@@ -177,7 +177,7 @@ def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
                              'billing_scheduler_state',
                              'aigc_tenant_lifecycle_event', 'aigc_tenant_deletion',
                              'aigc_tenant_deletion_step', 'aigc_checkpoint_thread',
-                             'aigc_tenant_metric'}
+                             'aigc_tenant_metric', 'data_subject_request'}
     alembic(tmp_path, url, 'check')
 
     alembic(tmp_path, url, 'downgrade', 'base')
@@ -997,6 +997,21 @@ def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_pa
         # 0036 M1: versioned key ring for pending content-review payloads
         'ALTER TABLE aigc_content_check ADD COLUMN payload_key_version VARCHAR(50)',
         'UPDATE aigc_content_check SET payload_key_version =',
+        # 0037 M3: one-time DSAR tickets with force RLS
+        'CREATE TABLE data_subject_request',
+        'CONSTRAINT data_subject_request_organization_id_fkey '
+        'FOREIGN KEY(organization_id) REFERENCES organizations (id) ON DELETE CASCADE',
+        'CONSTRAINT data_subject_request_account_id_fkey '
+        'FOREIGN KEY(account_id) REFERENCES accounts (id) ON DELETE CASCADE',
+        'CONSTRAINT data_subject_request_download_token_key UNIQUE (download_token)',
+        'CREATE INDEX ix_data_subject_request_organization_id_requested_at '
+        'ON data_subject_request (organization_id, requested_at)',
+        'CREATE INDEX ix_data_subject_request_account_id_requested_at '
+        'ON data_subject_request (account_id, requested_at)',
+        'ALTER TABLE "data_subject_request" ENABLE ROW LEVEL SECURITY',
+        'ALTER TABLE "data_subject_request" FORCE ROW LEVEL SECURITY',
+        'CREATE POLICY "data_subject_request_tenant_isolation" '
+        'ON "data_subject_request"',
         f"version_num='{HEAD}'",
     ):
         assert ddl in result.stdout

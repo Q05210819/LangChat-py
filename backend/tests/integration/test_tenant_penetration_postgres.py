@@ -511,8 +511,8 @@ def test_every_tenant_table_has_an_isolation_policy(pg):
         conn.close()
     missing = sorted(tenant_tables - policies)
     assert not missing, f'tenant tables without an RLS policy: {missing}'
-    # 76 tables from 0029 + 5 new in 0033 == 81.
-    assert len(tenant_tables) == 81, len(tenant_tables)
+    # 76 tables from 0029 + 5 new in 0033 + 1 new in 0036 == 82.
+    assert len(tenant_tables) == 82, len(tenant_tables)
 
 
 # -- 8. GUC propagation + default deny ------------------------------------------------
