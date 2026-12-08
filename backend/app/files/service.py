@@ -58,7 +58,13 @@ class FileService:
         secret = self.settings.file_signing_secret
         if secret is not None:
             return secret.get_secret_value().encode()
-        master = self.settings.encryption_master_key
+        # Fall back to the active key-ring entry so a ``LANGCHAT_ENCRYPTION_KEYS``-only
+        # deployment can still sign download URLs. Rotating the active version changes the
+        # signing key, so deployments that need URLs to survive rotation should set
+        # ``LANGCHAT_FILE_SIGNING_SECRET`` explicitly.
+        master = self.settings.encryption_key_ring.get(
+            self.settings.active_encryption_version,
+        )
         if master is not None:
             return hashlib.sha256(
                 b'langchat-file-url:' + master.get_secret_value().encode()

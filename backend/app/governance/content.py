@@ -397,13 +397,16 @@ class ContentSafetyService:
             policy_version = f'{policy.id}:{policy.version}'
             check_status = 'BLOCKED' if action == 'BLOCK' else 'PENDING_REVIEW'
             payload_ciphertext = None
+            payload_key_version = None
             if action == 'FLAG':
                 if cipher is None:
                     # Cannot hold the payload for review → fail closed.
                     action = 'BLOCK'
                     check_status = 'BLOCKED'
                 else:
-                    payload_ciphertext = cipher.encrypt(text).ciphertext
+                    encrypted = cipher.encrypt(text)
+                    payload_ciphertext = encrypted.ciphertext
+                    payload_key_version = encrypted.key_version
             row = ContentCheck(
                 organization_id=principal.organization_id,
                 run_id=run_id,
@@ -420,6 +423,7 @@ class ContentSafetyService:
                 content_hash=digest,
                 redacted_excerpt=redacted,
                 payload_ciphertext=payload_ciphertext,
+                payload_key_version=payload_key_version,
                 create_time=now,
             )
             db.add(row)
@@ -540,8 +544,10 @@ class ContentSafetyService:
                     'CONTENT_PAYLOAD_UNAVAILABLE', '待审原文不可用，无法放行', 400,
                 )
             try:
+                # The row carries the version it was encrypted with, so a rotation of the
+                # active key does not make an older pending payload undecryptable.
                 secret = EncryptedSecret(
-                    row.payload_ciphertext, self.settings.encryption_key_version,
+                    row.payload_ciphertext, row.payload_key_version or '',
                 )
                 plaintext = cipher.decrypt(secret)
             except ValueError as exc:
@@ -555,6 +561,7 @@ class ContentSafetyService:
             row.status = 'REJECTED'
         # The encrypted payload is discarded as soon as the review is decided.
         row.payload_ciphertext = None
+        row.payload_key_version = None
         row.reviewed_by = reviewer
         row.reviewed_at = now
         await db.flush()

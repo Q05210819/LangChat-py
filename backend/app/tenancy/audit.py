@@ -2,9 +2,12 @@
 
 ``aigc_tenant_lifecycle_event`` deliberately has no foreign key to ``organizations``:
 these rows are the durable record of a deactivation, deletion or erasure and must survive
-the organization row being physically removed by the purge job. The table therefore is not
-tenant-filtered by the RLS policy list either; access goes through this helper and reads
-use an explicit ``organization_id`` condition.
+the organization row being physically removed by the purge job. It is still tenant-scoped:
+migration 0033 enables and forces RLS on it and creates the
+``aigc_tenant_lifecycle_event_tenant_isolation`` policy (``app.tenant_bypass`` or
+``app.organization_id``). Access therefore goes through this helper with an explicit
+``organization_id`` condition; cross-tenant maintenance must open an explicit
+``tenant_bypass`` scope, exactly like the other tenant tables.
 """
 
 from __future__ import annotations

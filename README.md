@@ -4,7 +4,7 @@ LangChat 的 Python 后端实现，按 `docs/` 中的设计决策与执行计划
 
 当前状态与逐任务证据见 [`docs/implementation-progress.md`](docs/implementation-progress.md)；外部连接的三栏状态见 [`docs/integration-matrix.md`](docs/integration-matrix.md)。**一期本地验收已完成（2026-12-02）**：容量、20k 分段、恢复演练、Playwright E2E 与 MinIO/Milvus/Docling/MySQL/Oracle 联调均有真实结果；真实模型供应商、SQL Server 与 LibreOffice 仍待配置，详见“当前限制”。
 
-> **多租户 SaaS 现状（2026-12-06）**：在既有能力之上已实现并合并 SaaS 五波（PR #1–#6）：共享库 + 行级 `organization_id` 隔离（Wave 2 起 PostgreSQL RLS 强制执行、租户过滤 fail-closed）、自助注册（邮箱验证 + 邀请 + Turnstile + 试用）、套餐/用量/配额与唯一出口计量、计费与订阅生命周期、租户生命周期（停用/导出/擦除）与按租户可观测。迁移 HEAD 为 **`0035_knowledge_hnsw_index`**。**计费目前仅有 `fake` provider（确定性、不发真实支付请求；默认 `unset` 时 fail-closed 返回 503，真实支付未接）**；**邮件默认 `LOG`（log-only、不触网；SMTP 可配置但仓库不含真实凭据）**。
+> **多租户 SaaS 现状（2026-12-06）**：在既有能力之上已实现并合并 SaaS 五波（PR #1–#6）：共享库 + 行级 `organization_id` 隔离（Wave 2 起 PostgreSQL RLS 强制执行、租户过滤 fail-closed）、自助注册（邮箱验证 + 邀请 + Turnstile + 试用）、套餐/用量/配额与唯一出口计量、计费与订阅生命周期、租户生命周期（停用/导出/擦除）与按租户可观测。迁移 HEAD 为 **`0036_content_check_keyver`**。**计费目前仅有 `fake` provider（确定性、不发真实支付请求；默认 `unset` 时 fail-closed 返回 503，真实支付未接）**；**邮件默认 `LOG`（log-only、不触网；SMTP 可配置但仓库不含真实凭据）**。
 
 ## 技术栈与目录
 
@@ -96,7 +96,8 @@ uv run uvicorn app.main:app --reload --port 8000
 | --- | --- | --- |
 | `LANGCHAT_DATABASE_URL` | `postgresql+psycopg://langchat@localhost:5432/langchat` | 业务数据库 |
 | `LANGCHAT_REDIS_URL` | `redis://localhost:6379/0` | 会话、准入与可选 Celery broker |
-| `LANGCHAT_ENCRYPTION_MASTER_KEY` | 无 | Fernet 主密钥；未配置时凭据保存失败（fail closed） |
+| `LANGCHAT_ENCRYPTION_MASTER_KEY` | 无 | 旧版单密钥 Fernet 主密钥；未配置且未配置 `LANGCHAT_ENCRYPTION_KEYS` 时凭据保存失败（fail closed） |
+| `LANGCHAT_ENCRYPTION_KEYS` / `LANGCHAT_ENCRYPTION_ACTIVE_VERSION` | 无 | 多版本密钥环（`v1:<key>,v2:<key>`）与当前加密版本；轮换见 `docs/phase2-upgrade-runbook.md` §4.1 |
 | `LANGCHAT_BOOTSTRAP_ADMIN_USERNAME/PASSWORD` | `admin` / 无 | 仅用于创建缺失的管理员 |
 | `LANGCHAT_FILE_ROOT` | `data/files` | 本地文件卷 |
 | `LANGCHAT_MAX_FILE_BYTES` | 20 MiB | 单文件上限 |

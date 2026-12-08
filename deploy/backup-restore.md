@@ -8,7 +8,17 @@
 `docs/restore-report.md`（其中依赖真实 embedding/S3 的部分为 SKIP）。M2 起以本文件的
 自动演练报告作为持续证据。
 
-## 1. 设计要点
+## 1. 备份范围与设计要点
+
+必须一起备份的三样东西：
+
+1. **PostgreSQL 数据库**：用户、角色、Agent 修订、会话/消息、知识库/分段、索引代际、数据源、API Key 元数据、调用记录。
+2. **文件卷**：`compose.yaml` 中的 `files` 卷（容器内 `/data/files`），包含原始上传文件与技能快照。使用 S3 时改为备份对应桶/前缀。
+3. **加密密钥材料**：完整密钥环 `LANGCHAT_ENCRYPTION_KEYS` + `LANGCHAT_ENCRYPTION_ACTIVE_VERSION`（旧部署为 `LANGCHAT_ENCRYPTION_MASTER_KEY` + `LANGCHAT_ENCRYPTION_KEY_VERSION`）。它加密供应商凭据、Agent API Key 原文并派生文件签名密钥。**丢失任一仍在使用的版本等于丢失对应密文**；泄露任一版本等于泄露对应凭据。轮换步骤见 `docs/phase2-upgrade-runbook.md` §4.1。
+
+只恢复数据库或只恢复文件卷会造成引用悬空：消息附件/知识文档存在但文件 404，或文件存在但无记录。
+
+设计要点：
 
 - **一条命令**：`deploy/backup.py` 封装 PostgreSQL、文件卷、S3 三类来源。
 - **静态加密**：每份 payload 在写盘前加密；manifest 只含元数据。默认 AES-256-GCM 流式
@@ -60,9 +70,20 @@ uv run --project backend python -c "import secrets; print(secrets.token_hex(32))
   > /secure/langchat-backup.key
 ```
 
-**丢失该密钥 = 所有备份不可读**；它不能从 `LANGCHAT_ENCRYPTION_MASTER_KEY` 推导。
-`LANGCHAT_ENCRYPTION_MASTER_KEY` 仍需单独备份（它加密供应商凭据），两者用途不同。
-manifest 中的 `encryptionKeyVersion` 记录的是应用主密钥版本，便于恢复时核对。
+**丢失该密钥 = 所有备份不可读**；它不能从应用加密密钥（密钥环或旧主密钥）推导，两者用途
+不同，必须分别保管。
+
+**应用加密密钥材料**同样必须单独备份：
+
+- 从部署平台的 secret 存储导出**整个** `LANGCHAT_ENCRYPTION_KEYS`（所有版本，不只是 active）
+  与 `LANGCHAT_ENCRYPTION_ACTIVE_VERSION`；旧部署导出 `LANGCHAT_ENCRYPTION_MASTER_KEY` +
+  `LANGCHAT_ENCRYPTION_KEY_VERSION`。存入与数据库/文件**分离**的加密备份位置。
+- 备份 `.env` 中的非密钥配置（数据库地址、端口、可选服务开关）；不要明文提交到仓库。
+- 记录当前镜像/代码版本：`git rev-parse HEAD` 与 `docker compose images`。
+
+manifest 中的 `encryptionKeyVersion` 取自 `LANGCHAT_ENCRYPTION_KEY_VERSION`（旧版单密钥标签），
+在密钥环模式下**不一定**等于 `LANGCHAT_ENCRYPTION_ACTIVE_VERSION`；恢复时应以完整密钥环和
+目标库中各行 `key_version` 为准。
 
 ## 3. 备份
 
@@ -142,7 +163,7 @@ uv run python ../deploy/backup.py drill --strict     # 跳过项视为失败
 3. 检查恢复库的 `alembic_version` 等于 manifest 的代码 head，然后执行 smoke：
    - `session-read`：会话 JOIN 用户/账户可读（空部署记为 PASS，schema 关联可用）；
    - `file-download`：取一条有效文件记录，从 files/S3 tar 中流式读取对象并比对 size/SHA256；
-   - `credential-decrypt`：取一条凭据，用部署主密钥实际解密（空部署记为 PASS）。
+   - `credential-decrypt`：取一条凭据，用该行 `key_version` 对应的钥匙实际解密（旧部署即部署主密钥；空部署记为 PASS）。
 4. 默认在 `finally` 删除 scratch 库（`DROP DATABASE ... WITH (FORCE)`，失败时降级重试）；
    `--keep` 保留。
 5. 报告写入 `<LANGCHAT_BACKUP_ROOT>/drill-reports/<UTC>-<pass|fail>.json`，同名 `.log` 摘要。
@@ -220,8 +241,7 @@ cron 等价写法（把密钥放在权限受限的 env 文件并由 shell 读取
 - **未覆盖：`pgdata` 原始卷**。不对运行中的 PostgreSQL 数据目录做文件级热拷贝（不一致且
   危险）；恢复只使用逻辑 dump。
 - 未覆盖：S3 服务端版本历史/生命周期；工具只导出运行时可见对象，桶策略由云侧管理。
-- 未覆盖：主密钥托管本身；`LANGCHAT_ENCRYPTION_MASTER_KEY` 与备份密钥必须由外部 secret
-  存储单独保管并演练找回。
+- 未覆盖：应用密钥环/主密钥的托管本身；完整密钥环（旧部署为 `LANGCHAT_ENCRYPTION_MASTER_KEY`）与备份密钥必须由外部 secret 存储分别保管并演练找回。
 
 ## 9. 回滚
 
@@ -234,7 +254,8 @@ cron 等价写法（把密钥放在权限受限的 env 文件并由 shell 读取
 3. 在隔离环境先演练：用 `drill` 或按旧版手工流程恢复到 scratch/隔离 Compose，跑 smoke，
    记录结果。
 4. 生产恢复：`pg_restore`（或新建库后切换 `LANGCHAT_DATABASE_URL`）、恢复文件卷、保持
-   原 `LANGCHAT_ENCRYPTION_MASTER_KEY` 不变；重启并重复 §6 的 smoke 清单。
+   原密钥环（或原有 `LANGCHAT_ENCRYPTION_MASTER_KEY`）不变；恢复目标里的旧 `key_version`
+   需要环中对应版本。重启并重复 §6 的 smoke 清单。
 5. 若新版本已写入不可回退的数据，优先**前滚修复**；只有在确认可接受数据丢失时才回退到
    旧备份。回退后重新启用调度，并立即做一次 `backup` + `drill` 建立新的基线。
 
@@ -244,6 +265,8 @@ cron 等价写法（把密钥放在权限受限的 env 文件并由 shell 读取
 ## 10. 变更与轮换注意
 
 - 轮换备份密钥后，旧备份仍需旧密钥才能读取；在旧备份全部过期前保留旧密钥（离线保管）。
+- 轮换应用主密钥（密钥环）前，先备份**整个**环，再按 `docs/phase2-upgrade-runbook.md` §4.1
+  完成 rekey；旧备份本身不受影响，但恢复旧备份后仍需其写入时版本的钥匙。
 - 修改 `LANGCHAT_BACKUP_ROOT` 不会迁移旧备份；先手工移动并保留 manifest。
 - manifest 的 `alembicRevision` 每次运行都会与当时代码 head 对齐；若备份后代码升级，
   `verify` 会报告 manifest 与当前 head 不一致——这表示“该备份对应旧代码”，不表示损坏，
