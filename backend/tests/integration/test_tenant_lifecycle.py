@@ -17,6 +17,7 @@ from pydantic import SecretStr
 from sqlalchemy import func, select
 
 import app.main  # noqa: F401  (register every ORM model before create_all)
+from app.agents.entities import Agent
 from app.api.errors import PlatformError
 from app.auth.entities import (
     Account,
@@ -33,6 +34,8 @@ from app.db import Base
 from app.jobs.entities import Job
 from app.jobs.registry import JobContext
 from app.main import create_app
+from app.memory.entities import Memory
+from app.runtime.entities import Conversation, Message
 from app.settings import Settings
 from app.tenancy.context import tenant_bypass
 from app.tenancy.entities import (
@@ -44,6 +47,7 @@ from app.tenancy.entities import (
     LIFECYCLE_DEACTIVATED,
     LIFECYCLE_PENDING_DELETION,
     CheckpointThread,
+    DataSubjectRequest,
     TenantDeletion,
     TenantDeletionStep,
     TenantLifecycleEvent,
@@ -129,6 +133,38 @@ async def _admin_account_id(database) -> str:
         user = await db.get(User, BOOTSTRAP_ADMIN_USER_ID)
         assert isinstance(await db.get(Account, user.account_id), Account)
         return user.account_id
+
+
+async def _seed_account_content(database, organization_id: str) -> dict[str, str]:
+    """Create a tiny owned graph so export erasure can be asserted on real content."""
+    ids = {
+        'agent': uuid4().hex,
+        'conversation': uuid4().hex,
+        'message': uuid4().hex,
+        'memory': uuid4().hex,
+    }
+    async with database.sessions.begin() as db:
+        db.add(Agent(
+            id=ids['agent'], organization_id=organization_id,
+            owner_id=BOOTSTRAP_ADMIN_USER_ID, agent_name='dsar-agent',
+        ))
+        await db.flush()
+        db.add(Conversation(
+            id=ids['conversation'], organization_id=organization_id,
+            owner_id=BOOTSTRAP_ADMIN_USER_ID, agent_id=ids['agent'],
+            title='dsar-title',
+        ))
+        await db.flush()
+        db.add(Message(
+            id=ids['message'], organization_id=organization_id,
+            conversation_id=ids['conversation'], user_id=BOOTSTRAP_ADMIN_USER_ID,
+            role='user', message='hello-dsar',
+        ))
+        db.add(Memory(
+            id=ids['memory'], organization_id=organization_id,
+            owner_id=BOOTSTRAP_ADMIN_USER_ID, content='remember-this',
+        ))
+    return ids
 
 
 async def _create_org(
@@ -632,7 +668,7 @@ async def test_organization_export_is_scoped_redacted_and_stable(lifecycle_app):
     documents = [json.loads(line) for line in response.text.splitlines()]
     assert documents[0]['type'] == 'manifest'
     assert documents[0]['organizationId'] == organization_id
-    assert documents[0]['schemaVersion'] == 1
+    assert documents[0]['schemaVersion'] == 2
     assert documents[0]['alembicRevision'] == ALEMBIC_REVISION
     assert documents[0]['redactedColumns']
 
@@ -675,36 +711,113 @@ async def test_organization_export_is_scoped_redacted_and_stable(lifecycle_app):
     assert first == second
 
 
-async def test_account_export_lists_identity_and_memberships(lifecycle_app):
+async def test_account_export_streams_own_content_redacted(lifecycle_app):
     client, database, _settings, password = lifecycle_app
     headers, data = await _login(client, password)
+    account_id = await _admin_account_id(database)
+    await _seed_account_content(database, data['tenantId'])
 
     response = await client.get('/api/v1/account/export', headers=headers)
     assert response.status_code == 200, response.text
-    payload = response.json()['data']
-    assert payload['account']['email'] == 'admin@langchat.local'
-    assert payload['account']['status'] == 1
-    assert data['tenantId'] in {item['organizationId'] for item in payload['memberships']}
+    assert response.headers['content-type'].startswith('application/x-ndjson')
+
+    documents = [json.loads(line) for line in response.text.splitlines()]
+    manifest = documents[0]
+    assert manifest['type'] == 'manifest'
+    assert manifest['scope'] == 'account'
+    assert manifest['accountId'] == account_id
+    assert manifest['schemaVersion'] == 2
+    assert manifest['alembicRevision'] == ALEMBIC_REVISION
+    assert {'aigc_conversation', 'aigc_message', 'sessions'} <= {
+        item['name'] for item in manifest['tables']
+    }
+
+    rows = [document for document in documents[1:] if document['type'] == 'table']
+    by_table: dict[str, list[dict]] = {}
+    for document in rows:
+        by_table.setdefault(document['table'], []).append(document['row'])
+    # Own content is present: a DSAR bundle is useless if it omits messages.
+    assert [row['message'] for row in by_table['aigc_message']] == ['hello-dsar']
+    assert by_table['aigc_conversation'][0]['title'] == 'dsar-title'
+    assert by_table['accounts'][0]['email'] == 'admin@langchat.local'
+    # Secret columns are always redacted, including the live session token hash.
+    assert all(row['password_hash'] == EXPORT_SECRET for row in by_table['accounts'])
+    assert all(row['token_hash'] == EXPORT_SECRET for row in by_table['sessions'])
+    assert data['tokenValue'] not in response.text
+
+
+async def test_tenant_export_reports_truncation_instead_of_silent_drop(lifecycle_app):
+    _client, database, settings, _password = lifecycle_app
+    organization_id = settings.default_organization_id
+    # The default cap is 1000 rows per table; 1005 events must not disappear silently.
+    async with database.sessions.begin() as db:
+        for index in range(1005):
+            db.add(TenantLifecycleEvent(
+                organization_id=organization_id,
+                action='TEST_BULK',
+                detail_json=json.dumps({'index': index}),
+            ))
+
+    documents = [json.loads(line) async for line in export_stream(
+        settings, database, organization_id,
+    )]
+    manifest = documents[0]
+    assert manifest['schemaVersion'] == 2
+    assert manifest['maxRows'] == settings.tenant_export_max_rows
+    assert manifest['truncated'] is True
+    assert 'aigc_tenant_lifecycle_event' in manifest['truncatedTables']
+    entry = next(
+        item for item in manifest['tables']
+        if item['name'] == 'aigc_tenant_lifecycle_event'
+    )
+    assert entry['count'] >= 1005
+    assert entry['exported'] == settings.tenant_export_max_rows
+    assert any(
+        'aigc_tenant_lifecycle_event' in warning and 'only' in warning
+        for warning in manifest['warnings']
+    )
+    emitted = [
+        document for document in documents[1:]
+        if document['table'] == 'aigc_tenant_lifecycle_event'
+    ]
+    assert len(emitted) == settings.tenant_export_max_rows
+    assert len(emitted) < entry['count']
 
 
 # --------------------------------------------------------------------- account erasure
 
 
-async def test_account_erase_anonymises_user_and_revokes_sessions(lifecycle_app):
+async def test_account_erase_anonymises_and_erases_content(lifecycle_app):
     client, database, _settings, password = lifecycle_app
     headers, data = await _login(client, password)
     account_id = await _admin_account_id(database)
+    await _seed_account_content(database, data['tenantId'])
 
     response = await client.post('/api/v1/account/erase', headers=headers)
     assert response.status_code == 200, response.text
     assert response.json()['data'] == {'accountId': account_id, 'erased': True}
 
-    async with database.sessions() as db:
-        account = await db.get(Account, account_id)
-        user = await db.get(User, BOOTSTRAP_ADMIN_USER_ID)
-        live_sessions = await db.scalar(select(func.count()).select_from(Session).where(
-            Session.account_id == account_id, Session.revoked_at.is_(None),
-        ))
+    with tenant_bypass('test: verify account erasure'):
+        async with database.sessions() as db:
+            account = await db.get(Account, account_id)
+            user = await db.get(User, BOOTSTRAP_ADMIN_USER_ID)
+            live_sessions = await db.scalar(select(func.count()).select_from(Session).where(
+                Session.account_id == account_id, Session.revoked_at.is_(None),
+            ))
+            conversations = await db.scalar(select(func.count()).select_from(
+                Conversation,
+            ).where(Conversation.owner_id == BOOTSTRAP_ADMIN_USER_ID))
+            messages = await db.scalar(select(func.count()).select_from(Message).where(
+                Message.user_id == BOOTSTRAP_ADMIN_USER_ID,
+            ))
+            memories = await db.scalar(select(func.count()).select_from(Memory).where(
+                Memory.owner_id == BOOTSTRAP_ADMIN_USER_ID,
+            ))
+            agents = await db.scalar(select(func.count()).select_from(Agent).where(
+                Agent.owner_id == BOOTSTRAP_ADMIN_USER_ID,
+            ))
+    # All subject content, including the agent they owned, is physically gone.
+    assert (conversations, messages, memories, agents) == (0, 0, 0, 0)
     assert account.email == f'deleted+{account_id}@invalid'
     assert account.password_hash == '!'
     assert account.email_verified_at is None
@@ -751,6 +864,265 @@ async def test_account_erase_requires_ownership_transfer(lifecycle_app):
     assert response.json()['code'] == 'OWNER_TRANSFER_REQUIRED'
     async with database.sessions() as db:
         assert (await db.get(Account, account_id)).status == 1
+
+
+# ------------------------------------------------------------------ DSAR ticket flow
+
+
+async def test_account_export_request_token_is_one_time_and_expires(lifecycle_app):
+    client, database, _settings, password = lifecycle_app
+    headers, data = await _login(client, password)
+    await _seed_account_content(database, data['tenantId'])
+
+    submitted = await client.post(
+        '/api/v1/account/requests', headers=headers, json={'type': 'export'},
+    )
+    assert submitted.status_code == 200, submitted.text
+    ticket = submitted.json()['data']
+    assert ticket['status'] == 'pending'
+    assert ticket['downloadAvailable'] is False
+    request_id = ticket['requestId']
+
+    status = await client.get(f'/api/v1/account/requests/{request_id}', headers=headers)
+    assert status.status_code == 200
+    assert status.json()['data']['status'] == 'pending'
+
+    processed = await client.post(
+        f'/api/v1/account/requests/{request_id}/process', headers=headers,
+    )
+    assert processed.status_code == 200, processed.text
+    body = processed.json()['data']
+    assert body['status'] == 'completed'
+    assert body['downloadAvailable'] is True
+    raw_token = body['downloadToken']
+
+    # Only the SHA-256 hash is persisted, never the bearer value.
+    with tenant_bypass('test: inspect DSAR ticket'):
+        async with database.sessions() as db:
+            stored = await db.get(DataSubjectRequest, request_id)
+            stored_hash = stored.download_token
+            stored_expiry = stored.expires_at
+    assert stored_hash is not None and stored_hash != raw_token
+    assert len(stored_hash) == 64 and all(c in '0123456789abcdef' for c in stored_hash)
+    assert stored_expiry and stored_expiry > now_ms()
+
+    rejected = await client.get(
+        f'/api/v1/account/requests/{request_id}/download',
+        headers=headers, params={'token': 'not-the-token'},
+    )
+    assert rejected.status_code == 403
+    assert rejected.json()['code'] == 'DSAR_TOKEN_INVALID'
+
+    downloaded = await client.get(
+        f'/api/v1/account/requests/{request_id}/download',
+        headers=headers, params={'token': raw_token},
+    )
+    assert downloaded.status_code == 200, downloaded.text
+    assert downloaded.headers['content-type'].startswith('application/x-ndjson')
+    documents = [json.loads(line) for line in downloaded.text.splitlines()]
+    assert {document['type'] for document in documents} == {'manifest', 'table'}
+    assert any(
+        document.get('table') == 'aigc_message'
+        and document['row']['message'] == 'hello-dsar'
+        for document in documents
+    )
+
+    reused = await client.get(
+        f'/api/v1/account/requests/{request_id}/download',
+        headers=headers, params={'token': raw_token},
+    )
+    assert reused.status_code == 403
+    assert reused.json()['code'] == 'DSAR_TOKEN_INVALID'
+
+    # A second ticket whose expiry has passed is refused with a distinct code.
+    second = await client.post(
+        '/api/v1/account/requests', headers=headers, json={'type': 'export'},
+    )
+    second_id = second.json()['data']['requestId']
+    issued = await client.post(
+        f'/api/v1/account/requests/{second_id}/process', headers=headers,
+    )
+    second_token = issued.json()['data']['downloadToken']
+    with tenant_bypass('test: expire DSAR ticket'):
+        async with database.sessions.begin() as db:
+            record = await db.get(DataSubjectRequest, second_id)
+            record.expires_at = now_ms() - 1
+    expired = await client.get(
+        f'/api/v1/account/requests/{second_id}/download',
+        headers=headers, params={'token': second_token},
+    )
+    assert expired.status_code == 410
+    assert expired.json()['code'] == 'DSAR_TOKEN_EXPIRED'
+
+    invalid_type = await client.post(
+        '/api/v1/account/requests', headers=headers, json={'type': 'sell'},
+    )
+    assert invalid_type.status_code == 400
+
+    actions = {event.action for event in await _events(database, data['tenantId'])}
+    assert {'ACCOUNT_DSAR_REQUESTED', 'ACCOUNT_DSAR_COMPLETED',
+            'ACCOUNT_DSAR_DOWNLOADED'} <= actions
+
+
+async def test_dsar_erase_blocks_until_ownership_transfer_then_erases(lifecycle_app):
+    client, database, _settings, password = lifecycle_app
+    headers, data = await _login(client, password)
+    account_id = await _admin_account_id(database)
+    await _seed_account_content(database, data['tenantId'])
+    # One organization the account owns with a second member, plus the default org.
+    owned_org = await _create_org(database, account_id, slug='owned')
+    async with database.sessions.begin() as db:
+        db.add(Account(id='acc_other', email='other@example.test', password_hash='x'))
+        await db.flush()
+        db.add(User(
+            id='user_other', organization_id=owned_org, username='other',
+            account_id='acc_other', status=1,
+        ))
+        await db.flush()
+        db.add(UserOrganization(
+            account_id='acc_other', organization_id=owned_org,
+            user_id='user_other', status='ACTIVE', is_default=False,
+        ))
+    owned_headers, _ = await _login(client, password, slug='owned')
+
+    submitted = await client.post(
+        '/api/v1/account/requests', headers=owned_headers, json={'type': 'erase'},
+    )
+    assert submitted.status_code == 200, submitted.text
+    blocked_id = submitted.json()['data']['requestId']
+    blocked = await client.post(
+        f'/api/v1/account/requests/{blocked_id}/process', headers=owned_headers,
+    )
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()['code'] == 'OWNER_TRANSFER_REQUIRED'
+    with tenant_bypass('test: rejected DSAR ticket'):
+        async with database.sessions() as db:
+            assert (await db.get(DataSubjectRequest, blocked_id)).status == 'rejected'
+
+    transferred = await client.post(
+        f'/api/v1/organizations/{owned_org}/transfer-ownership',
+        headers=owned_headers,
+        json={'targetAccountId': 'acc_other', 'reason': 'DSAR erasure'},
+    )
+    assert transferred.status_code == 200, transferred.text
+    assert transferred.json()['data']['ownerAccountId'] == 'acc_other'
+    organization = await _organization(database, owned_org)
+    assert organization.owner_account_id == 'acc_other'
+
+    submitted = await client.post(
+        '/api/v1/account/requests', headers=owned_headers, json={'type': 'erase'},
+    )
+    erased = await client.post(
+        f"/api/v1/account/requests/{submitted.json()['data']['requestId']}/process",
+        headers=owned_headers,
+    )
+    assert erased.status_code == 200, erased.text
+    assert erased.json()['data']['status'] == 'completed'
+
+    with tenant_bypass('test: verify DSAR erasure'):
+        async with database.sessions() as db:
+            assert (await db.get(Account, account_id)).status == 0
+            assert await db.scalar(select(func.count()).select_from(
+                Conversation,
+            ).where(Conversation.owner_id == BOOTSTRAP_ADMIN_USER_ID)) == 0
+            assert await db.scalar(select(func.count()).select_from(
+                UserOrganization,
+            ).where(UserOrganization.account_id == account_id)) == 0
+
+    actions = [event.action for event in await _events(database, owned_org)]
+    assert actions.count('ORGANIZATION_OWNERSHIP_TRANSFERRED') == 1
+    assert actions.count('ACCOUNT_ERASED') == 1
+
+
+# ------------------------------------------------------------------ audit list API
+
+
+async def test_audit_list_filters_paginates_and_requires_org_scope(lifecycle_app):
+    client, database, _settings, password = lifecycle_app
+    headers, data = await _login(client, password)
+    organization_id = data['tenantId']
+    account_id = await _admin_account_id(database)
+
+    for _ in range(3):
+        response = await client.get(
+            f'/api/v1/organizations/{organization_id}/export', headers=headers,
+        )
+        assert response.status_code == 200
+    await client.post(
+        f'/api/v1/organizations/{organization_id}/deactivate',
+        headers=headers, json={'reason': 'audit test'},
+    )
+    # Deactivation revokes every session, including this one.
+    headers, _ = await _login(client, password)
+    await client.post(
+        f'/api/v1/organizations/{organization_id}/reactivate', headers=headers,
+    )
+
+    page_one = await client.get(
+        f'/api/v1/organizations/{organization_id}/audit-events',
+        headers=headers, params={'page': 1, 'pageSize': 2},
+    )
+    assert page_one.status_code == 200, page_one.text
+    body = page_one.json()['data']
+    assert body['page'] == 1 and body['pageSize'] == 2
+    assert len(body['items']) == 2
+    assert body['total'] >= 5  # sign-in events plus the exports and deactivation
+    assert all(item['organizationId'] == organization_id for item in body['items'])
+
+    page_two = await client.get(
+        f'/api/v1/organizations/{organization_id}/audit-events',
+        headers=headers, params={'page': 2, 'pageSize': 2},
+    )
+    assert page_two.status_code == 200
+    page_two_items = page_two.json()['data']['items']
+    assert len(page_two_items) == 2
+    assert {item['eventId'] for item in page_one.json()['data']['items']}.isdisjoint(
+        {item['eventId'] for item in page_two_items},
+    )
+
+    filtered = await client.get(
+        f'/api/v1/organizations/{organization_id}/audit-events',
+        headers=headers, params={'action': 'ORGANIZATION_EXPORTED', 'pageSize': 50},
+    )
+    assert filtered.status_code == 200
+    exports = filtered.json()['data']['items']
+    assert exports and all(item['action'] == 'ORGANIZATION_EXPORTED' for item in exports)
+    assert len(exports) == 3
+
+    cutoff = exports[0]['createTime']
+    windowed = await client.get(
+        f'/api/v1/organizations/{organization_id}/audit-events',
+        headers=headers, params={'from': cutoff, 'to': cutoff + 1},
+    )
+    assert windowed.status_code == 200
+    assert {item['eventId'] for item in windowed.json()['data']['items']} == {
+        exports[0]['eventId'],
+    }
+
+    # A session scoped to another organization cannot read this ledger.
+    async with database.sessions.begin() as db:
+        db.add(Organization(
+            id='org_elsewhere', name='Elsewhere', slug='elsewhere',
+            owner_account_id=account_id,
+        ))
+        await db.flush()
+        other_user = User(
+            id=uuid4().hex, organization_id='org_elsewhere', username='admin',
+            account_id=account_id, status=1,
+        )
+        db.add(other_user)
+        await db.flush()
+        db.add(UserOrganization(
+            account_id=account_id, organization_id='org_elsewhere',
+            user_id=other_user.id, status='ACTIVE', is_default=False,
+        ))
+    elsewhere_headers, _ = await _login(client, password, slug='elsewhere')
+    denied = await client.get(
+        f'/api/v1/organizations/{organization_id}/audit-events',
+        headers=elsewhere_headers,
+    )
+    assert denied.status_code == 403
+    assert denied.json()['code'] == 'COMMON_403'
 
 
 # ------------------------------------------------------- Wave 4 SUSPENDED regression

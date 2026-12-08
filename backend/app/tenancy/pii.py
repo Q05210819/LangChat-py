@@ -73,6 +73,7 @@ DATA_MAP: dict[str, dict[str, str]] = {
     'aigc_security_event': {'metadata_json': PII},
     'billing_events': {'payload_json': PII},
     'usage_events': {'resource_id': PII, 'run_id': BEHAVIOR},
+    'data_subject_request': {'note': PII, 'download_token': SECRET},
 }
 
 # Columns that carry a credential: exported as ``[REDACTED]`` and never restored.

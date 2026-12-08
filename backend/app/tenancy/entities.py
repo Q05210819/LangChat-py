@@ -64,6 +64,19 @@ STEP_SKIPPED = 'SKIPPED'
 
 STEP_STATUSES = (STEP_PENDING, STEP_RUNNING, STEP_DONE, STEP_FAILED, STEP_SKIPPED)
 
+# Data-subject access request (DSAR) tickets. ``type`` and ``status`` are the literal
+# lowercase values used on the wire; the table is tenant-scoped like every other
+# organization row, while the ticket itself belongs to one global account.
+DSAR_EXPORT = 'export'
+DSAR_ERASE = 'erase'
+DSAR_TYPES = (DSAR_EXPORT, DSAR_ERASE)
+
+DSAR_PENDING = 'pending'
+DSAR_IN_PROGRESS = 'in_progress'
+DSAR_COMPLETED = 'completed'
+DSAR_REJECTED = 'rejected'
+DSAR_STATUSES = (DSAR_PENDING, DSAR_IN_PROGRESS, DSAR_COMPLETED, DSAR_REJECTED)
+
 
 class TenantLifecycleEvent(Identity, Base):
     """Append-only lifecycle audit. No organization FK on purpose (kept after purge)."""
@@ -138,6 +151,43 @@ class TenantDeletionStep(Identity, Base):
     detail_json: Mapped[str] = mapped_column(Text, default='{}', server_default='{}')
     started_at: Mapped[int | None] = mapped_column(BigInteger)
     completed_at: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class DataSubjectRequest(Identity, Base):
+    """One export/erase ticket for a global account.
+
+    ``download_token`` stores only the SHA-256 hash (64 hex chars) of a one-time bearer
+    token; the raw value is returned exactly once when an export is processed. The row is
+    organization-scoped so the same RLS policy as other tenant tables applies, while
+    ``account_id`` lets the subject reach a ticket created in any organization they
+    belong to.
+    """
+
+    __tablename__ = 'data_subject_request'
+    __table_args__ = (
+        Index('ix_data_subject_request_organization_id_requested_at',
+              'organization_id', 'requested_at'),
+        Index('ix_data_subject_request_account_id_requested_at',
+              'account_id', 'requested_at'),
+        UniqueConstraint('download_token',
+                         name='data_subject_request_download_token_key'),
+    )
+
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey('organizations.id', ondelete='CASCADE'),
+    )
+    account_id: Mapped[str] = mapped_column(
+        ForeignKey('accounts.id', ondelete='CASCADE'),
+    )
+    type: Mapped[str] = mapped_column(String(10))
+    status: Mapped[str] = mapped_column(
+        String(20), default=DSAR_PENDING, server_default=DSAR_PENDING,
+    )
+    requested_at: Mapped[int] = mapped_column(BigInteger, default=now_ms)
+    completed_at: Mapped[int | None] = mapped_column(BigInteger)
+    download_token: Mapped[str | None] = mapped_column(String(64))
+    expires_at: Mapped[int | None] = mapped_column(BigInteger)
+    note: Mapped[str | None] = mapped_column(Text)
 
 
 class CheckpointThread(Identity, Base):

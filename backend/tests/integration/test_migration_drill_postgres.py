@@ -60,8 +60,8 @@ def test_small_scale_migration_drill_passes():
         assert report['seededRows'] > 0
         assert report['schema']['problems'] == []
         assert report['schema']['newTables'] == 5
-        assert report['schema']['tenantTables'] == 81
-        assert report['schema']['rlsPolicies'] == 81
+        assert report['schema']['tenantTables'] == 82
+        assert report['schema']['rlsPolicies'] == 82
         assert report['alembicCheck'] == 'stable'
         # The drill drops its own scratch database unless --keep is passed.
         admin = _admin()

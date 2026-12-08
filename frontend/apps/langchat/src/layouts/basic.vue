@@ -12,6 +12,7 @@ import {
   CircleHelp,
   Info,
   SvgGithubIcon,
+  User,
 } from '@vben/icons';
 import {
   BasicLayout,
@@ -22,8 +23,8 @@ import {
   ThemeToggle,
   UserDropdown,
 } from '@vben/layouts';
-import { preferences, updatePreferences } from '@vben/preferences';
 import { $t } from '@vben/locales';
+import { preferences, updatePreferences } from '@vben/preferences';
 import { useAccessStore, useUserStore } from '@vben/stores';
 import { openWindow } from '@vben/utils';
 
@@ -47,6 +48,13 @@ const showDot = computed(() =>
 );
 
 const menus = computed(() => [
+  {
+    handler: () => {
+      router.push({ path: '/account/settings' });
+    },
+    icon: User,
+    text: $t('menu.accountSettings'),
+  },
   {
     handler: () => {
       router.push({ path: '/about' });
