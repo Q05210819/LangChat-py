@@ -4,30 +4,41 @@ import argparse
 import hashlib
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
 import pytest
 
 from app.backup import cli
-from app.backup.crypto import ENCRYPTOR_AES, EncryptionResult, EncryptorSpec
+from app.backup.crypto import (
+    ENCRYPTOR_AES,
+    EncryptionResult,
+    EncryptorSpec,
+    key_fingerprint,
+)
 from app.backup.manifest import (
     KIND,
     BackupManifestError,
+    BackupStaleError,
     artifact_entry,
     backup_directories,
     build_manifest,
+    ensure_fresh,
     file_digest,
     latest_backup,
+    manifest_backup_key_fingerprint,
     manifest_info,
     new_staging_dir,
+    now_ms,
     publish,
     read_manifest,
+    reject_stale,
     remove_tree,
     utc_iso,
     write_manifest,
 )
-from app.backup.sources import FilePlan
+from app.backup.sources import BackupSourceError, FilePlan
 from app.settings import Settings
 
 RESULT = EncryptionResult(
@@ -228,6 +239,90 @@ def test_run_backup_records_the_active_encryption_version(tmp_path, monkeypatch)
     manifest = read_manifest(Path(summary['directory']))
     assert manifest['settings']['encryptionKeyVersion'] == 'v2'
     assert manifest['settings']['retentionDays'] == 30
+    # The manifest names the key that produced the artifacts without revealing it.
+    assert manifest_backup_key_fingerprint(manifest) == key_fingerprint(spec)
+    assert manifest['backupKey']['encryptor'] == ENCRYPTOR_AES
+    assert 'k' * 32 not in json.dumps(manifest)
+
+
+def test_reject_stale_accepts_fresh_and_rejects_old():
+    now = 1_800_000_000_000
+    reject_stale(now - 3_600_000, 48 * 3_600_000, now=now)
+    with pytest.raises(BackupStaleError, match='过期'):
+        reject_stale(now - 49 * 3_600_000, 48 * 3_600_000, now=now)
+    # None/0 disables the check for the explicit opt-in.
+    reject_stale(now - 999 * 3_600_000, None, now=now)
+    reject_stale(now - 999 * 3_600_000, 0, now=now)
+
+
+def test_latest_backup_rejects_a_stale_newest_backup(tmp_path):
+    directory = tmp_path / 'old'
+    directory.mkdir()
+    write_manifest(directory, _manifest(now_ms() - 49 * 3_600_000))
+
+    with pytest.raises(BackupStaleError, match='过期'):
+        latest_backup(tmp_path, max_age_ms=48 * 3_600_000)
+    assert latest_backup(tmp_path, max_age_ms=None) == directory
+
+
+def test_ensure_fresh_rejects_a_stale_manifest(tmp_path):
+    directory = tmp_path / 'old'
+    directory.mkdir()
+    write_manifest(directory, _manifest(now_ms() - 49 * 3_600_000))
+
+    with pytest.raises(BackupStaleError):
+        ensure_fresh(directory, 48 * 3_600_000)
+    assert ensure_fresh(directory, None)['kind'] == KIND
+
+
+def _recording_alert(tmp_path) -> tuple[str, Path]:
+    """An alert command that records the report path it was given."""
+    marker = tmp_path / 'alerted.txt'
+    script = tmp_path / 'record_alert.py'
+    script.write_text(
+        'import pathlib, sys\n'
+        'pathlib.Path(sys.argv[1]).write_text(sys.argv[2], encoding="utf-8")\n',
+        encoding='utf-8',
+    )
+    command = f'"{sys.executable}" "{script}" "{marker}"'
+    return command, marker
+
+
+def test_run_backup_failure_invokes_the_configured_alert(tmp_path, monkeypatch):
+    alert, marker = _recording_alert(tmp_path)
+    root = tmp_path / 'root'
+    monkeypatch.setattr(cli, 'Settings', lambda: Settings(_env_file=None))
+    monkeypatch.setattr(
+        cli, 'run_backup',
+        lambda _args, _settings: (_ for _ in ()).throw(BackupSourceError('pg_dump 不可用')),
+    )
+
+    exit_code = cli.main(['backup', '--out-dir', str(root), '--alert-command', alert])
+
+    assert exit_code == cli.EXIT_FAIL
+    report_path = Path(marker.read_text(encoding='utf-8'))
+    assert report_path.is_file()
+    payload = json.loads(report_path.read_text(encoding='utf-8'))
+    assert payload['status'] == 'FAIL'
+    assert 'pg_dump' in payload['error']
+
+
+def test_run_verify_failure_invokes_the_configured_alert(tmp_path, monkeypatch):
+    alert, marker = _recording_alert(tmp_path)
+    backup = tmp_path / 'backup'
+    backup.mkdir()
+    write_manifest(backup, _manifest(now_ms()))  # artifact file is intentionally absent
+    monkeypatch.setattr(cli, 'Settings', lambda: Settings(_env_file=None))
+
+    exit_code = cli.main([
+        'verify', '--backup-dir', str(backup),
+        '--out-dir', str(tmp_path / 'root'), '--alert-command', alert,
+    ])
+
+    assert exit_code == cli.EXIT_FAIL
+    report_path = Path(marker.read_text(encoding='utf-8'))
+    assert report_path.is_file()
+    assert json.loads(report_path.read_text(encoding='utf-8'))['status'] == 'FAIL'
 
 
 def test_legacy_v1_manifest_still_reads(tmp_path):

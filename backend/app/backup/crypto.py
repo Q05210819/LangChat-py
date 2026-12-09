@@ -136,6 +136,47 @@ def resolve_encryptor(
     return EncryptorSpec(ENCRYPTOR_AES, key=parse_key(key_value))
 
 
+_FINGERPRINT_DOMAIN = b'langchat-backup-key-fingerprint-v1\x00'
+
+
+def key_fingerprint(spec: EncryptorSpec) -> str:
+    """Return a non-sensitive fingerprint identifying the backup key/recipient.
+
+    The value is a domain-separated SHA-256 digest truncated to 128 bits. It is safe to
+    store in a manifest: it cannot be used to recover a 256-bit random key and it never
+    contains key bytes. An age *identity* is secret and is deliberately not fingerprinted;
+    a decrypt-only age spec therefore returns ``''`` (the decrypt attempt is the check).
+    """
+    if spec.kind == ENCRYPTOR_AES and spec.key:
+        material = _FINGERPRINT_DOMAIN + b'aes\x00' + spec.key
+    elif spec.kind == ENCRYPTOR_AGE and spec.age_recipient:
+        material = _FINGERPRINT_DOMAIN + b'age\x00' + spec.age_recipient.encode('utf-8')
+    else:
+        return ''
+    return 'sha256:' + hashlib.sha256(material).hexdigest()[:32]
+
+
+def require_matching_key(expected_fingerprint: str, spec: EncryptorSpec) -> None:
+    """Fail when the configured key is not the one that produced the backup.
+
+    Legacy manifests carry no fingerprint and keep their historical behaviour. The error
+    names fingerprints only — never a key value.
+    """
+    expected = (expected_fingerprint or '').strip()
+    if not expected:
+        return
+    actual = key_fingerprint(spec)
+    if not actual:
+        # Cannot derive a fingerprint from a decrypt-only age identity; the decryption
+        # itself will fail closed if the identity does not match.
+        return
+    if actual != expected:
+        raise BackupCryptoError(
+            f'备份密钥指纹不匹配：manifest={expected}，当前配置={actual}；'
+            '请使用生成该备份时配置的备份密钥',
+        )
+
+
 def artifact_suffix(encryptor: str) -> str:
     try:
         return _SUFFIX[encryptor]
@@ -373,6 +414,8 @@ __all__ = [
     'decrypt_stream',
     'decrypt_to_path',
     'encrypt_stream',
+    'key_fingerprint',
     'parse_key',
+    'require_matching_key',
     'resolve_encryptor',
 ]

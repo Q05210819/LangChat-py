@@ -22,11 +22,13 @@ import json
 import logging
 import shutil
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy.engine import make_url
 
 from app.backup.alembic import AlembicHeadError, alembic_head
+from app.backup.alerts import run_alert
 from app.backup.crypto import (
     ENCRYPTOR_AES,
     ENCRYPTOR_AGE,
@@ -34,7 +36,9 @@ from app.backup.crypto import (
     EncryptorSpec,
     decrypt_stream,
     encrypt_stream,
+    key_fingerprint,
     parse_key,
+    require_matching_key,
     resolve_encryptor,
 )
 from app.backup.drill import DrillError, DrillOptions, run_drill
@@ -42,12 +46,13 @@ from app.backup.manifest import (
     BackupManifestError,
     artifact_entry,
     build_manifest,
+    ensure_fresh,
     file_digest,
     latest_backup,
+    manifest_backup_key_fingerprint,
     new_staging_dir,
     now_ms,
     publish,
-    read_manifest,
     write_manifest,
 )
 from app.backup.retention import RetentionError, prune_backups
@@ -77,10 +82,15 @@ def _root(settings: Settings, override: str) -> Path:
 def _decryptor_for(manifest: dict, settings: Settings) -> EncryptorSpec:
     encryptor = str(manifest.get('encryptor') or '')
     if encryptor == ENCRYPTOR_AES:
-        return EncryptorSpec(ENCRYPTOR_AES, key=parse_key(settings.backup_encryption_key))
-    if encryptor == ENCRYPTOR_AGE:
-        return EncryptorSpec(ENCRYPTOR_AGE, age_identity=settings.backup_age_identity or '')
-    raise BackupCryptoError(f'manifest 的加密方式不受支持：{encryptor or "（空）"}')
+        spec = EncryptorSpec(ENCRYPTOR_AES, key=parse_key(settings.backup_encryption_key))
+    elif encryptor == ENCRYPTOR_AGE:
+        spec = EncryptorSpec(ENCRYPTOR_AGE, age_identity=settings.backup_age_identity or '')
+    else:
+        raise BackupCryptoError(f'manifest 的加密方式不受支持：{encryptor or "（空）"}')
+    # Select the configured key by the fingerprint recorded at backup time. A rotation
+    # that dropped the old key then fails here instead of after the first artifact.
+    require_matching_key(manifest_backup_key_fingerprint(manifest), spec)
+    return spec
 
 
 def _encryptor_for_backup(args, settings: Settings) -> EncryptorSpec:
@@ -178,6 +188,7 @@ def run_backup(args, settings: Settings) -> dict:
             retention_days=retention_days,
             artifacts=artifacts,
             skipped=skipped,
+            backup_key_fingerprint=key_fingerprint(spec),
         )
         write_manifest(staging, manifest)
         publish(staging, final)
@@ -233,19 +244,35 @@ def _artifact_path(staging: Path, base: str, spec: EncryptorSpec) -> Path:
     return staging / f'{base}{suffix}'
 
 
-def _backup_dir_from_args(args, settings: Settings) -> Path:
+def _max_age_ms(args, settings: Settings) -> int | None:
+    """Return the configured max age, or ``None`` for the explicit ``--allow-stale``."""
+    if getattr(args, 'allow_stale', False):
+        return None
+    hours = getattr(args, 'max_age_hours', None)
+    if hours is None:
+        hours = settings.backup_max_age_hours
+    if hours <= 0:
+        raise ValueError('--max-age-hours 必须大于 0；如需使用陈旧备份请显式加 --allow-stale')
+    return int(float(hours) * 3_600_000)
+
+
+def _backup_dir_from_args(
+    args, settings: Settings, *, max_age_ms: int | None = None,
+) -> Path:
     root = _root(settings, args.out_dir)
     if args.backup_dir:
         directory = Path(args.backup_dir).expanduser()
         if not directory.is_dir():
             raise BackupManifestError(f'备份目录不存在：{directory}')
         return directory
-    return latest_backup(root)
+    # Selecting "latest" must not silently pick a backup whose job stopped days ago.
+    return latest_backup(root, max_age_ms=max_age_ms)
 
 
 def run_verify(args, settings: Settings) -> dict:
-    directory = _backup_dir_from_args(args, settings)
-    manifest = read_manifest(directory)
+    max_age_ms = _max_age_ms(args, settings)
+    directory = _backup_dir_from_args(args, settings, max_age_ms=max_age_ms)
+    manifest = ensure_fresh(directory, max_age_ms)
     spec = _decryptor_for(manifest, settings)
     checks: list[dict] = []
     for entry in manifest['artifacts']:
@@ -327,7 +354,8 @@ def _iso_or_empty(epoch_ms: int) -> str:
 
 def run_drill_command(args, settings: Settings) -> dict:
     root = _root(settings, args.out_dir)
-    directory = _backup_dir_from_args(args, settings)
+    max_age_ms = _max_age_ms(args, settings)
+    directory = _backup_dir_from_args(args, settings, max_age_ms=max_age_ms)
     options = DrillOptions(
         url=args.database_url or settings.database_url,
         backup_dir=directory,
@@ -338,6 +366,9 @@ def run_drill_command(args, settings: Settings) -> dict:
         ),
         keep=bool(args.keep),
         strict=bool(args.strict),
+        allow_empty=bool(args.allow_empty),
+        max_age_hours=args.max_age_hours,
+        allow_stale=bool(args.allow_stale),
         alert_command=args.alert_command or settings.backup_alert_command or '',
     )
     report = run_drill(options, settings)
@@ -365,6 +396,20 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_freshness(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        '--max-age-hours', type=float, default=None,
+        help=(
+            '拒绝超过该小时数的备份（默认取 LANGCHAT_BACKUP_MAX_AGE_HOURS，48 小时）；'
+            '用于发现已停止运行的备份任务'
+        ),
+    )
+    parser.add_argument(
+        '--allow-stale', action='store_true',
+        help='显式允许使用超过 max-age 的陈旧备份（默认拒绝）',
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='deploy/backup.py',
@@ -382,11 +427,20 @@ def build_parser() -> argparse.ArgumentParser:
     backup.add_argument('--retention-days', type=int, default=0)
     backup.add_argument('--no-prune', action='store_true')
     backup.add_argument('--prune-dry-run', action='store_true')
+    backup.add_argument(
+        '--alert-command', default='',
+        help='失败时执行的命令，报告路径作为末位参数（默认取 LANGCHAT_BACKUP_ALERT_COMMAND）',
+    )
 
     verify = sub.add_parser('verify', help='校验备份产物摘要并确认 manifest revision')
     _add_common(verify)
     verify.add_argument('--backup-dir', default='', help='默认使用最新一份备份')
     verify.add_argument('--latest', action='store_true', help='显式选择最新一份（默认）')
+    _add_freshness(verify)
+    verify.add_argument(
+        '--alert-command', default='',
+        help='失败时执行的命令，报告路径作为末位参数（默认取 LANGCHAT_BACKUP_ALERT_COMMAND）',
+    )
 
     prune = sub.add_parser('prune', help='按 manifest 时间删除过期备份')
     _add_common(prune)
@@ -399,13 +453,52 @@ def build_parser() -> argparse.ArgumentParser:
     drill.add_argument('--latest', action='store_true', help='显式选择最新一份（默认）')
     drill.add_argument('--scratch-prefix', default='')
     drill.add_argument('--keep', action='store_true', help='保留 scratch 数据库以便人工检查')
-    drill.add_argument('--strict', action='store_true', help='跳过项（空表/无密钥）视为失败')
+    drill.add_argument(
+        '--allow-empty', action='store_true',
+        help='允许空表/空密钥检查通过（仅用于确认的空部署；默认空数据视为失败）',
+    )
+    drill.add_argument(
+        '--strict', action='store_true',
+        help='所有跳过项一律视为失败（优先于 --allow-empty）',
+    )
+    _add_freshness(drill)
     drill.add_argument('--alert-command', default='', help='失败时执行的命令，报告路径作为末位参数')
     return parser
 
 
 def _fail(message: str) -> dict:
     return {'status': 'FAIL', 'error': message}
+
+
+def _write_failure_report(root: Path, command: str, summary: dict) -> Path:
+    """Persist the failure summary so the alert command can inspect it."""
+    reports = root / 'backup-reports'
+    reports.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')
+    path = reports / f'{stamp}-{command}.json'
+    path.write_text(
+        json.dumps(summary, ensure_ascii=False, sort_keys=True) + '\n', encoding='utf-8',
+    )
+    return path
+
+
+def _alert_failure(args, settings: Settings, command: str, summary: dict) -> dict:
+    """Run the configured alert command for a failed backup/verify.
+
+    The drill alerts itself (it has a report path on disk already); this covers the other
+    two commands so a failing nightly backup is never silent.
+    """
+    command_line = getattr(args, 'alert_command', '') or settings.backup_alert_command or ''
+    if not command_line.strip():
+        return {'configured': False}
+    root = _root(settings, args.out_dir)
+    try:
+        report_path = _write_failure_report(root, command, summary)
+        summary['reportPath'] = str(report_path)
+    except OSError as exc:
+        summary['reportWriteError'] = type(exc).__name__
+        report_path = root / 'backup-reports' / f'{command}-failure.json'
+    return run_alert(command_line, report_path)
 
 
 def _safe_message(exc: BaseException, url: str) -> str:
@@ -444,8 +537,12 @@ def main(argv: list[str] | None = None) -> int:
         DrillError, RetentionError, OSError, ValueError,
     ) as exc:
         summary = _fail(_safe_message(exc, url))
+        if args.command in ('backup', 'verify'):
+            summary['alert'] = _alert_failure(args, settings, args.command, summary)
         print(json.dumps(summary, ensure_ascii=False, sort_keys=True))
         return EXIT_FAIL
+    if summary.get('status') != 'PASS' and args.command in ('backup', 'verify'):
+        summary['alert'] = _alert_failure(args, settings, args.command, summary)
     print(json.dumps(summary, ensure_ascii=False, sort_keys=True))
     return EXIT_OK if summary.get('status') == 'PASS' else EXIT_FAIL
 

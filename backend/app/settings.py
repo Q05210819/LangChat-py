@@ -348,6 +348,10 @@ class Settings(BaseSettings):
         default='langchat_restore_drill_', min_length=1, max_length=40,
     )
     backup_alert_command: str = ''
+    # Verify/drill refuse a backup older than this unless the operator passes the explicit
+    # ``--allow-stale`` opt-in. 48h catches a nightly job that stopped without turning a
+    # stale restore into a green drill.
+    backup_max_age_hours: float = Field(default=48, gt=0)
 
     @property
     def encryption_key_ring(self) -> dict[str, SecretStr]:
