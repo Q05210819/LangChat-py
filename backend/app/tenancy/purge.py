@@ -25,10 +25,11 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Awaitable, Callable
 
-from sqlalchemy import bindparam, delete, select, text, update
+from sqlalchemy import bindparam, delete, inspect, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import PlatformError
@@ -258,12 +259,18 @@ async def _step_memory_and_runtime(db: AsyncSession, ctx: PurgeContext) -> dict:
 
 
 async def _saver_table_exists(db: AsyncSession, name: str) -> bool:
-    if db.get_bind().dialect.name != 'postgresql':
-        return False
-    found = await db.scalar(
-        text('SELECT to_regclass(:name) IS NOT NULL'), {'name': name},
-    )
-    return bool(found)
+    bind = db.get_bind()
+    if bind.dialect.name == 'postgresql':
+        found = await db.scalar(
+            text('SELECT to_regclass(:name) IS NOT NULL'), {'name': name},
+        )
+        return bool(found)
+    # The saver tables are not in ORM metadata, so their presence is discovered on the
+    # live connection. Postgres uses ``to_regclass``; other dialects (SQLite in tests)
+    # use the portable inspector.
+    return bool(await db.run_sync(
+        lambda sync_session: inspect(sync_session.connection()).has_table(name),
+    ))
 
 
 async def _delete_by_thread(
@@ -280,6 +287,27 @@ async def _delete_by_thread(
     return deleted
 
 
+async def delete_saver_rows(
+    db: AsyncSession, thread_ids: Iterable[str],
+) -> dict[str, int]:
+    """Delete LangGraph saver rows for ``thread_ids`` inside the caller's transaction.
+
+    Shared by the tenant purge (step 6) and account erasure. The saver tables are not
+    part of ORM metadata, so they can only be addressed by thread id, and the caller must
+    delete them *before* removing the run rows that carry that mapping. Only the three
+    thread-keyed tables are touched: ``checkpoint_migrations`` is global schema state and
+    has no ``thread_id`` column.
+    """
+    unique = sorted({thread for thread in thread_ids if thread})
+    counts: dict[str, int] = {}
+    if not unique:
+        return counts
+    for table in _SAVER_TABLES:
+        if await _saver_table_exists(db, table):
+            counts[table] = await _delete_by_thread(db, table, unique)
+    return counts
+
+
 async def _step_checkpoints(db: AsyncSession, ctx: PurgeContext) -> dict:
     organization_id = ctx.organization_id
     thread_ids = (await db.execute(select(CheckpointThread.thread_id).where(
@@ -291,10 +319,7 @@ async def _step_checkpoints(db: AsyncSession, ctx: PurgeContext) -> dict:
     ))).scalars().all()
     unique = sorted({thread for thread in [*thread_ids, *run_threads] if thread})
 
-    counts: dict[str, int] = {}
-    for table in _SAVER_TABLES:
-        if unique and await _saver_table_exists(db, table):
-            counts[table] = await _delete_by_thread(db, table, unique)
+    counts: dict[str, int] = await delete_saver_rows(db, unique)
 
     for model in (RunEventRow, RunCheckpointRef, Run):
         result = await db.execute(delete(model).where(model.organization_id == organization_id))
@@ -643,6 +668,7 @@ __all__ = [
     'PurgeJobHandler',
     'cancel_deletion',
     'create_deletion',
+    'delete_saver_rows',
     'enqueue_purge_job',
     'fail_queued_purge_jobs',
 ]

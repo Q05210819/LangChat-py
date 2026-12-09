@@ -51,12 +51,19 @@ from app.media.entities import MediaTask
 from app.memory.entities import ConversationSummary, Memory, MemoryEmbedding, MemorySetting
 from app.observability.entities import ModelCall
 from app.prompts.entities import PromptTemplate
-from app.runtime.entities import Conversation, Message, Run, RunEventRow
+from app.runtime.entities import (
+    Conversation,
+    Message,
+    Run,
+    RunCheckpointRef,
+    RunEventRow,
+)
 from app.sandbox.entities import SandboxExecution
 from app.settings import Settings
 from app.skills.entities import Skill
 from app.tenancy.audit import record_lifecycle_event
-from app.tenancy.entities import DataSubjectRequest
+from app.tenancy.entities import CheckpointThread, DataSubjectRequest
+from app.tenancy.purge import delete_saver_rows
 from app.workflows.entities import Workflow, WorkflowTemplate
 from app.workspace.entities import Workspace, WorkspaceFile
 
@@ -158,8 +165,30 @@ async def erase_account(
         Notification.recipient_user_id.in_(user_ids),
     )))
 
-    # 3. Runtime content. Child rows are deleted while their parent subqueries still see
-    # the parents; conversation/run cascades then remove anything left.
+    # 3. Runtime content. LangGraph saver rows are keyed only by thread id, and the run
+    # row is the last pointer to that mapping, so the saver state and the mapping rows are
+    # removed *before* the runs below. ``delete_saver_rows`` is shared with the tenant
+    # purge; the caller (this transaction) owns the delete.
+    subject_run_rows = (await db.execute(select(
+        Run.id, Run.checkpoint_thread_id,
+    ).where(Run.principal_id.in_(user_ids)))).all()
+    subject_run_ids = [row[0] for row in subject_run_rows]
+    thread_ids = {row[1] for row in subject_run_rows if row[1]}
+    if subject_run_ids:
+        thread_ids.update((await db.execute(select(CheckpointThread.thread_id).where(
+            CheckpointThread.run_id.in_(subject_run_ids),
+        ))).scalars().all())
+    counts['checkpointSaverRows'] = sum(
+        (await delete_saver_rows(db, thread_ids)).values(),
+    )
+    if subject_run_ids:
+        note('runCheckpointRefs', await db.execute(delete(RunCheckpointRef).where(
+            RunCheckpointRef.run_id.in_(subject_run_ids),
+        )))
+    if thread_ids:
+        note('checkpointThreads', await db.execute(delete(CheckpointThread).where(
+            CheckpointThread.thread_id.in_(thread_ids),
+        )))
     note('modelCalls', await db.execute(delete(ModelCall).where(
         ModelCall.run_id.in_(subject_runs),
     )))

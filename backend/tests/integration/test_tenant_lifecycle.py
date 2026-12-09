@@ -14,7 +14,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import func, select
+from sqlalchemy import Delete, event, func, select, text
 
 import app.main  # noqa: F401  (register every ORM model before create_all)
 from app.agents.entities import Agent
@@ -35,8 +35,9 @@ from app.jobs.entities import Job
 from app.jobs.registry import JobContext
 from app.main import create_app
 from app.memory.entities import Memory
-from app.runtime.entities import Conversation, Message
+from app.runtime.entities import Conversation, Message, Run, RunCheckpointRef
 from app.settings import Settings
+from app.tenancy.account_export import account_export_table_names
 from app.tenancy.context import tenant_bypass
 from app.tenancy.entities import (
     DELETION_CANCELED,
@@ -165,6 +166,55 @@ async def _seed_account_content(database, organization_id: str) -> dict[str, str
             owner_id=BOOTSTRAP_ADMIN_USER_ID, content='remember-this',
         ))
     return ids
+
+
+# The LangGraph saver tables are created by the production migration, not by ORM metadata,
+# and are addressed by thread id only. Mirror the minimal production shape here so the
+# erase path's raw-SQL cleanup can be exercised against a real table.
+_SAVER_TABLE_DDL = (
+    'CREATE TABLE IF NOT EXISTS checkpoints (thread_id TEXT NOT NULL, '
+    'checkpoint_ns TEXT NOT NULL, checkpoint_id TEXT NOT NULL, '
+    'PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id))',
+    'CREATE TABLE IF NOT EXISTS checkpoint_blobs (thread_id TEXT NOT NULL, '
+    'checkpoint_ns TEXT NOT NULL, channel TEXT NOT NULL, version TEXT NOT NULL, '
+    'PRIMARY KEY (thread_id, checkpoint_ns, channel, version))',
+    'CREATE TABLE IF NOT EXISTS checkpoint_writes (thread_id TEXT NOT NULL, '
+    'checkpoint_ns TEXT NOT NULL, checkpoint_id TEXT NOT NULL, task_id TEXT NOT NULL, '
+    'idx INTEGER NOT NULL, '
+    'PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, idx))',
+)
+_SAVER_TABLES = ('checkpoints', 'checkpoint_blobs', 'checkpoint_writes')
+_SAVER_COUNT_SQL = {
+    table: text(f'SELECT COUNT(*) FROM {table} WHERE thread_id = :thread')
+    for table in _SAVER_TABLES
+}
+
+
+async def _seed_saver_rows(database, threads: list[str]) -> None:
+    async with database.engine.begin() as connection:
+        for ddl in _SAVER_TABLE_DDL:
+            await connection.execute(text(ddl))
+        for thread in threads:
+            await connection.execute(text(
+                "INSERT INTO checkpoints (thread_id, checkpoint_ns, checkpoint_id) "
+                "VALUES (:thread, '', :checkpoint)",
+            ), {'thread': thread, 'checkpoint': f'ckpt-{thread}'})
+            await connection.execute(text(
+                "INSERT INTO checkpoint_blobs (thread_id, checkpoint_ns, channel, version) "
+                "VALUES (:thread, '', 'messages', '1')",
+            ), {'thread': thread})
+            await connection.execute(text(
+                'INSERT INTO checkpoint_writes '
+                '(thread_id, checkpoint_ns, checkpoint_id, task_id, idx) '
+                "VALUES (:thread, '', :checkpoint, 'task', 0)",
+            ), {'thread': thread, 'checkpoint': f'ckpt-{thread}'})
+
+
+async def _saver_row_count(database, table: str, thread_id: str) -> int:
+    async with database.engine.connect() as connection:
+        return int(await connection.scalar(
+            _SAVER_COUNT_SQL[table], {'thread': thread_id},
+        ) or 0)
 
 
 async def _create_org(
@@ -838,6 +888,113 @@ async def test_account_erase_anonymises_and_erases_content(lifecycle_app):
     assert [event.action for event in events].count('ACCOUNT_ERASED') == 1
     erased = next(event for event in events if event.action == 'ACCOUNT_ERASED')
     assert json.loads(erased.detail_json) == {'accountId': account_id}
+
+
+async def test_account_erase_removes_langgraph_saver_state(lifecycle_app):
+    client, database, _settings, password = lifecycle_app
+    headers, data = await _login(client, password)
+    organization_id = data['tenantId']
+    run_id = uuid4().hex
+    subject_thread = f'thread-{uuid4().hex}'
+    other_thread = f'thread-{uuid4().hex}'
+    checkpoint_id = f'ckpt-{uuid4().hex}'
+
+    async with database.sessions.begin() as db:
+        db.add(Run(
+            id=run_id, organization_id=organization_id,
+            principal_id=BOOTSTRAP_ADMIN_USER_ID, status='SUCCEEDED',
+            checkpoint_thread_id=subject_thread,
+        ))
+        await db.flush()
+        db.add(CheckpointThread(
+            organization_id=organization_id, thread_id=subject_thread,
+            run_id=run_id, scope='run',
+        ))
+        db.add(RunCheckpointRef(
+            organization_id=organization_id, run_id=run_id,
+            checkpoint_id=checkpoint_id, namespace='', schema_version=1,
+        ))
+    await _seed_saver_rows(database, [subject_thread, other_thread])
+
+    response = await client.post('/api/v1/account/erase', headers=headers)
+    assert response.status_code == 200, response.text
+
+    # The saver blobs and the thread mapping are gone; another thread's state survives.
+    for table in _SAVER_TABLES:
+        assert await _saver_row_count(database, table, subject_thread) == 0
+        assert await _saver_row_count(database, table, other_thread) == 1
+
+    with tenant_bypass('test: verify saver erasure'):
+        async with database.sessions() as db:
+            assert await db.get(Run, run_id) is None
+            assert await db.scalar(select(func.count()).select_from(
+                CheckpointThread,
+            ).where(CheckpointThread.thread_id == subject_thread)) == 0
+            assert await db.scalar(select(func.count()).select_from(
+                RunCheckpointRef,
+            ).where(RunCheckpointRef.run_id == run_id)) == 0
+
+
+async def test_account_export_covers_every_table_erasure_deletes(lifecycle_app):
+    client, database, _settings, password = lifecycle_app
+    headers, data = await _login(client, password)
+    account_id = await _admin_account_id(database)
+    await _seed_account_content(database, data['tenantId'])
+    # A run with a thread mapping makes the erase path emit the checkpoint-mapping
+    # deletes too, so parity covers ``aigc_checkpoint_thread``/``aigc_run_checkpoint_ref``.
+    run_id = uuid4().hex
+    thread_id = f'thread-{uuid4().hex}'
+    async with database.sessions.begin() as db:
+        db.add(Run(
+            id=run_id, organization_id=data['tenantId'],
+            principal_id=BOOTSTRAP_ADMIN_USER_ID, status='SUCCEEDED',
+            checkpoint_thread_id=thread_id,
+        ))
+        await db.flush()
+        db.add(CheckpointThread(
+            organization_id=data['tenantId'], thread_id=thread_id,
+            run_id=run_id, scope='run',
+        ))
+        db.add(RunCheckpointRef(
+            organization_id=data['tenantId'], run_id=run_id,
+            checkpoint_id=f'ckpt-{uuid4().hex}', namespace='', schema_version=1,
+        ))
+
+    # The bundle is computed before erasure: memberships are deleted by the erase, so a
+    # parity check that recomputed them afterwards could never describe what was erased.
+    with tenant_bypass('test: compute account export coverage'):
+        async with database.sessions() as db:
+            exported = await account_export_table_names(db, account_id)
+
+    # Capture the ORM DELETE targets the erase path actually executes. Raw saver deletes
+    # are excluded because those tables are not ORM metadata and hold no exportable rows.
+    deleted: set[str] = set()
+
+    def capture(_conn, clauseelement, _multiparams, _params, _execution_options):
+        table = getattr(clauseelement, 'table', None)
+        if isinstance(clauseelement, Delete) and table is not None:
+            deleted.add(table.name)
+
+    event.listen(database.engine.sync_engine, 'before_execute', capture)
+    try:
+        response = await client.post('/api/v1/account/erase', headers=headers)
+    finally:
+        event.remove(database.engine.sync_engine, 'before_execute', capture)
+    assert response.status_code == 200, response.text
+
+    # Sanity: the erase really did delete subject-owned tables, not just account rows.
+    assert {
+        'aigc_agent', 'aigc_knowledge', 'aigc_docs', 'aigc_prompt_template',
+        'aigc_workflow', 'aigc_skill', 'aigc_datasource', 'aigc_query_review',
+        'aigc_openapi_connector', 'aigc_notification', 'aigc_content_check',
+        'aigc_checkpoint_thread', 'aigc_run_checkpoint_ref',
+        'organization_invitations',
+    } <= deleted
+    missing = deleted - exported
+    assert not missing, (
+        'erase deletes tables the account export never selects: '
+        f'{sorted(missing)}'
+    )
 
 
 async def test_account_erase_requires_ownership_transfer(lifecycle_app):
