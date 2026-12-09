@@ -650,3 +650,64 @@ async def test_xinchuang_driver_is_not_enabled_and_live_mysql_is_skipped(m5_app)
             '无独立服务器且未配置 M5_MYSQL_DSN：MySQL 真实连接测试跳过；'
             '信创数据库 owner 未指定，信创驱动未启用',
         )
+
+
+async def test_undecryptable_bind_params_are_unavailable_in_dto_but_execute_stays_loud(
+    m5_app,
+):
+    """Wave C: a lost key must be visible in the DTO and still fail the execute path.
+
+    The summary must not decay into ``[]`` ("no parameters"); it reports ``unavailable``.
+    Executing the same review still raises ``ANALYSIS_CREDENTIAL_INVALID`` instead of
+    running with silently-missing parameters. Values stay fake and never surface.
+    """
+    client, app, demo_db = m5_app
+    ops = await login(client, 'ops')
+    alice = await login(client, 'alice')
+    datasource_id = await insert_sqlite_datasource(app, demo_db)
+    model = (await client.post(
+        f'/api/v1/datasources/{datasource_id}/semantic-models', headers=ops,
+        json={'name': '参数语义', 'definition': DEFINITION},
+    )).json()['data']
+
+    prepared = await client.post(
+        f'/api/v1/datasources/{datasource_id}/query/prepare', headers=alice,
+        json={
+            'sql': 'SELECT name, score FROM users',
+            'semanticModelId': model['id'],
+            'bindParams': {'tenant_id': 'fake-tenant'},
+        },
+    )
+    assert prepared.status_code == 200, prepared.text
+    review_id = prepared.json()['data']['id']
+    assert prepared.json()['data']['bindParamSummaryStatus'] == 'available'
+
+    approved = await client.post(
+        f'/api/v1/query-reviews/{review_id}/approve', headers=ops,
+        json={'approvedHash': prepared.json()['data']['sqlHash']},
+    )
+    assert approved.status_code == 200, approved.text
+
+    # Simulate a key ring that no longer holds the version the parameters were sealed with.
+    from app.analysis.entities import QueryReview as QueryReviewEntity
+
+    async with app.state.database.sessions.begin() as db:
+        row = await db.get(QueryReviewEntity, review_id)
+        row.bind_params_key_version = 'v9'
+        ciphertext = row.bind_params_ciphertext
+
+    fetched = await client.get(f'/api/v1/query-reviews/{review_id}', headers=alice)
+    assert fetched.status_code == 200, fetched.text
+    body = fetched.json()['data']
+    assert body['bindParamSummaryStatus'] == 'unavailable'
+    assert body['bindParamSummary'] is None
+    rendered = json.dumps(body)
+    assert 'fake-tenant' not in rendered
+    assert ciphertext not in rendered
+
+    executed = await client.post(
+        f'/api/v1/query-reviews/{review_id}/execute', headers=alice,
+        json={'idempotencyKey': 'k-undecryptable'},
+    )
+    assert executed.status_code == 500, executed.text
+    assert executed.json()['code'] == 'ANALYSIS_CREDENTIAL_INVALID'
