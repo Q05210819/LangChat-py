@@ -129,7 +129,8 @@ uv run python ../deploy/backup.py verify --backup-dir data/backups/20261208T0315
 
 逐个产物比对密文大小/SHA256，解密后比对明文大小/SHA256，并核对 manifest 的
 `alembicRevision` 等于**当前代码**的 Alembic head。任何一项不一致即 FAIL（退出码 1）。
-校验只在内存中解密，不落明文文件。
+超过 `LANGCHAT_BACKUP_MAX_AGE_HOURS`（默认 48 小时）的备份同样 FAIL，除非显式加
+`--allow-stale`。校验只在内存中解密，不落明文文件；失败时触发与 `drill` 相同的告警命令。
 
 ## 5. 保留
 
@@ -152,25 +153,35 @@ uv run python ../deploy/backup.py prune              # 删除过期备份
 ```bash
 uv run python ../deploy/backup.py drill              # 恢复最新备份并跑 smoke
 uv run python ../deploy/backup.py drill --keep       # 保留 scratch 库供人工检查
-uv run python ../deploy/backup.py drill --strict     # 跳过项视为失败
+uv run python ../deploy/backup.py drill --allow-empty  # 明确确认这是空部署
+uv run python ../deploy/backup.py drill --strict     # 跳过项一律失败（优先于 --allow-empty）
 ```
 
 行为：
 
 1. 生成本地校验过的 scratch 库名（前缀 + UTC 时间 + 随机 token，仅 `[a-z0-9_]`），并与源库
    及 `postgres`/`template0`/`template1` 比较；已存在则拒绝覆盖。
-2. `CREATE DATABASE` 后，**在内存中解密**数据库产物并流式送入 `pg_restore` stdin；不落明文
-   dump 文件。随后比对解密后的大小/SHA256 与 manifest。
-3. 检查恢复库的 `alembic_version` 等于 manifest 的代码 head，然后执行 smoke：
-   - `session-read`：会话 JOIN 用户/账户可读（空部署记为 PASS，schema 关联可用）；
-   - `file-download`：取一条有效文件记录，从 files/S3 tar 中流式读取对象并比对 size/SHA256；
-   - `credential-decrypt`：取一条凭据，用该行 `key_version` 对应的钥匙实际解密（旧部署即部署主密钥；空部署记为 PASS）。
-4. 默认在 `finally` 删除 scratch 库（`DROP DATABASE ... WITH (FORCE)`，失败时降级重试）；
+2. 备份默认必须足够新：超过 `LANGCHAT_BACKUP_MAX_AGE_HOURS`（默认 48 小时）直接 FAIL，
+   用于发现“备份任务已悄悄停止”。确认要使用旧备份时显式加 `--allow-stale`；也可用
+   `--max-age-hours` 覆盖上限。`verify` 在选择“最新一份”时执行同样的检查。
+3. `CREATE DATABASE` 后，**在内存中解密**数据库产物并流式送入 `pg_restore` stdin；不落明文
+   dump 文件。随后比对解密后的大小/SHA256 与 manifest；manifest 含备份密钥指纹，
+   与当前配置不匹配时在解密前就失败（指纹可公开，不含密钥）。
+4. 检查恢复库的 `alembic_version` 等于 manifest 的代码 head，然后执行 smoke：
+   - `session-read`：会话 JOIN 用户/账户可读（**空表默认 FAIL**）；
+   - `file-download`：取一条有效文件记录，从 files/S3 tar 中流式读取对象并比对 size/SHA256
+     （**空表默认 FAIL**）；
+   - `credential-decrypt`：取一条凭据，用该行 `key_version` 对应的钥匙实际解密
+     （**空表默认 FAIL**）。
+   空部署必须显式加 `--allow-empty` 才会通过；`--strict` 会覆盖 `--allow-empty`。
+5. 默认在 `finally` 删除 scratch 库（`DROP DATABASE ... WITH (FORCE)`，失败时降级重试）；
    `--keep` 保留。
-5. 报告写入 `<LANGCHAT_BACKUP_ROOT>/drill-reports/<UTC>-<pass|fail>.json`，同名 `.log` 摘要。
+6. 报告写入 `<LANGCHAT_BACKUP_ROOT>/drill-reports/<UTC>-<pass|fail>.json`，同名 `.log` 摘要。
    报告只含库名、revision、摘要、状态与耗时，**不含凭据/密文/连接串**。失败时若配置了
-   `LANGCHAT_BACKUP_ALERT_COMMAND`，执行该 argv 并把报告路径作为末位参数。
-6. 只有状态 PASS 才退出 0；FAIL/异常退出 1。
+   `LANGCHAT_BACKUP_ALERT_COMMAND`（或 `--alert-command`），执行该 argv 并把报告路径作为
+   末位参数。`backup` 与 `verify` 失败时同样触发告警，失败摘要写入
+   `<LANGCHAT_BACKUP_ROOT>/backup-reports/`。
+7. 只有状态 PASS 才退出 0；FAIL/异常退出 1（包括陈旧备份与空数据）。
 
 建议每周至少一次演练。RTO/RPO 的实测值以报告的 `elapsedSeconds` 为准。
 

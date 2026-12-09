@@ -41,6 +41,14 @@ class BackupManifestError(RuntimeError):
     """The directory is not one of our complete backups."""
 
 
+class BackupStaleError(BackupManifestError):
+    """The selected backup is older than the configured maximum age.
+
+    A nightly backup that silently stops looks exactly like a healthy one until someone
+    restores it; refusing stale input by default turns that into a visible failure.
+    """
+
+
 @dataclass(frozen=True)
 class ManifestInfo:
     directory: Path
@@ -55,6 +63,49 @@ def now_ms() -> int:
 
 def utc_iso(epoch_ms: int) -> str:
     return datetime.fromtimestamp(epoch_ms / 1000, tz=UTC).isoformat().replace('+00:00', 'Z')
+
+
+def backup_age_ms(created_at: int, *, now: int | None = None) -> int:
+    """Age of a backup in milliseconds, clamped at zero for clock skew."""
+    reference = now if now is not None else now_ms()
+    return max(0, reference - int(created_at))
+
+
+def reject_stale(
+    created_at: int, max_age_ms: int | None, *, now: int | None = None,
+) -> None:
+    """Raise :class:`BackupStaleError` when the backup exceeds ``max_age_ms``.
+
+    ``max_age_ms`` of ``None``/``0`` disables the check; the CLI exposes that only through
+    the explicit ``--allow-stale`` opt-in.
+    """
+    if not max_age_ms or max_age_ms <= 0:
+        return
+    age = backup_age_ms(created_at, now=now)
+    if age <= max_age_ms:
+        return
+    raise BackupStaleError(
+        f'备份已过期：生成于 {utc_iso(int(created_at))}，距今 {age / 3_600_000:.1f} 小时，'
+        f'超过上限 {max_age_ms / 3_600_000:.1f} 小时；'
+        '请确认备份任务是否仍在运行，或显式允许使用陈旧备份（--allow-stale）',
+    )
+
+
+def ensure_fresh(
+    directory: Path, max_age_ms: int | None, *, now: int | None = None,
+) -> dict:
+    """Read a manifest and reject it when older than ``max_age_ms``."""
+    manifest = read_manifest(directory)
+    reject_stale(int(manifest.get('createdAt') or 0), max_age_ms, now=now)
+    return manifest
+
+
+def manifest_backup_key_fingerprint(manifest: dict) -> str:
+    """Return the non-sensitive backup-key fingerprint recorded in a manifest."""
+    section = manifest.get('backupKey')
+    if isinstance(section, dict):
+        return str(section.get('fingerprint') or '')
+    return ''
 
 
 def file_digest(path: Path) -> tuple[int, str]:
@@ -125,6 +176,7 @@ def build_manifest(
     retention_days: int,
     artifacts: list[dict],
     skipped: list[dict],
+    backup_key_fingerprint: str = '',
 ) -> dict:
     return {
         'schemaVersion': SCHEMA_VERSION,
@@ -145,6 +197,14 @@ def build_manifest(
         'settings': {
             'encryptionKeyVersion': encryption_active_version,
             'retentionDays': retention_days,
+        },
+        # A non-sensitive identifier for the backup key/recipient (a domain-separated
+        # digest, never the key). Verify/drill select the configured key by this value so
+        # a rotation that leaves the old key behind fails loudly instead of after the
+        # first artifact.
+        'backupKey': {
+            'encryptor': encryptor,
+            'fingerprint': backup_key_fingerprint,
         },
         'artifacts': artifacts,
         'skipped': skipped,
@@ -202,7 +262,9 @@ def backup_directories(root: Path) -> list[Path]:
     return found
 
 
-def latest_backup(root: Path) -> Path:
+def latest_backup(
+    root: Path, *, max_age_ms: int | None = None, now: int | None = None,
+) -> Path:
     directories = backup_directories(root)
     if not directories:
         raise BackupManifestError(f'没有可用的备份目录：{root}')
@@ -210,7 +272,9 @@ def latest_backup(root: Path) -> Path:
         (manifest_info(directory) for directory in directories),
         key=lambda item: item.created_at,
     )
-    return info[-1].directory
+    newest = info[-1]
+    reject_stale(newest.created_at, max_age_ms, now=now)
+    return newest.directory
 
 
 def remove_tree(directory: Path, root: Path) -> None:
@@ -227,17 +291,22 @@ __all__ = [
     'MANIFEST_NAME',
     'SCHEMA_VERSION',
     'BackupManifestError',
+    'BackupStaleError',
     'ManifestInfo',
     'artifact_entry',
+    'backup_age_ms',
     'backup_directories',
     'build_manifest',
+    'ensure_fresh',
     'file_digest',
     'latest_backup',
+    'manifest_backup_key_fingerprint',
     'manifest_info',
     'new_staging_dir',
     'now_ms',
     'publish',
     'read_manifest',
+    'reject_stale',
     'remove_tree',
     'utc_iso',
     'write_manifest',

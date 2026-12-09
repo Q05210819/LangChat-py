@@ -15,9 +15,13 @@ Safety rails, in order of importance:
 
 Smoke checks read the *restored* database: a session joins its user/account, a stored
 file row is matched against the bytes inside the files tar and SHA-256 compared, and a
-credential row is decrypted with the deployment master key. Missing data is reported as
-``skipped`` so an empty-but-consistent deployment can still pass; ``--strict`` turns
-skips into failures.
+credential row is decrypted with the deployment master key. Empty data (no session,
+credential or file rows) is a **failure** by default: an empty backup must never produce a
+green drill. ``--allow-empty`` is the explicit opt-in for a genuinely empty deployment;
+``--strict`` still fails empty checks even with that flag.
+
+The backup must also be fresh: ``LANGCHAT_BACKUP_MAX_AGE_HOURS`` (default 48) bounds its
+age, and ``--allow-stale`` is the explicit opt-in for older input.
 
 The module is operator tooling, not API code: it is imported by ``app.backup.cli`` only.
 """
@@ -29,7 +33,6 @@ import json
 import logging
 import re
 import secrets
-import shlex
 import shutil
 import subprocess
 import tarfile
@@ -44,6 +47,7 @@ import psycopg
 from sqlalchemy.engine import make_url
 
 from app.auth.credentials import CredentialService, EncryptedSecret
+from app.backup.alerts import run_alert
 from app.backup.crypto import (
     ENCRYPTOR_AES,
     ENCRYPTOR_AGE,
@@ -51,8 +55,15 @@ from app.backup.crypto import (
     EncryptorSpec,
     decrypt_stream,
     parse_key,
+    require_matching_key,
 )
-from app.backup.manifest import BackupManifestError, read_manifest, utc_iso
+from app.backup.manifest import (
+    BackupManifestError,
+    manifest_backup_key_fingerprint,
+    read_manifest,
+    reject_stale,
+    utc_iso,
+)
 from app.backup.sources import _run_capture, _sanitize, docker_available
 from app.settings import Settings
 
@@ -76,6 +87,9 @@ class DrillOptions:
     pg_container: str = ''
     keep: bool = False
     strict: bool = False
+    allow_empty: bool = False
+    max_age_hours: float | None = None
+    allow_stale: bool = False
     alert_command: str = ''
 
 
@@ -277,13 +291,16 @@ def _stream_to_restore(
 def _decryptor(manifest: dict, settings: Settings) -> EncryptorSpec:
     encryptor = str(manifest.get('encryptor') or '')
     if encryptor == ENCRYPTOR_AES:
-        return EncryptorSpec(ENCRYPTOR_AES, key=parse_key(settings.backup_encryption_key))
-    if encryptor == ENCRYPTOR_AGE:
-        return EncryptorSpec(
+        spec = EncryptorSpec(ENCRYPTOR_AES, key=parse_key(settings.backup_encryption_key))
+    elif encryptor == ENCRYPTOR_AGE:
+        spec = EncryptorSpec(
             ENCRYPTOR_AGE,
             age_identity=(settings.backup_age_identity or ''),
         )
-    raise DrillError(f'manifest 的加密方式不受支持：{encryptor or "（空）"}')
+    else:
+        raise DrillError(f'manifest 的加密方式不受支持：{encryptor or "（空）"}')
+    require_matching_key(manifest_backup_key_fingerprint(manifest), spec)
+    return spec
 
 
 def _artifact(manifest: dict, kind: str) -> dict | None:
@@ -327,7 +344,13 @@ def _restore_command(parsed, scratch: str, container: str) -> tuple[list[str], s
     return command, 'pg_restore'
 
 
-def _check_session(target) -> Check:
+def _empty_check(name: str, detail: str, allow_empty: bool) -> Check:
+    if allow_empty:
+        return Check(name, 'PASS', f'{detail}（--allow-empty）')
+    return Check(name, 'FAIL', f'{detail}；如确属空部署请显式加 --allow-empty')
+
+
+def _check_session(target, *, allow_empty: bool = False) -> Check:
     try:
         rows = target.fetch(
             'SELECT s.id, s.account_id, u.username FROM sessions s '
@@ -337,11 +360,11 @@ def _check_session(target) -> Check:
     except DrillError as exc:
         return Check('session-read', 'FAIL', str(exc))
     if not rows:
-        return Check('session-read', 'PASS', '空部署：没有会话行（schema 与关联可用）')
+        return _empty_check('session-read', '空部署：没有会话行（schema 与关联可用）', allow_empty)
     return Check('session-read', 'PASS', f'读取到会话 {rows[0][0]}（用户 {rows[0][2]}）')
 
 
-def _check_credential(target, settings: Settings) -> Check:
+def _check_credential(target, settings: Settings, *, allow_empty: bool = False) -> Check:
     try:
         rows = target.fetch(
             'SELECT id, purpose, ciphertext, key_version FROM credentials LIMIT 1',
@@ -349,7 +372,7 @@ def _check_credential(target, settings: Settings) -> Check:
     except DrillError as exc:
         return Check('credential-decrypt', 'FAIL', str(exc))
     if not rows:
-        return Check('credential-decrypt', 'PASS', '空部署：没有凭据行')
+        return _empty_check('credential-decrypt', '空部署：没有凭据行', allow_empty)
     credential_id, purpose, ciphertext, key_version = rows[0]
     try:
         service = CredentialService(settings)
@@ -371,7 +394,7 @@ def _member_matches(name: str, object_key: str) -> bool:
 
 def _check_file(
     target, settings: Settings, files_entry: dict | None, backup_dir: Path,
-    spec: EncryptorSpec,
+    spec: EncryptorSpec, *, allow_empty: bool = False,
 ) -> Check:
     try:
         rows = target.fetch(
@@ -381,7 +404,7 @@ def _check_file(
     except DrillError as exc:
         return Check('file-download', 'FAIL', str(exc))
     if not rows:
-        return Check('file-download', 'PASS', '空部署：没有文件行')
+        return _empty_check('file-download', '空部署：没有文件行', allow_empty)
     object_key, expected_size, expected_sha = rows[0]
     if files_entry is None:
         return Check('file-download', 'FAIL', f'数据库有文件 {object_key}，但备份没有文件产物')
@@ -444,24 +467,17 @@ def _write_report(root: Path, report: dict) -> Path:
     return path
 
 
-def _alert(command: str, report_path: Path) -> dict:
-    if not command.strip():
-        return {'configured': False}
-    argv = shlex.split(command, posix=True)
-    if not argv:
-        return {'configured': False}
-    try:
-        result = subprocess.run(
-            [*argv, str(report_path)], capture_output=True, text=True,
-            encoding='utf-8', errors='replace', timeout=120,
-        )
-        return {
-            'configured': True,
-            'exitCode': result.returncode,
-            'output': (result.stdout + result.stderr).strip()[-1000:],
-        }
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return {'configured': True, 'exitCode': None, 'output': type(exc).__name__}
+def _max_age_ms(options: DrillOptions, settings: Settings) -> int | None:
+    if options.allow_stale:
+        return None
+    hours = (
+        options.max_age_hours
+        if options.max_age_hours is not None
+        else float(settings.backup_max_age_hours)
+    )
+    if hours <= 0:
+        raise DrillError('max-age 必须大于 0；如需使用陈旧备份请显式加 --allow-stale')
+    return int(hours * 3_600_000)
 
 
 def run_drill(options: DrillOptions, settings: Settings) -> dict:
@@ -496,6 +512,11 @@ def run_drill(options: DrillOptions, settings: Settings) -> dict:
             raise DrillError('生成的 scratch 数据库名与源数据库/系统库冲突，已中止')
 
         manifest = read_manifest(options.backup_dir)
+        # Reject a stale backup before the scratch database is created, so a stopped
+        # nightly job fails the drill instead of quietly proving an old backup restores.
+        reject_stale(
+            int(manifest.get('createdAt') or 0), _max_age_ms(options, settings),
+        )
         code_head = str(manifest.get('alembicRevision') or '')
         if not code_head:
             raise DrillError('manifest 缺少 alembicRevision')
@@ -553,21 +574,20 @@ def run_drill(options: DrillOptions, settings: Settings) -> dict:
                 'alembic-revision', 'PASS', f'{restored} 与代码 head 一致',
             ).as_dict())
 
-        report['smoke'].append(_check_session(target).as_dict())
+        # Empty data is only acceptable with the explicit opt-in, and --strict overrides
+        # even that. Nothing is ever silently skipped.
+        empty_ok = options.allow_empty and not options.strict
+        report['smoke'].append(_check_session(target, allow_empty=empty_ok).as_dict())
         report['smoke'].append(
             _check_file(
                 target, settings, _artifact(manifest, 'files')
                 or _artifact(manifest, 's3-objects'),
-                options.backup_dir, spec,
+                options.backup_dir, spec, allow_empty=empty_ok,
             ).as_dict(),
         )
-        report['smoke'].append(_check_credential(target, settings).as_dict())
-
-        if options.strict:
-            for check in report['smoke']:
-                if check['status'] == 'skipped':
-                    check['status'] = 'FAIL'
-                    check['detail'] += '（--strict）'
+        report['smoke'].append(
+            _check_credential(target, settings, allow_empty=empty_ok).as_dict(),
+        )
 
         failed = [check for check in report['smoke'] if check['status'] == 'FAIL']
         report['status'] = 'FAIL' if failed else 'PASS'
@@ -600,7 +620,7 @@ def run_drill(options: DrillOptions, settings: Settings) -> dict:
             report_path = _write_report(options.backup_root, report)
             if report['status'] == 'FAIL':
                 logger.error('恢复演练失败：%s', report.get('error'))
-                alert = _alert(options.alert_command, report_path)
+                alert = run_alert(options.alert_command, report_path)
                 if alert.get('configured'):
                     report['alert'] = alert
                     _write_report(options.backup_root, report)

@@ -9,7 +9,13 @@ import tarfile
 import pytest
 
 from app.backup import drill
-from app.backup.crypto import ENCRYPTOR_AES, EncryptorSpec, encrypt_stream
+from app.backup.crypto import (
+    ENCRYPTOR_AES,
+    BackupCryptoError,
+    EncryptorSpec,
+    encrypt_stream,
+    key_fingerprint,
+)
 from app.backup.drill import (
     DrillError,
     DrillOptions,
@@ -22,6 +28,7 @@ from app.backup.drill import (
     _scratch_name,
     run_drill,
 )
+from app.backup.manifest import build_manifest, now_ms, write_manifest
 from app.settings import Settings
 
 KEY_HEX = '11' * 32
@@ -86,6 +93,68 @@ def test_decryptor_builds_aes_and_rejects_unknown(monkeypatch):
         _decryptor({'encryptor': 'nonsense'}, settings)
 
 
+def test_decryptor_rejects_a_manifest_from_a_different_backup_key():
+    settings = _settings(backup_encryption_key=KEY_HEX)
+    other = EncryptorSpec(ENCRYPTOR_AES, key=b'\x22' * 32)
+    manifest = {
+        'encryptor': ENCRYPTOR_AES,
+        'backupKey': {'fingerprint': key_fingerprint(other)},
+    }
+
+    with pytest.raises(BackupCryptoError, match='指纹'):
+        _decryptor(manifest, settings)
+
+
+def _write_manifest(directory, *, created_at: int, fingerprint: str = '') -> None:
+    directory.mkdir()
+    write_manifest(directory, build_manifest(
+        created_at=created_at,
+        code_head='head',
+        database_revision='head',
+        encryptor=ENCRYPTOR_AES,
+        database='app',
+        database_host='db',
+        encryption_active_version='v1',
+        retention_days=7,
+        artifacts=[],
+        skipped=[],
+        backup_key_fingerprint=fingerprint,
+    ))
+
+
+def test_drill_rejects_a_stale_backup_before_creating_scratch(tmp_path):
+    backup = tmp_path / 'stale'
+    _write_manifest(backup, created_at=now_ms() - 49 * 3_600_000)
+    options = DrillOptions(
+        url='postgresql://u:pw@127.0.0.1:1/prod',
+        backup_dir=backup,
+        backup_root=tmp_path / 'root',
+    )
+
+    report = run_drill(options, _settings())
+
+    assert report['status'] == 'FAIL'
+    assert '过期' in report['error']
+    assert report['scratch']['created'] is False
+
+
+def test_drill_accepts_a_stale_backup_only_with_allow_stale(tmp_path):
+    backup = tmp_path / 'stale'
+    _write_manifest(backup, created_at=now_ms() - 49 * 3_600_000)
+    options = DrillOptions(
+        url='postgresql://u:pw@127.0.0.1:1/prod',
+        backup_dir=backup,
+        backup_root=tmp_path / 'root',
+        allow_stale=True,
+    )
+
+    report = run_drill(options, _settings())
+
+    # It gets past the freshness gate and fails later on the unreachable database.
+    assert '过期' not in (report['error'] or '')
+    assert report['scratch']['created'] is False
+
+
 class _Rows:
     def __init__(self, rows):
         self.rows = rows
@@ -94,10 +163,16 @@ class _Rows:
         return self.rows
 
 
-def test_session_and_credential_checks_pass_on_empty_deployments():
+def test_empty_deployments_fail_by_default():
     empty = _Rows([])
-    assert _check_session(empty).status == 'PASS'
-    assert _check_credential(empty, _settings()).status == 'PASS'
+    assert _check_session(empty).status == 'FAIL'
+    assert _check_credential(empty, _settings()).status == 'FAIL'
+
+
+def test_empty_deployments_pass_only_with_explicit_allow_empty():
+    empty = _Rows([])
+    assert _check_session(empty, allow_empty=True).status == 'PASS'
+    assert _check_credential(empty, _settings(), allow_empty=True).status == 'PASS'
 
 
 def test_file_check_matches_the_object_inside_the_encrypted_tar(tmp_path):

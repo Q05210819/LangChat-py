@@ -496,7 +496,7 @@ async def backup_tenant(
                 checkpoints = await _backup_checkpoints(
                     db, organization_id, temp_dir / CHECKPOINTS_NAME, deadline,
                 )
-                key_version = await _credential_key_version(db, organization_id)
+                key_versions = await _credential_key_versions(db, organization_id)
 
         manifest = {
             'schemaVersion': BACKUP_SCHEMA_VERSION,
@@ -510,7 +510,12 @@ async def backup_tenant(
             'files': files,
             'checkpoints': checkpoints,
             'requiredAccountIds': accounts,
-            'encryptionKeyVersion': key_version,
+            # Record every distinct credential key version, not just the highest: a restore
+            # must be able to decrypt *all* credentials, and an old row encrypted under a
+            # rotated-out version would otherwise only fail at first use after restore.
+            'encryptionKeyVersions': key_versions,
+            # Historical scalar kept for readers that only understand the old shape.
+            'encryptionKeyVersion': key_versions[-1] if key_versions else None,
             'secretsExcluded': False,
             'filesExcluded': files_excluded,
         }
@@ -533,14 +538,57 @@ async def backup_tenant(
     )
 
 
-async def _credential_key_version(db: AsyncSession, organization_id: str) -> str | None:
+async def _credential_key_versions(db: AsyncSession, organization_id: str) -> list[str]:
     versions = (
         await db.execute(
             select(Credential.key_version).where(Credential.organization_id == organization_id),
         )
     ).scalars().all()
-    present = sorted({value for value in versions if value})
-    return present[-1] if present else None
+    return sorted({value for value in versions if value})
+
+
+def _manifest_key_versions(manifest: dict) -> list[str]:
+    """Distinct credential key versions recorded in a manifest.
+
+    Older manifests carry only the scalar ``encryptionKeyVersion``; accept both shapes.
+    """
+    versions = manifest.get('encryptionKeyVersions')
+    if versions is None:
+        scalar = manifest.get('encryptionKeyVersion')
+        return [str(scalar)] if scalar else []
+    if not isinstance(versions, list) or not all(isinstance(item, str) for item in versions):
+        raise PlatformError('TENANT_BACKUP_MANIFEST', 'manifest.json 的密钥版本字段无效', 400)
+    return sorted({item for item in versions if item})
+
+
+def _preflight_key_versions(manifest: dict, settings: Settings) -> None:
+    """Refuse a restore whose credentials cannot all be decrypted by the configured ring.
+
+    Runs before the verify pass and the restore transaction, so an incomplete key ring
+    is reported as such instead of producing a "successful" restore whose credentials fail
+    on first use. Only version labels appear in the error — never key material.
+    """
+    versions = _manifest_key_versions(manifest)
+    if not versions:
+        return
+    ring = settings.encryption_key_ring
+    missing = [version for version in versions if version not in ring]
+    if not missing:
+        return
+    if not ring:
+        raise PlatformError(
+            'TENANT_RESTORE_NO_KEY',
+            f'备份凭据使用了密钥版本 {", ".join(missing)}，但未配置加密密钥环'
+            '（LANGCHAT_ENCRYPTION_MASTER_KEY 或 LANGCHAT_ENCRYPTION_KEYS）',
+            409,
+        )
+    raise PlatformError(
+        'TENANT_RESTORE_KEY_MISSING',
+        f'备份凭据使用了密钥版本 {", ".join(missing)}，当前密钥环仅包含 '
+        f'{", ".join(sorted(ring))}；缺少版本的凭据在恢复后将无法解密，'
+        '请先补全密钥环后重试',
+        409,
+    )
 
 
 # -- verify --------------------------------------------------------------------------
@@ -565,6 +613,7 @@ def _load_manifest(in_dir: Path) -> dict:
             f"备份迁移版本 {manifest.get('alembicRevision')!r} 与当前 {ALEMBIC_REVISION!r} 不一致",
             409,
         )
+    _manifest_key_versions(manifest)
     return manifest
 
 
@@ -819,6 +868,10 @@ async def restore_backup(
         occupied = await db.scalar(select(Organization.id).where(Organization.id == target_org))
     if occupied:
         raise PlatformError('TENANT_RESTORE_TARGET_EXISTS', f'目标组织已存在：{target_org}', 409)
+
+    # Key coverage is checked before the verify pass and the restore transaction: an
+    # incomplete key ring must fail as a key problem, not as a broken restore.
+    _preflight_key_versions(manifest, settings)
 
     # verify() re-hashes everything and confirms required global accounts still exist.
     await verify_backup(settings, database, in_dir)

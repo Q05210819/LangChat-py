@@ -157,6 +157,71 @@ async def test_backup_verify_restore_round_trip(tmp_path):
         await database.close()
 
 
+async def _backup_with_rotated_credentials(tmp_path):
+    settings, database = await _make_database(tmp_path)
+    settings = settings.model_copy(update={'encryption_master_key': 'test-master-key'})
+    await _seed_both(database, settings)
+    async with database.sessions.begin() as db:
+        db.add(Credential(
+            organization_id='org_a', purpose='embedding', ciphertext='CT-A2', key_version='v2',
+        ))
+    out = tmp_path / 'backup_rotated'
+    await backup_tenant(settings, database, 'org_a', str(out))
+    return settings, database, out
+
+
+async def test_backup_records_every_credential_key_version(tmp_path):
+    settings, database, out = await _backup_with_rotated_credentials(tmp_path)
+    try:
+        manifest = json.loads((out / backup.MANIFEST_NAME).read_text(encoding='utf-8'))
+        assert manifest['encryptionKeyVersions'] == ['v1', 'v2']
+        # Scalar kept for older readers; it is the highest version, not the whole story.
+        assert manifest['encryptionKeyVersion'] == 'v2'
+    finally:
+        await database.close()
+
+
+async def test_restore_preflight_rejects_incomplete_key_ring_before_writing(tmp_path):
+    settings, database, out = await _backup_with_rotated_credentials(tmp_path)
+    try:
+        await _delete_org(database, 'org_a')
+        # The ring only has v2; the backup also contains v1 credentials.
+        incomplete = settings.model_copy(
+            update={
+                'encryption_master_key': '',
+                'encryption_keys': 'v2:only-v2-key',
+            },
+        )
+        with pytest.raises(PlatformError) as caught:
+            await restore_backup(incomplete, database, str(out), 'org_a')
+        assert caught.value.code == 'TENANT_RESTORE_KEY_MISSING'
+        assert 'v1' in caught.value.message
+        # Version labels only; no key material in the error.
+        assert 'only-v2-key' not in caught.value.message
+        # Nothing was written: the preflight runs before the restore transaction.
+        assert await _count(database, 'organizations', 'org_a') == 0
+        assert await _count(database, 'credentials', 'org_a') == 0
+    finally:
+        await database.close()
+
+
+async def test_restore_preflight_accepts_a_ring_covering_all_versions(tmp_path):
+    settings, database, out = await _backup_with_rotated_credentials(tmp_path)
+    try:
+        await _delete_org(database, 'org_a')
+        complete = settings.model_copy(
+            update={
+                'encryption_master_key': '',
+                'encryption_keys': 'v1:old-key,v2:new-key',
+            },
+        )
+        restored = await restore_backup(complete, database, str(out), 'org_a')
+        assert restored.organization_id == 'org_a'
+        assert await _count(database, 'credentials', 'org_a') == 2
+    finally:
+        await database.close()
+
+
 async def test_restore_reactivates_lifecycle_state(tmp_path):
     settings, database = await _make_database(tmp_path)
     settings = settings.model_copy(update={'encryption_master_key': 'test-master-key'})
