@@ -121,7 +121,7 @@ def build_manifest(
     encryptor: str,
     database: str,
     database_host: str,
-    encryption_key_version: str,
+    encryption_active_version: str,
     retention_days: int,
     artifacts: list[dict],
     skipped: list[dict],
@@ -139,8 +139,11 @@ def build_manifest(
             'database': database,
             'databaseHost': database_host,
         },
+        # The manifest contract keeps the historical key name so existing readers and
+        # old manifests stay compatible; the value is the version that actually encrypted
+        # new writes (``encryption_active_version``), not the legacy label.
         'settings': {
-            'encryptionKeyVersion': encryption_key_version,
+            'encryptionKeyVersion': encryption_active_version,
             'retentionDays': retention_days,
         },
         'artifacts': artifacts,

@@ -81,9 +81,10 @@ uv run --project backend python -c "import secrets; print(secrets.token_hex(32))
 - 备份 `.env` 中的非密钥配置（数据库地址、端口、可选服务开关）；不要明文提交到仓库。
 - 记录当前镜像/代码版本：`git rev-parse HEAD` 与 `docker compose images`。
 
-manifest 中的 `encryptionKeyVersion` 取自 `LANGCHAT_ENCRYPTION_KEY_VERSION`（旧版单密钥标签），
-在密钥环模式下**不一定**等于 `LANGCHAT_ENCRYPTION_ACTIVE_VERSION`；恢复时应以完整密钥环和
-目标库中各行 `key_version` 为准。
+manifest 中的 `encryptionKeyVersion` 记录本次备份**实际写入新密文**所用的版本，即
+`LANGCHAT_ENCRYPTION_ACTIVE_VERSION`（未配置时回退到旧版 `LANGCHAT_ENCRYPTION_KEY_VERSION`）。
+字段名沿用历史命名以保持旧 manifest 可读；恢复时仍应以完整密钥环和目标库中各行
+`key_version` 为准。
 
 ## 3. 备份
 

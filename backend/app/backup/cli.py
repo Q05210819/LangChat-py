@@ -174,7 +174,7 @@ def run_backup(args, settings: Settings) -> dict:
             encryptor=spec.kind,
             database=database,
             database_host=database_host,
-            encryption_key_version=settings.encryption_key_version,
+            encryption_active_version=settings.active_encryption_version,
             retention_days=retention_days,
             artifacts=artifacts,
             skipped=skipped,
