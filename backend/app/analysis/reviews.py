@@ -166,16 +166,26 @@ class QueryReviewService:
         self.security = SecurityEventService(settings)
 
     # ---- DTO helpers -------------------------------------------------------
-    def _bind_summary(self, row: QueryReview) -> list[dict[str, str]]:
+    def _bind_summary(
+        self, row: QueryReview,
+    ) -> tuple[str, list[dict[str, str]] | None]:
+        """Return ``(status, summary)`` without ever echoing a value.
+
+        A corrupt ciphertext or an unknown key version yields ``unavailable`` with no
+        summary, mirroring the loud ``ANALYSIS_CREDENTIAL_INVALID`` raised by the execute
+        path. It must not decay into an empty list, which would look like "no parameters".
+        """
         if not row.bind_params_ciphertext:
-            return []
+            return 'empty', []
         try:
             raw = self.credentials.decrypt(EncryptedSecret(
                 row.bind_params_ciphertext, row.bind_params_key_version or '',
             ))
             params = json.loads(raw)
         except (ValueError, json.JSONDecodeError):
-            return []
+            return 'unavailable', None
+        if not isinstance(params, dict):
+            return 'unavailable', None
         summary: list[dict[str, str]] = []
         for name, value in params.items():
             if isinstance(value, bool):
@@ -189,13 +199,14 @@ class QueryReviewService:
             else:
                 kind = 'STRING'
             summary.append({'name': name, 'type': kind})
-        return summary
+        return 'available', summary
 
     def dto(self, row: QueryReview) -> dict[str, Any]:
         try:
             reasons = json.loads(row.risk_reasons_json or '[]')
         except json.JSONDecodeError:
             reasons = []
+        bind_summary_status, bind_summary = self._bind_summary(row)
         return {
             'id': row.id,
             'datasourceId': row.datasource_id,
@@ -211,7 +222,8 @@ class QueryReviewService:
             'decisionNote': row.decision_note,
             'policyVersion': row.policy_version,
             'expiry': row.expiry,
-            'bindParamSummary': self._bind_summary(row),
+            'bindParamSummary': bind_summary,
+            'bindParamSummaryStatus': bind_summary_status,
             'createTime': row.create_time,
             'updateTime': row.update_time,
         }

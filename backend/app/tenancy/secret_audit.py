@@ -25,6 +25,12 @@ so the caller must now supply the value as an argument); A2A URL userinfo is mov
 credential as a Bearer token, so an operator must confirm that a migrated basic-auth
 userinfo value is still the right shape — the audit never logs it.
 
+An existing credential is never assumed to hold the plaintext being migrated: the fixer
+decrypts it first and only reuses it when the value matches. A different value yields
+``credential-value-mismatch``; a ciphertext that cannot be decrypted (unknown version or
+corrupt) yields ``credential-undecryptable``. Both leave the row untouched and print no
+value, so a stale credential can no longer silently win over the operator's plaintext.
+
 ``invalid-url`` / ``invalid-image`` / ``unparseable-*`` rows must be corrected by the
 owner; the audit only reports their ids and reason, never the offending value.
 """
@@ -42,7 +48,7 @@ from sqlalchemy import select
 
 from app.a2a.entities import A2APeer
 from app.api.errors import PlatformError
-from app.auth.credentials import CredentialService
+from app.auth.credentials import CredentialService, EncryptedSecret
 from app.auth.principal import Principal
 from app.connectors.entities import CustomTool, OpenApiConnector
 from app.connectors.openapi import canonical_json, validate_url
@@ -71,6 +77,13 @@ from app.tenancy.context import tenant_bypass
 
 A2A_CREDENTIAL_PURPOSE_PREFIX = 'a2a:'
 FIX_ACTOR = 'system:secret-audit-fix'
+# Distinct skip reasons for an existing credential that cannot simply be reused. Neither
+# means "migrated": the row is left exactly as it was so a human can resolve the conflict.
+CREDENTIAL_VALUE_MISMATCH = 'credential-value-mismatch'
+CREDENTIAL_UNDECRYPTABLE = 'credential-undecryptable'
+FAILED_SKIP_REASONS = frozenset({
+    'migration-failed', CREDENTIAL_VALUE_MISMATCH, CREDENTIAL_UNDECRYPTABLE,
+})
 
 
 def a2a_credential_purpose(peer_id: str) -> str:
@@ -237,7 +250,7 @@ class FixReport:
     def add_skipped(self, table: str, reason: str, count: int = 1) -> None:
         reasons = self.skipped.setdefault(table, {})
         reasons[reason] = reasons.get(reason, 0) + count
-        if reason == 'migration-failed' or reason.startswith('error:'):
+        if reason in FAILED_SKIP_REASONS or reason.startswith('error:'):
             self.failed += count
 
     def as_dict(self) -> dict:
@@ -256,6 +269,66 @@ def _fix_principal(organization_id: str) -> Principal:
         kind='USER', subject_id=FIX_ACTOR, organization_id=organization_id,
         user_id=None, permissions=frozenset(),
     )
+
+
+@dataclass(frozen=True)
+class _StoredCredential:
+    """An existing credential found for a row; ``value`` is ``None`` when undecryptable."""
+
+    credential_id: str
+    value: str | None
+
+
+async def _stored_credential(
+    db, service: CredentialService, organization_id: str,
+    credential_id: str | None, purpose: str,
+) -> _StoredCredential | None:
+    """Find the credential a row already references, or one with its stable purpose.
+
+    The plaintext is decrypted only for an in-memory comparison; callers never log it. A
+    ciphertext that cannot be decrypted is reported as ``value=None`` instead of being
+    treated as absent, so the fixer can refuse rather than silently store a second value.
+    """
+    if credential_id:
+        try:
+            value = await service.read(db, organization_id, credential_id)
+        except ValueError:
+            return _StoredCredential(credential_id, None)
+        if value is not None:
+            return _StoredCredential(credential_id, value)
+    existing = await service.by_purpose(db, organization_id, purpose)
+    if existing is None:
+        return None
+    try:
+        value = service.decrypt(
+            EncryptedSecret(existing.ciphertext, existing.key_version),
+        )
+    except ValueError:
+        return _StoredCredential(existing.id, None)
+    return _StoredCredential(existing.id, value)
+
+
+async def _adopt_credential(
+    db, service: CredentialService, organization_id: str, *,
+    credential_id: str | None, purpose: str, value: str,
+) -> tuple[str | None, str | None]:
+    """Reuse an existing credential only when it decrypts to the same value.
+
+    Returns ``(credential_id, None)`` on success, or ``(None, reason)`` when the row must
+    be left untouched: the stored value differs or cannot be decrypted. The plaintext is
+    never returned to the caller as text/log output.
+    """
+    stored = await _stored_credential(db, service, organization_id, credential_id, purpose)
+    if stored is not None:
+        if stored.value is None:
+            return None, CREDENTIAL_UNDECRYPTABLE
+        if stored.value != value:
+            return None, CREDENTIAL_VALUE_MISMATCH
+        return stored.credential_id, None
+    credential = await service.save(
+        db, _fix_principal(organization_id), purpose=purpose, value=value,
+    )
+    return credential.id, None
 
 
 async def _fix_mcp(settings: Settings, database: Database, report: FixReport) -> None:
@@ -301,22 +374,15 @@ async def _fix_connector(
         # One connector row has a single credential slot; refusing is safer than dropping
         # one of several distinct secrets.
         return 'multiple-distinct-secrets'
-    credential_id = row.credential_id
-    if credential_id and await service.read(db, row.organization_id, credential_id) is None:
-        credential_id = None
-    if not credential_id:
-        existing = await service.by_purpose(
-            db, row.organization_id, credential_purpose(row.id),
-        )
-        if existing is not None:
-            credential_id = existing.id
-        else:
-            credential = await service.save(
-                db, _fix_principal(row.organization_id),
-                purpose=credential_purpose(row.id), value=distinct[0],
-            )
-            credential_id = credential.id
-        row.credential_id = credential_id
+    credential_id, reason = await _adopt_credential(
+        db, service, row.organization_id,
+        credential_id=row.credential_id,
+        purpose=credential_purpose(row.id),
+        value=distinct[0],
+    )
+    if reason is not None:
+        return reason
+    row.credential_id = credential_id
     components = spec.get('components')
     schemes = components.get('securitySchemes') if isinstance(components, dict) else None
     for scheme in (schemes or {}).values():
@@ -374,13 +440,14 @@ async def _fix_custom_tool(
     if len(distinct) > 1:
         return 'multiple-distinct-secrets'
     purpose = credential_purpose(row.id)
-    credential = await service.by_purpose(db, row.organization_id, purpose)
-    if credential is None:
-        credential = await service.save(
-            db, _fix_principal(row.organization_id), purpose=purpose, value=distinct[0],
-        )
+    credential_id, reason = await _adopt_credential(
+        db, service, row.organization_id,
+        credential_id=None, purpose=purpose, value=distinct[0],
+    )
+    if reason is not None:
+        return reason
     for node in nodes:
-        node['default'] = {CREDENTIAL_REF_KEY: credential.id}
+        node['default'] = {CREDENTIAL_REF_KEY: credential_id}
     row.parameters_json = canonical_json(schema)
     return 'migrated'
 
@@ -418,20 +485,15 @@ async def _fix_peer(db, service: CredentialService, row: A2APeer) -> str:
     distinct = list(dict.fromkeys(secrets))
     if len(distinct) > 1:
         return 'multiple-distinct-secrets'
-    credential_id = row.credential_id
-    if credential_id and await service.read(db, row.organization_id, credential_id) is None:
-        credential_id = None
-    if not credential_id:
-        purpose = a2a_credential_purpose(row.id)
-        existing = await service.by_purpose(db, row.organization_id, purpose)
-        if existing is not None:
-            credential_id = existing.id
-        else:
-            credential = await service.save(
-                db, _fix_principal(row.organization_id), purpose=purpose, value=distinct[0],
-            )
-            credential_id = credential.id
-        row.credential_id = credential_id
+    credential_id, reason = await _adopt_credential(
+        db, service, row.organization_id,
+        credential_id=row.credential_id,
+        purpose=a2a_credential_purpose(row.id),
+        value=distinct[0],
+    )
+    if reason is not None:
+        return reason
+    row.credential_id = credential_id
     for column, cleaned_url in cleaned.items():
         setattr(row, column, cleaned_url)
     return 'migrated'
