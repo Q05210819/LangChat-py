@@ -2,16 +2,11 @@
 import { computed } from 'vue';
 
 import { Page } from '@vben/common-ui';
-import { ExternalLink, Globe, SvgGithubIcon } from '@vben/icons';
 import { $t } from '@vben/locales';
 import { preferences, usePreferences } from '@vben/preferences';
 
 import LcCard from '#/components/LcCard/index.vue';
-import {
-  LANGCHAT_PRODUCT_LINKS,
-  LANGCHAT_PRODUCT_NAME,
-  LANGCHAT_PRODUCT_TEAM,
-} from '#/constants/product';
+import { LANGCHAT_PRODUCT_NAME } from '#/constants/product';
 
 import LangChatArchitecture from './components/langchat-architecture.vue';
 
@@ -69,7 +64,7 @@ const techStacks = computed(() => [
         class="rounded-xl border border-border bg-card px-4 py-5 sm:px-6"
       >
         <div
-          class="grid gap-5 border-b border-border pb-5 xl:grid-cols-[minmax(0,1fr)_360px] xl:items-center"
+          class="border-b border-border pb-5"
         >
           <div class="min-w-0">
             <div class="flex items-center gap-2.5">
@@ -85,7 +80,7 @@ const techStacks = computed(() => [
                 <span v-else class="text-xs font-bold text-primary">LC</span>
               </div>
               <span class="text-xs font-medium text-muted-foreground">
-                {{ LANGCHAT_PRODUCT_TEAM }} · {{ $t('about.hero.openSourceLabel') }}
+                {{ appName }}
               </span>
             </div>
             <div class="mt-3 flex flex-wrap items-center gap-2">
@@ -94,11 +89,6 @@ const techStacks = computed(() => [
                   $t('about.hero.title', { name: LANGCHAT_PRODUCT_NAME })
                 }}
               </h1>
-              <span
-                class="rounded-md border border-primary/20 bg-primary/5 px-2 py-0.5 text-[10px] font-semibold text-primary"
-              >
-                {{ $t('market.openSourceLabel') }}
-              </span>
             </div>
             <p
               class="mt-3 max-w-4xl text-pretty text-sm leading-6 text-muted-foreground"
@@ -110,64 +100,6 @@ const techStacks = computed(() => [
             >
               {{ $t('about.hero.introSecond') }}
             </p>
-          </div>
-
-          <div class="shrink-0">
-            <div
-              class="mb-2 text-[10px] font-medium text-muted-foreground"
-            >
-              {{ $t('about.links.title') }}
-            </div>
-            <div class="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-2">
-              <a
-                class="group flex h-9 items-center gap-2 rounded-lg border border-border bg-background/70 px-3 text-xs font-medium text-foreground transition-colors hover:border-primary/30 hover:bg-primary/5 hover:text-primary"
-                :href="LANGCHAT_PRODUCT_LINKS.github"
-                rel="noopener"
-                target="_blank"
-              >
-                <SvgGithubIcon class="size-3.5 shrink-0" />
-                GitHub
-                <ExternalLink
-                  class="ml-auto size-3 text-muted-foreground transition-colors group-hover:text-primary"
-                />
-              </a>
-              <a
-                class="group flex h-9 items-center gap-2 rounded-lg border border-border bg-background/70 px-3 text-xs font-medium text-foreground transition-colors hover:border-primary/30 hover:bg-primary/5 hover:text-primary"
-                :href="LANGCHAT_PRODUCT_LINKS.gitee"
-                rel="noopener"
-                target="_blank"
-              >
-                <span class="font-semibold text-[#c71d23]">G</span>
-                Gitee
-                <ExternalLink
-                  class="ml-auto size-3 text-muted-foreground transition-colors group-hover:text-primary"
-                />
-              </a>
-              <a
-                class="group flex h-9 items-center gap-2 rounded-lg border border-border bg-background/70 px-3 text-xs font-medium text-foreground transition-colors hover:border-primary/30 hover:bg-primary/5 hover:text-primary"
-                :href="LANGCHAT_PRODUCT_LINKS.gitcode"
-                rel="noopener"
-                target="_blank"
-              >
-                <span class="font-semibold text-primary">GC</span>
-                GitCode
-                <ExternalLink
-                  class="ml-auto size-3 text-muted-foreground transition-colors group-hover:text-primary"
-                />
-              </a>
-              <a
-                class="group flex h-9 items-center gap-2 rounded-lg border border-border bg-background/70 px-3 text-xs font-medium text-foreground transition-colors hover:border-primary/30 hover:bg-primary/5 hover:text-primary"
-                :href="LANGCHAT_PRODUCT_LINKS.website"
-                rel="noopener"
-                target="_blank"
-              >
-                <Globe class="size-3.5 shrink-0" />
-                {{ $t('about.links.website') }}
-                <ExternalLink
-                  class="ml-auto size-3 text-muted-foreground transition-colors group-hover:text-primary"
-                />
-              </a>
-            </div>
           </div>
         </div>
 

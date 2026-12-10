@@ -40,11 +40,15 @@ const showComponent = (route: RouteLocationNormalizedLoadedGeneric) => {
         :route="route"
         v-if="route.meta.domCached"
       />
+      <!--
+        不要使用 mode="out-in"：页面根节点为多节点（如 Page + NModal/Teleport）时，
+        离场钩子可能永远不触发，导致下一个页面的进场被卡住、内容区整块空白（需刷新才恢复）。
+        并行进出可以保证任何页面结构下都能正常渲染。
+      -->
       <Transition
         v-if="getEnabledTransition"
         :name="getTransitionName(route)"
         appear
-        mode="out-in"
       >
         <KeepAlive
           v-if="keepAlive"

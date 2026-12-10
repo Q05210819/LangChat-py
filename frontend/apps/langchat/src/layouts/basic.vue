@@ -1,11 +1,10 @@
 <script lang="ts" setup>
 import type { NotificationItem } from '@vben/layouts';
 
-import { computed, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { AuthenticationLoginExpiredModal } from '@vben/common-ui';
-import { useWatermark } from '@vben/hooks';
 import {
   ChevronsLeft,
   ChevronsRight,
@@ -30,7 +29,6 @@ import { openWindow } from '@vben/utils';
 
 import { VbenFullScreen, VbenIconButton } from '@vben-core/shadcn-ui';
 
-import LcSidebarProductLinks from '#/components/LcSidebarProductLinks/index.vue';
 import TenantSwitcher from '#/components/TenantSwitcher/index.vue';
 import { LANGCHAT_PRODUCT_LINKS } from '#/constants/product';
 import { useAuthStore } from '#/store';
@@ -42,7 +40,6 @@ const router = useRouter();
 const userStore = useUserStore();
 const authStore = useAuthStore();
 const accessStore = useAccessStore();
-const { destroyWatermark, updateWatermark } = useWatermark();
 const showDot = computed(() =>
   notifications.value.some((item) => !item.isRead),
 );
@@ -115,27 +112,6 @@ function remove(id: number | string) {
 function handleMakeAll() {
   notifications.value.forEach((item) => (item.isRead = true));
 }
-
-watch(
-  () => ({
-    enable: preferences.app.watermark,
-    content: preferences.app.watermarkContent,
-  }),
-  async ({ enable, content }) => {
-    if (enable) {
-      await updateWatermark({
-        content:
-          content ||
-          `${userStore.userInfo?.username} - ${userStore.userInfo?.realName}`,
-      });
-    } else {
-      destroyWatermark();
-    }
-  },
-  {
-    immediate: true,
-  },
-);
 </script>
 
 <template>
@@ -165,7 +141,6 @@ watch(
     </template>
     <template #sidebar-footer>
       <div class="flex w-full flex-col gap-2">
-        <LcSidebarProductLinks :collapsed="preferences.sidebar.collapsed" />
         <UserDropdown
           v-if="preferences.sidebar.floatingMode"
           :avatar
