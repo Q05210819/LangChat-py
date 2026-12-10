@@ -579,7 +579,7 @@ def _preflight_key_versions(manifest: dict, settings: Settings) -> None:
         raise PlatformError(
             'TENANT_RESTORE_NO_KEY',
             f'备份凭据使用了密钥版本 {", ".join(missing)}，但未配置加密密钥环'
-            '（LANGCHAT_ENCRYPTION_MASTER_KEY 或 LANGCHAT_ENCRYPTION_KEYS）',
+            '（LANGNEXA_ENCRYPTION_MASTER_KEY 或 LANGNEXA_ENCRYPTION_KEYS）',
             409,
         )
     raise PlatformError(
@@ -880,8 +880,8 @@ async def restore_backup(
     if table_counts.get('credentials', 0) > 0 and not settings.encryption_key_ring:
         raise PlatformError(
             'TENANT_RESTORE_NO_KEY',
-            '备份包含加密凭据，但未配置 LANGCHAT_ENCRYPTION_MASTER_KEY 或 '
-            'LANGCHAT_ENCRYPTION_KEYS，无法完成还原',
+            '备份包含加密凭据，但未配置 LANGNEXA_ENCRYPTION_MASTER_KEY 或 '
+            'LANGNEXA_ENCRYPTION_KEYS，无法完成还原',
             409,
         )
 
@@ -941,7 +941,7 @@ async def restore_backup(
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='python -m app.tenancy.backup',
-        description='LangChat 单租户备份 / 恢复 / 导出 / 校验',
+        description='LangNexa 单租户备份 / 恢复 / 导出 / 校验',
     )
     sub = parser.add_subparsers(dest='command', required=True)
 

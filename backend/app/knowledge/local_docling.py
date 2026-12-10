@@ -1,4 +1,4 @@
-"""Optional local Docling container adapter (``LANGCHAT_LOCAL_DOCLING_URL``).
+"""Optional local Docling container adapter (``LANGNEXA_LOCAL_DOCLING_URL``).
 
 Kept separate from the existing ``DOCLING`` mode so an operator can deploy the heavy local
 container without changing the default parser. The contract mirrors Docling's

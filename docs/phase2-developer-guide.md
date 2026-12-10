@@ -7,7 +7,7 @@
 ## 2. 前置 / 权限
 
 - 后端代码根：`backend/`（FastAPI + SQLAlchemy + Alembic，Python 3.12，`uv` 管理）。
-- 前端：`frontend/apps/langchat/`（Vben + Naive UI）。
+- 前端：`frontend/apps/langnexa/`（Vben + Naive UI）。
 - 鉴权：登录 `POST /api/v1/auth/login` 获取 `tokenValue`，请求头 `Authorization: <tokenValue>`；Agent 程序化调用可用 Agent API Key 走 `/v1/chat/completions`。
 - 统一错误信封：`{code, message, data, requestId}`（`backend/app/api/errors.py:38-57`）。
 - 迁移单链：`0001 → … → 0021_media_tasks → … → 0035_knowledge_hnsw_index`；不得私增迁移或占用已有序号（SSO 未实现，无 `0022_federated_identity`）。
@@ -16,7 +16,7 @@
 
 ### 3.1 本地起服务
 
-1. 配置项统一前缀 `LANGCHAT_`，读取 `.env`，未知键忽略（`backend/app/settings.py:9`）。
+1. 配置项统一前缀 `LANGNEXA_`，读取 `.env`，未知键忽略（`backend/app/settings.py:9`）。
 2. 起依赖与迁移：`docker compose up -d postgres redis` → `cd backend && uv run alembic upgrade head`。
 3. 起 API：`uv run uvicorn app.main:app --reload`（compose 中为 `--workers 1`）。
 4. 自检：`GET /health/live`、`GET /health/ready`。
@@ -46,8 +46,8 @@
 | 扩展点 | 位置 | 机制 / 环境变量 |
 | --- | --- | --- |
 | 模型供应商 | `app/models/adapters.py` | `ProviderProfile` + 适配器；未知供应商 400 |
-| 向量后端 | `app/knowledge/vectorstore.py` | `LANGCHAT_VECTOR_BACKEND=PGVECTOR|MILVUS` |
-| 文件存储 | `app/files/factory.py` | `LANGCHAT_FILE_STORAGE=LOCAL|S3` |
+| 向量后端 | `app/knowledge/vectorstore.py` | `LANGNEXA_VECTOR_BACKEND=PGVECTOR|MILVUS` |
+| 文件存储 | `app/files/factory.py` | `LANGNEXA_FILE_STORAGE=LOCAL|S3` |
 | 文档解析 | `app/knowledge/docling.py` | `BUILTIN|DOCLING|AUTO`；可扩 MinerU/OCR |
 | 数据源驱动 | `app/analysis/drivers.py` | 按需装驱动；未装 503 |
 | 媒体适配器 | `app/media/` | 启用时注册 `MediaAdapter` |
@@ -64,7 +64,7 @@
 
 ### 3.7 测试
 
-1. 后端：`cd backend && uv run pytest -q -rs`；外部服务用 marker `external_service`，需 `LANGCHAT_TEST_*` 环境变量。
+1. 后端：`cd backend && uv run pytest -q -rs`；外部服务用 marker `external_service`，需 `LANGNEXA_TEST_*` 环境变量。
 2. 连接器子集：`uv run pytest tests/connectors -q -rs`。
 3. 前端类型检查/构建：`pnpm --filter @vben/web-naive typecheck` / `build`。
 4. 已知：早前全量回归曾有 **1 failed**（`test_crud_routes_menu_tree_and_cross_org_relations` 的 `/studio` 旧断言），已于 2026-12-04 仅改测试修正并复跑转绿（346 passed / 10 skipped / 0 failed），详见 `docs/integration-matrix.md`。

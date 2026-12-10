@@ -138,8 +138,8 @@ PostgreSQL 16 + pgvector  ←→  Redis（租约/心跳）
 | 扩展点 | 位置 | 机制 |
 | --- | --- | --- |
 | 模型供应商 | `app/models/adapters.py` | `ProviderProfile` + 适配器；未知供应商显式 400 |
-| 向量后端 | `app/knowledge/vectorstore.py` | `LANGCHAT_VECTOR_BACKEND=PGVECTOR|MILVUS` |
-| 文件存储 | `app/files/factory.py` | `LANGCHAT_FILE_STORAGE=LOCAL|S3` |
+| 向量后端 | `app/knowledge/vectorstore.py` | `LANGNEXA_VECTOR_BACKEND=PGVECTOR|MILVUS` |
+| 文件存储 | `app/files/factory.py` | `LANGNEXA_FILE_STORAGE=LOCAL|S3` |
 | 文档解析 | `app/knowledge/docling.py` | `BUILTIN|DOCLING|AUTO`；可扩展 MinerU/OCR |
 | 数据源驱动 | `app/analysis/drivers.py` | 按需安装驱动；未装显式 503 |
 | 媒体适配器 | `app/media/` | 启用时注册 `MediaAdapter` |
@@ -156,8 +156,8 @@ PostgreSQL 16 + pgvector  ←→  Redis（租约/心跳）
 | 数据库 | PostgreSQL 16 + pgvector 0.8.0 | 默认包含 | `compose.yaml` |
 | 缓存 | Redis 7.4.2 | 默认包含 | `compose.yaml` |
 | 模型供应商 | OpenAI/DeepSeek/DashScope/智谱/火山/MiniMax/Gemini/Ollama | **无凭据，SKIP** | Key + 模型 |
-| 向量库 | Milvus | 未启用（默认 pgvector） | `LANGCHAT_VECTOR_BACKEND=MILVUS` + URI |
-| 对象存储 | MinIO/S3 | 未启用（默认 LOCAL） | `LANGCHAT_FILE_STORAGE=S3` + 桶/凭据 |
+| 向量库 | Milvus | 未启用（默认 pgvector） | `LANGNEXA_VECTOR_BACKEND=MILVUS` + URI |
+| 对象存储 | MinIO/S3 | 未启用（默认 LOCAL） | `LANGNEXA_FILE_STORAGE=S3` + 桶/凭据 |
 | 解析 | Docling / MinerU | 未部署 | `DOCLING_URL` / `MINERU_URL` |
 | OCR | 本地/远程 OCR | 未部署 | `OCR_URL` / `REMOTE_OCR_URL` |
 | 关系库 | MySQL / Oracle / SQL Server / 信创库 | 仅自动测试；未联真实实例 | 驱动 + 只读账号 |
@@ -222,6 +222,6 @@ PostgreSQL 16 + pgvector  ←→  Redis（租约/心跳）
 已知风险：
 
 - 后端全量回归 **346 passed / 10 skipped / 0 failed**（2026-12-04 修复后复跑；同轮首跑曾 1 failed：`test_crud_routes_menu_tree_and_cross_org_relations` 的 `/studio` 旧断言，经 owner 批准仅改测试后转绿，历史见 `docs/integration-matrix.md`）。
-- 向量检索：`0035` 已为现有 pgvector collection 建 HNSW 余弦索引（新集合由 `VectorStore` 懒建）；可设 `LANGCHAT_KNOWLEDGE_VECTOR_HNSW_ENABLED=False` 回退精确扫描；超 2000 维仍为精确扫描。
+- 向量检索：`0035` 已为现有 pgvector collection 建 HNSW 余弦索引（新集合由 `VectorStore` 懒建）；可设 `LANGNEXA_KNOWLEDGE_VECTOR_HNSW_ENABLED=False` 回退精确扫描；超 2000 维仍为精确扫描。
 - 重任务与 API 同进程（单 worker、内联 Job 并发 2），索引会拖慢聊天（实测吞吐 -53%）。
 - 前端 E2E 仅覆盖一期页面与部分二期菜单，二期深层页面未做逐页权限回归。

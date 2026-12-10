@@ -342,7 +342,7 @@ async def test_video_rejects_overlong_duration(tmp_path):
 
 # ------------------------------------------------------------------- real provider
 async def test_real_media_provider_when_configured(tmp_path):
-    provider = __import__('os').environ.get('LANGCHAT_MEDIA_TEST_PROVIDER', '').strip()
+    provider = __import__('os').environ.get('LANGNEXA_MEDIA_TEST_PROVIDER', '').strip()
     if not provider:
-        pytest.skip('未配置真实媒体供应商 (LANGCHAT_MEDIA_TEST_PROVIDER)，跳过真实适配器用例')
+        pytest.skip('未配置真实媒体供应商 (LANGNEXA_MEDIA_TEST_PROVIDER)，跳过真实适配器用例')
     pytest.skip('真实供应商适配器未在本仓库内置，需部署侧注册后再验证')

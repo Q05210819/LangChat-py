@@ -13,7 +13,7 @@ import logging
 import sys
 
 APP_LOGGER_NAME = 'app'
-_HANDLER_MARKER = '_langchat_app_logging_handler'
+_HANDLER_MARKER = '_langnexa_app_logging_handler'
 
 
 class _StdoutHandler(logging.StreamHandler):

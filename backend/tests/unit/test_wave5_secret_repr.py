@@ -42,7 +42,7 @@ def test_model_config_repr_hides_credentials():
 def test_stdio_launch_repr_hides_args_and_env():
     launch = StdioLaunch(
         command='docker', args=('run', '-e', 'API_TOKEN=argv-secret'),
-        env={'SECRET_TOKEN': 'env-secret-value'}, container_name='langchat-mcp-1',
+        env={'SECRET_TOKEN': 'env-secret-value'}, container_name='langnexa-mcp-1',
     )
     text = repr(launch)
     assert 'argv-secret' not in text

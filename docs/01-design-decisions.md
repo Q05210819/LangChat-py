@@ -1,4 +1,4 @@
-# LangChat Python 复刻：设计决策记录
+# LangNexa Python 复刻：设计决策记录
 
 状态：Q1–Q13 的需求决策已完成。Q9 按用户要求以本机实测硬件设计；Q12/Q13 已由用户明确回答“是”。具体实施参数由设计方给出并标明，可按验证结果调整。实施方式已指定为交接 Claude Code；本会话只交付方案。
 
@@ -88,6 +88,6 @@
 - 原平台 SSE 和对外 Chat Completions 由各自适配器输出，内部运行事件有独立结构。
 - 未正式运行和验证的服务/能力不标记为完成。
 
-设计见 [langchat-python-design.md](./langchat-python-design.md)；交接入口见 [CLAUDE-HANDOFF.md](../CLAUDE-HANDOFF.md)。
+设计见 [langnexa-python-design.md](./langnexa-python-design.md)；交接入口见 [CLAUDE-HANDOFF.md](../CLAUDE-HANDOFF.md)。
 
 不再重复询问已确认决策。依赖版本锁定、外部模型密钥、数据库联调和真实压测是后续实施/验收工作，不属于尚待用户作出的需求选择。

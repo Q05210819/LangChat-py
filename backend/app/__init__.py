@@ -1,1 +1,1 @@
-"""LangChat Python backend."""
+"""LangNexa Python backend."""

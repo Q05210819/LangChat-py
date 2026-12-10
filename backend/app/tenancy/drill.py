@@ -1,6 +1,6 @@
 """Production-scale migration drill for the Wave 5 tenant-lifecycle migration.
 
-``python -m app.tenancy.drill --database-url postgresql+psycopg://.../langchat_drill_x``
+``python -m app.tenancy.drill --database-url postgresql+psycopg://.../langnexa_drill_x``
 
 The drill stands up a **throwaway** database, fills it with *synthetic* rows at a chosen
 scale, then proves the ``0032 -> 0033`` upgrade is non-destructive and reversible:
@@ -20,7 +20,7 @@ scale, then proves the ``0032 -> 0033`` upgrade is non-destructive and reversibl
 Safety rails (any failure refuses to start, never touches the caller's database):
 
 * ``--database-url`` is mandatory and must differ from ``Settings().database_url``;
-* the target database name must begin with ``langchat_drill_``;
+* the target database name must begin with ``langnexa_drill_``;
 * the database is created if absent and dropped on exit unless ``--keep``;
 * only synthetic rows generated here are used — the main database is never read;
 * the connection string (and therefore its password) is never printed.
@@ -49,7 +49,7 @@ from app.schema_drift import KNOWN_PREEXISTING_DRIFT
 from app.settings import Settings
 
 BACKEND = Path(__file__).resolve().parents[2]
-DRILL_PREFIX = 'langchat_drill_'
+DRILL_PREFIX = 'langnexa_drill_'
 
 NEW_TABLES = (
     'aigc_tenant_lifecycle_event',
@@ -129,7 +129,7 @@ def _check_target(url: str) -> None:
     if _redact(url) == _redact(configured):
         raise SystemExit(
             'refusing to drill the configured application database '
-            '(pass a separate langchat_drill_* database)'
+            '(pass a separate langnexa_drill_* database)'
         )
     if not parsed.database.startswith(DRILL_PREFIX):
         raise SystemExit(
@@ -144,8 +144,8 @@ def _alembic(url: str, *args: str) -> tuple[float, str]:
     uv = shutil.which('uv')
     if uv is None:
         raise SystemExit('uv is required to run the Alembic CLI')
-    env = {k: v for k, v in os.environ.items() if not k.startswith('LANGCHAT_')}
-    env['LANGCHAT_DATABASE_URL'] = url
+    env = {k: v for k, v in os.environ.items() if not k.startswith('LANGNEXA_')}
+    env['LANGNEXA_DATABASE_URL'] = url
     started = time.perf_counter()
     result = subprocess.run(
         [uv, 'run', '--project', str(BACKEND), 'alembic',
@@ -178,8 +178,8 @@ def _alembic_check_ops(url: str) -> set[tuple[str, str, str]]:
     uv = shutil.which('uv')
     if uv is None:
         raise SystemExit('uv is required to run the Alembic CLI')
-    env = {k: v for k, v in os.environ.items() if not k.startswith('LANGCHAT_')}
-    env['LANGCHAT_DATABASE_URL'] = url
+    env = {k: v for k, v in os.environ.items() if not k.startswith('LANGNEXA_')}
+    env['LANGNEXA_DATABASE_URL'] = url
     result = subprocess.run(
         [uv, 'run', '--project', str(BACKEND), 'alembic',
          '-c', str(BACKEND / 'alembic.ini'), 'check'],
@@ -620,7 +620,7 @@ def _build_parser() -> argparse.ArgumentParser:
         description='Non-destructive 0032->0033 migration drill on a throwaway database.',
     )
     parser.add_argument('--database-url', required=True, help='postgresql+psycopg:// URL of a '
-                        'langchat_drill_* scratch database (created if absent)')
+                        'langnexa_drill_* scratch database (created if absent)')
     parser.add_argument('--scale', choices=sorted(SCALES), default='small')
     parser.add_argument('--orgs', type=int)
     parser.add_argument('--users-per-org', type=int)

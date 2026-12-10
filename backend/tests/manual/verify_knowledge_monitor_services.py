@@ -1,6 +1,6 @@
 """Live-stack smoke check for knowledge indexing and monitoring reports.
 
-Run against a running compose stack (nginx on LANGCHAT_HTTP_PORT, default 8080):
+Run against a running compose stack (nginx on LANGNEXA_HTTP_PORT, default 8080):
 
     uv run python -m tests.manual.verify_knowledge_monitor_services
 
@@ -41,13 +41,13 @@ def envelope(response: httpx.Response) -> dict:
 
 def main() -> int:
     env = read_env()
-    port = env.get('LANGCHAT_HTTP_PORT', '8080')
+    port = env.get('LANGNEXA_HTTP_PORT', '8080')
     base = f'http://127.0.0.1:{port}'
     suffix = uuid4().hex[:8]
     with httpx.Client(base_url=base, timeout=60.0) as http:
         login = http.post('/api/v1/auth/login', json={
-            'username': env.get('LANGCHAT_BOOTSTRAP_ADMIN_USERNAME', 'admin'),
-            'password': env['LANGCHAT_BOOTSTRAP_ADMIN_PASSWORD'],
+            'username': env.get('LANGNEXA_BOOTSTRAP_ADMIN_USERNAME', 'admin'),
+            'password': env['LANGNEXA_BOOTSTRAP_ADMIN_PASSWORD'],
         })
         token = envelope(login)['tokenValue']
         headers = {'Authorization': token}
@@ -58,7 +58,7 @@ def main() -> int:
         })) is True
         listing = envelope(http.get('/api/v1/aigc/knowledges', headers=headers))
         knowledge = next(item for item in listing if item['name'] == name)
-        body = ('LangChat PG smoke. ' * 20).encode()
+        body = ('LangNexa PG smoke. ' * 20).encode()
         document = envelope(http.post(
             '/api/v1/aigc/docs/upload', headers=headers,
             data={'knowledgeId': knowledge['id'], 'name': 'smoke.txt', 'enabled': 'true'},

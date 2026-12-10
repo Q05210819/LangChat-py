@@ -56,7 +56,7 @@ class LogMailer(Mailer):
 class SmtpMailer(Mailer):
     def __init__(self, settings: Settings) -> None:
         if not settings.smtp_host:
-            raise RuntimeError('mail_backend=SMTP requires LANGCHAT_SMTP_HOST')
+            raise RuntimeError('mail_backend=SMTP requires LANGNEXA_SMTP_HOST')
         self._settings = settings
 
     def _deliver(self, message: MailMessage) -> None:

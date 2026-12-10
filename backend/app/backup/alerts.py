@@ -1,7 +1,7 @@
 """Failure alert hook shared by the backup, verify and restore-drill commands.
 
 The operator configures a command (``--alert-command`` or
-``LANGCHAT_BACKUP_ALERT_COMMAND``); on failure the JSON report path is appended as the last
+``LANGNEXA_BACKUP_ALERT_COMMAND``); on failure the JSON report path is appended as the last
 argument. Only names, statuses and digests reach the command — never a key, password or
 ciphertext.
 """

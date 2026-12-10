@@ -92,7 +92,7 @@ def parse_key(value: object) -> bytes:
     """Parse a 32-byte key from 64 hex characters or URL-safe/base64 text."""
     text = _secret_text(value)
     if not text:
-        raise BackupCryptoError('未配置备份加密密钥（LANGCHAT_BACKUP_ENCRYPTION_KEY）')
+        raise BackupCryptoError('未配置备份加密密钥（LANGNEXA_BACKUP_ENCRYPTION_KEY）')
     if _HEX_KEY.fullmatch(text):
         return bytes.fromhex(text)
     padded = text + '=' * (-len(text) % 4)
@@ -128,7 +128,7 @@ def resolve_encryptor(
     ):
         if not (age_available() and recipient):
             raise BackupCryptoError(
-                '请求使用 age 加密，但 age 未安装或未配置 LANGCHAT_BACKUP_AGE_RECIPIENT',
+                '请求使用 age 加密，但 age 未安装或未配置 LANGNEXA_BACKUP_AGE_RECIPIENT',
             )
         return EncryptorSpec(ENCRYPTOR_AGE, age_recipient=recipient, age_identity=identity)
     if requested not in (ENCRYPTOR_AES, ENCRYPTOR_AUTO):
@@ -136,7 +136,7 @@ def resolve_encryptor(
     return EncryptorSpec(ENCRYPTOR_AES, key=parse_key(key_value))
 
 
-_FINGERPRINT_DOMAIN = b'langchat-backup-key-fingerprint-v1\x00'
+_FINGERPRINT_DOMAIN = b'langnexa-backup-key-fingerprint-v1\x00'
 
 
 def key_fingerprint(spec: EncryptorSpec) -> str:
@@ -349,7 +349,7 @@ def _decrypt_age(path: Path, identity: str) -> Iterator[bytes]:
     if age is None:
         raise BackupCryptoError('age 未安装，无法解密备份')
     if not identity:
-        raise BackupCryptoError('解密 age 备份需要 LANGCHAT_BACKUP_AGE_IDENTITY')
+        raise BackupCryptoError('解密 age 备份需要 LANGNEXA_BACKUP_AGE_IDENTITY')
     process = subprocess.Popen(
         [age, '--decrypt', '--identity', identity, str(path)],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,

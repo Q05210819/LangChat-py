@@ -1,7 +1,7 @@
 """S3-compatible object storage without the AWS SDK.
 
 Requests are signed with Signature Version 4 using only the standard library, so the
-default install has no cloud dependency. ``LANGCHAT_FILE_STORAGE=S3`` is opt-in; when the
+default install has no cloud dependency. ``LANGNEXA_FILE_STORAGE=S3`` is opt-in; when the
 endpoint/bucket/credentials are incomplete the factory fails closed with
 ``FILE_STORAGE_NOT_CONFIGURED`` instead of silently writing to the local volume.
 

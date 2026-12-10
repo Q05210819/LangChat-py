@@ -1,6 +1,6 @@
 """PostgreSQL row-level security isolation tests (SaaS Wave 2-A).
 
-These run against a real PostgreSQL container (``langchat-test-pg`` on host port 55432).
+These run against a real PostgreSQL container (``langnexa-test-pg`` on host port 55432).
 A throwaway database is migrated with the actual Alembic chain — including
 ``0029_tenant_rls`` — and then interrogated as a *non-superuser* role, because a
 superuser bypasses RLS regardless of ``FORCE ROW LEVEL SECURITY``.
@@ -32,18 +32,18 @@ from psycopg import sql
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
 PORT = 55432
-ADMIN = dict(host='127.0.0.1', port=PORT, user='langchat', password='langchat', dbname='postgres')
+ADMIN = dict(host='127.0.0.1', port=PORT, user='langnexa', password='langnexa', dbname='postgres')
 
 
 def require_pg(reason: str = 'PostgreSQL test container not available at 127.0.0.1:55432'):
-    """Skip normally, but fail hard when ``LANGCHAT_REQUIRE_PG=1``.
+    """Skip normally, but fail hard when ``LANGNEXA_REQUIRE_PG=1``.
 
-    PR acceptance runs with ``LANGCHAT_REQUIRE_PG=1`` so a missing container cannot be
+    PR acceptance runs with ``LANGNEXA_REQUIRE_PG=1`` so a missing container cannot be
     mistaken for a green run; everyday development still skips (the SQLite suites cover
     the same rules without a database container).
     """
-    if os.environ.get('LANGCHAT_REQUIRE_PG') == '1':
-        pytest.fail(f'{reason} (required: LANGCHAT_REQUIRE_PG=1)')
+    if os.environ.get('LANGNEXA_REQUIRE_PG') == '1':
+        pytest.fail(f'{reason} (required: LANGNEXA_REQUIRE_PG=1)')
     pytest.skip(reason)
 
 
@@ -55,8 +55,8 @@ def _admin(dbname: str = 'postgres'):
 
 def _alembic(database_url: str, cwd: Path) -> None:
     assert UV is not None, 'uv is required to run the Alembic CLI'
-    env = {key: value for key, value in os.environ.items() if not key.startswith('LANGCHAT_')}
-    env['LANGCHAT_DATABASE_URL'] = database_url
+    env = {key: value for key, value in os.environ.items() if not key.startswith('LANGNEXA_')}
+    env['LANGNEXA_DATABASE_URL'] = database_url
     result = subprocess.run(
         [UV, 'run', '--project', str(BACKEND), 'alembic', '-c', str(BACKEND / 'alembic.ini'),
          'upgrade', 'head'],
@@ -90,7 +90,7 @@ def rls(tmp_path_factory):
         admin.close()
 
     _alembic(
-        f'postgresql+psycopg://langchat:langchat@127.0.0.1:{PORT}/{database}',
+        f'postgresql+psycopg://langnexa:langnexa@127.0.0.1:{PORT}/{database}',
         tmp_path_factory.mktemp('alembic'),
     )
 

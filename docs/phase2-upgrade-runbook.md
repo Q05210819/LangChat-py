@@ -68,42 +68,42 @@ uv run alembic current     # 升级后预期：0036_content_check_keyver（升�
 
 | 组件 | 镜像 / 产物 | tag / 版本 | 来源 |
 | --- | --- | --- | --- |
-| 后端 API | `langchat-backend` | `local`（构建自 `backend/Dockerfile`，基础镜像 `python:3.12-slim`） | `compose.yaml:19` |
+| 后端 API | `langnexa-backend` | `local`（构建自 `backend/Dockerfile`，基础镜像 `python:3.12-slim`） | `compose.yaml:19` |
 | 数据库 | `pgvector/pgvector` | `0.8.0-pg16` | `compose.yaml:32` |
 | 缓存/队列 | `redis` | `7.4.2-alpine` | `compose.yaml:58` |
 | 反向代理/静态站 | `nginx` | `1.27.4-alpine` | `compose.yaml:149` |
-| 前端 | `frontend/apps/langchat` 构建产物 `dist/`（打包为 `dist.zip`） | 随代码版本，无独立镜像 tag | 构建命令见 §6 |
+| 前端 | `frontend/apps/langnexa` 构建产物 `dist/`（打包为 `dist.zip`） | 随代码版本，无独立镜像 tag | 构建命令见 §6 |
 
 > API 默认以 `--workers "1"` 启动（`compose.yaml:118`）；当前无独立 Celery worker 服务（`celery_enabled=False`），重任务与 API 同进程竞争，容量影响见 `docs/capacity-report.md`。
 
 ## 3. 环境变量迁移表
 
-环境变量统一前缀 `LANGCHAT_`（`backend/app/settings.py:9`，`env_prefix="LANGCHAT_"`，读取 `.env`）。一期已有变量保持兼容；下表为二期新增/需关注的变量（默认值即“不配置时的行为”）。
+环境变量统一前缀 `LANGNEXA_`（`backend/app/settings.py:9`，`env_prefix="LANGNEXA_"`，读取 `.env`）。一期已有变量保持兼容；下表为二期新增/需关注的变量（默认值即“不配置时的行为”）。
 
 | 变量 | 默认 | 何时必须配置 | 说明 |
 | --- | --- | --- | --- |
-| `LANGCHAT_DATABASE_URL` | 本机 langchat | 总是 | 升级/备份/恢复的目标库；含密码时用占位符注入，不入库 |
-| `LANGCHAT_REDIS_URL` | `redis://localhost:6379/0` | 总是 | Job 租约/心跳/队列 |
-| `LANGCHAT_ENCRYPTION_MASTER_KEY` | 空 | 旧部署兼容 | 单密钥主密钥；**必须与备份一起保存**，丢失则密文不可解。与 `LANGCHAT_ENCRYPTION_KEYS` 互斥 |
-| `LANGCHAT_ENCRYPTION_KEY_VERSION` | `v1` | 旧部署兼容 | 单密钥模式下的密钥版本标签；**不参与解密选择**（解密按每行保存的 `key_version`） |
-| `LANGCHAT_ENCRYPTION_KEYS` | 空 | 轮换/多版本时 | 密钥环，格式 `v1:<fernet_key>,v2:<fernet_key>`；每个版本都可解密，只有 active 版本加密新值 |
-| `LANGCHAT_ENCRYPTION_ACTIVE_VERSION` | 空 | 使用密钥环时 | 当前加密版本，必须存在于 `LANGCHAT_ENCRYPTION_KEYS` 中；不配置时回退到 `LANGCHAT_ENCRYPTION_KEY_VERSION` |
-| `LANGCHAT_FILE_ROOT` | `data/files` | 总是 | LOCAL 文件根目录（工作区/媒体/技能） |
-| `LANGCHAT_FILE_STORAGE` | `LOCAL` | 用 S3 时 | `LOCAL` / `S3` |
-| `LANGCHAT_S3_ENDPOINT` / `_BUCKET` / `_ACCESS_KEY` / `_SECRET_KEY` | 空 | `FILE_STORAGE=S3` 时 | S3/MinIO 对象存储 |
-| `LANGCHAT_VECTOR_BACKEND` | `PGVECTOR` | 用 Milvus 时 | `PGVECTOR` / `MILVUS` |
-| `LANGCHAT_MILVUS_URI` / `_TOKEN` | 空 | `VECTOR_BACKEND=MILVUS` 时 | 向量库连接 |
-| `LANGCHAT_DOCUMENT_PARSER` | `BUILTIN` | 用外部解析时 | `BUILTIN` / `DOCLING` / `AUTO` |
-| `LANGCHAT_DOCLING_URL` / `LOCAL_DOCLING_URL` / `MINERU_URL` | 空 | 启用对应解析器时 | 空 = 未部署；选择该 profile 会显式失败，不回退 |
-| `LANGCHAT_OCR_URL` / `REMOTE_OCR_URL` | 空 | 启用 OCR 时 | 空 = 未部署 |
-| `LANGCHAT_RERANKER_URL` | 空 | 启用重排时 | 检索重排服务 |
-| `LANGCHAT_CONTENT_MODERATION_URL` | 空 | 启用外部审核时 | **fail-closed**：空则需外部审核的请求被拒绝 |
-| `LANGCHAT_JOBS_INLINE_WORKER` | `True` | 独立 worker 时改 `False` | 当前默认在 API 进程内跑 Job |
-| `LANGCHAT_JOB_INLINE_CONCURRENCY` | `2` | 调容量时 | API 内并发 Job 数 |
-| `LANGCHAT_CELERY_ENABLED` | `False` | 接 Celery 时 | 当前未启用 |
-| `LANGCHAT_SANDBOX_ENABLED` | `False` | 启用沙箱时 | 默认关闭；启用仍需真实 Docker + seccomp + 镜像白名单 |
-| `LANGCHAT_MEDIA_ENABLED` / `_PROVIDER` / `_MODEL` | `False` / 空 | 启用媒体时 | 默认关闭；无 provider 时返回 `MEDIA_PROVIDER_UNAVAILABLE` |
-| `LANGCHAT_MEMORY_ORG_SHARING_ENABLED` | `False` | 组织级共享记忆时 | 需管理员显式开启 |
+| `LANGNEXA_DATABASE_URL` | 本机 langnexa | 总是 | 升级/备份/恢复的目标库；含密码时用占位符注入，不入库 |
+| `LANGNEXA_REDIS_URL` | `redis://localhost:6379/0` | 总是 | Job 租约/心跳/队列 |
+| `LANGNEXA_ENCRYPTION_MASTER_KEY` | 空 | 旧部署兼容 | 单密钥主密钥；**必须与备份一起保存**，丢失则密文不可解。与 `LANGNEXA_ENCRYPTION_KEYS` 互斥 |
+| `LANGNEXA_ENCRYPTION_KEY_VERSION` | `v1` | 旧部署兼容 | 单密钥模式下的密钥版本标签；**不参与解密选择**（解密按每行保存的 `key_version`） |
+| `LANGNEXA_ENCRYPTION_KEYS` | 空 | 轮换/多版本时 | 密钥环，格式 `v1:<fernet_key>,v2:<fernet_key>`；每个版本都可解密，只有 active 版本加密新值 |
+| `LANGNEXA_ENCRYPTION_ACTIVE_VERSION` | 空 | 使用密钥环时 | 当前加密版本，必须存在于 `LANGNEXA_ENCRYPTION_KEYS` 中；不配置时回退到 `LANGNEXA_ENCRYPTION_KEY_VERSION` |
+| `LANGNEXA_FILE_ROOT` | `data/files` | 总是 | LOCAL 文件根目录（工作区/媒体/技能） |
+| `LANGNEXA_FILE_STORAGE` | `LOCAL` | 用 S3 时 | `LOCAL` / `S3` |
+| `LANGNEXA_S3_ENDPOINT` / `_BUCKET` / `_ACCESS_KEY` / `_SECRET_KEY` | 空 | `FILE_STORAGE=S3` 时 | S3/MinIO 对象存储 |
+| `LANGNEXA_VECTOR_BACKEND` | `PGVECTOR` | 用 Milvus 时 | `PGVECTOR` / `MILVUS` |
+| `LANGNEXA_MILVUS_URI` / `_TOKEN` | 空 | `VECTOR_BACKEND=MILVUS` 时 | 向量库连接 |
+| `LANGNEXA_DOCUMENT_PARSER` | `BUILTIN` | 用外部解析时 | `BUILTIN` / `DOCLING` / `AUTO` |
+| `LANGNEXA_DOCLING_URL` / `LOCAL_DOCLING_URL` / `MINERU_URL` | 空 | 启用对应解析器时 | 空 = 未部署；选择该 profile 会显式失败，不回退 |
+| `LANGNEXA_OCR_URL` / `REMOTE_OCR_URL` | 空 | 启用 OCR 时 | 空 = 未部署 |
+| `LANGNEXA_RERANKER_URL` | 空 | 启用重排时 | 检索重排服务 |
+| `LANGNEXA_CONTENT_MODERATION_URL` | 空 | 启用外部审核时 | **fail-closed**：空则需外部审核的请求被拒绝 |
+| `LANGNEXA_JOBS_INLINE_WORKER` | `True` | 独立 worker 时改 `False` | 当前默认在 API 进程内跑 Job |
+| `LANGNEXA_JOB_INLINE_CONCURRENCY` | `2` | 调容量时 | API 内并发 Job 数 |
+| `LANGNEXA_CELERY_ENABLED` | `False` | 接 Celery 时 | 当前未启用 |
+| `LANGNEXA_SANDBOX_ENABLED` | `False` | 启用沙箱时 | 默认关闭；启用仍需真实 Docker + seccomp + 镜像白名单 |
+| `LANGNEXA_MEDIA_ENABLED` / `_PROVIDER` / `_MODEL` | `False` / 空 | 启用媒体时 | 默认关闭；无 provider 时返回 `MEDIA_PROVIDER_UNAVAILABLE` |
+| `LANGNEXA_MEMORY_ORG_SHARING_ENABLED` | `False` | 组织级共享记忆时 | 需管理员显式开启 |
 
 升级前用 `uv run python -c "from app.settings import Settings; Settings()"` 做一次配置加载自检。**缺必需 secret（主密钥、库/缓存连接）时停止升级并列出缺项**，不要带病上线。
 
@@ -112,14 +112,14 @@ uv run alembic current     # 升级后预期：0036_content_check_keyver（升�
 完整步骤与历史见 `deploy/backup-restore.md`、`docs/restore-report.md`。核心三件套必须**同一时点整体备份**：
 
 1. **数据库**：`pg_dump --format=custom --no-owner`
-2. **文件卷**：`tar` 打包 `LANGCHAT_FILE_ROOT`（LOCAL）或 S3 bucket 快照
-3. **密钥材料与版本**：整个密钥环 `LANGCHAT_ENCRYPTION_KEYS`（或旧的 `LANGCHAT_ENCRYPTION_MASTER_KEY` + `LANGCHAT_ENCRYPTION_KEY_VERSION`）+ `LANGCHAT_ENCRYPTION_ACTIVE_VERSION`（以及 `.env` 的非机密键）。**环里所有版本都要备份**，否则旧 `key_version` 的密文不可解
+2. **文件卷**：`tar` 打包 `LANGNEXA_FILE_ROOT`（LOCAL）或 S3 bucket 快照
+3. **密钥材料与版本**：整个密钥环 `LANGNEXA_ENCRYPTION_KEYS`（或旧的 `LANGNEXA_ENCRYPTION_MASTER_KEY` + `LANGNEXA_ENCRYPTION_KEY_VERSION`）+ `LANGNEXA_ENCRYPTION_ACTIVE_VERSION`（以及 `.env` 的非机密键）。**环里所有版本都要备份**，否则旧 `key_version` 的密文不可解
 
 ```bash
 # 占位符仅示意，实际值由密钥管理系统注入
 export PGPASSWORD='<DB_PASSWORD>'
 pg_dump -h <DB_HOST> -U <DB_USER> -d <DB_NAME> \
-  -Fc --no-owner -f /backup/langchat_$(date +%Y%m%d).dump
+  -Fc --no-owner -f /backup/langnexa_$(date +%Y%m%d).dump
 
 tar -C <FILE_ROOT_PARENT> -czf /backup/files_$(date +%Y%m%d).tar.gz <FILE_ROOT_BASENAME>
 # 主密钥单独加密保存，不与数据库 dump 放在同一可读位置
@@ -134,8 +134,8 @@ uv run alembic current          # 记录结束 revision 与耗时
 恢复（隔离库/独立卷验证，不覆盖生产）：
 
 ```bash
-createdb -h <DRILL_HOST> -U <DRILL_USER> langchat_restored
-pg_restore -h <DRILL_HOST> -U <DRILL_USER> -d langchat_restored --no-owner langchat_<date>.dump
+createdb -h <DRILL_HOST> -U <DRILL_USER> langnexa_restored
+pg_restore -h <DRILL_HOST> -U <DRILL_USER> -d langnexa_restored --no-owner langnexa_<date>.dump
 tar -C <RESTORE_PARENT> -xzf /backup/files_<date>.tar.gz
 # 用备份时的主密钥/版本启动一个只读实例，核对后再切换流量
 ```
@@ -149,15 +149,15 @@ tar -C <RESTORE_PARENT> -xzf /backup/files_<date>.tar.gz
 1. 已按 §4 完成数据库 + 文件卷 + **完整密钥环**备份；
 2. 已记录当前 active 版本（下文以 `v1` → `v2` 为例，实际版本标签自定）；
 3. 新密钥由密钥管理系统生成，满足 Fernet 要求（urlsafe base64 编码的 32 字节密钥）；
-4. 若需要文件下载 URL 在轮换后继续有效，先设置稳定的 `LANGCHAT_FILE_SIGNING_SECRET`（否则文件签名密钥由 active 主密钥派生，切换 active 会使旧签名 URL 失效）。
+4. 若需要文件下载 URL 在轮换后继续有效，先设置稳定的 `LANGNEXA_FILE_SIGNING_SECRET`（否则文件签名密钥由 active 主密钥派生，切换 active 会使旧签名 URL 失效）。
 
 步骤：
 
 ```bash
 # 1) 配置密钥环：旧版本必须保留，否则旧密文立刻不可解
-#    LANGCHAT_ENCRYPTION_KEYS="v1:<OLD_KEY>,v2:<NEW_KEY>"
-#    LANGCHAT_ENCRYPTION_ACTIVE_VERSION="v2"
-#    同时移除旧的 LANGCHAT_ENCRYPTION_MASTER_KEY（两者互斥，启动会报错）
+#    LANGNEXA_ENCRYPTION_KEYS="v1:<OLD_KEY>,v2:<NEW_KEY>"
+#    LANGNEXA_ENCRYPTION_ACTIVE_VERSION="v2"
+#    同时移除旧的 LANGNEXA_ENCRYPTION_MASTER_KEY（两者互斥，启动会报错）
 cd backend
 uv run python -c "from app.settings import Settings; Settings()"   # 启动自检：active 必须在环中
 
@@ -179,7 +179,7 @@ uv run python -m app.tenancy.secret_audit --report-only
 
 回滚（尚未退役旧密钥时）：
 
-1. 把 `LANGCHAT_ENCRYPTION_ACTIVE_VERSION` 改回 `v1` 并重启——新写入回到旧密钥；
+1. 把 `LANGNEXA_ENCRYPTION_ACTIVE_VERSION` 改回 `v1` 并重启——新写入回到旧密钥；
 2. 已重加密到 `v2` 的行仍可解（`v2` 还在环中）；
 3. 如需要，再执行 `rekey --from v2 --to v1` 把行迁回。**在回滚窗口结束前不要把任何版本移出密钥环。**
 
@@ -188,14 +188,14 @@ uv run python -m app.tenancy.secret_audit --report-only
 - **启动报 active 不在环中 / 密钥环格式错误**：修正环境变量；不要临时删版本绕过校验。
 - **rekey 有失败行**：保持双密钥配置，按输出的计数定位并修复对应行（不要打印值），重跑；全部成功前不得移除旧密钥。
 - **密钥丢失**：只能用备份中的完整密钥环恢复；不要重新生成密钥“修复”，那会让既有密文永久不可解。
-- **迁移 0036 的标签回填**：该迁移按当时的 `LANGCHAT_ENCRYPTION_KEY_VERSION`（默认 `v1`）回填 `aigc_content_check.payload_key_version`。如果历史上改过版本标签，需在移除对应旧密钥前，把这些行的 `payload_key_version` 修正为实际加密密钥的标签。
+- **迁移 0036 的标签回填**：该迁移按当时的 `LANGNEXA_ENCRYPTION_KEY_VERSION`（默认 `v1`）回填 `aigc_content_check.payload_key_version`。如果历史上改过版本标签，需在移除对应旧密钥前，把这些行的 `payload_key_version` 修正为实际加密密钥的标签。
 - **A2A 清理语义**：`secret_audit --fix` 会把 URL userinfo 迁成 `a2a:<peerId>` 凭据并从 URL 移除；A2A 客户端以 `Authorization: Bearer` 发送该凭据。若原 userinfo 是 Basic 认证语义，迁移后需由 owner 确认/重配为正确的 Bearer 值。
 
-退役旧密钥：确认 `rekey --from v1 --to v2 --dry-run` 为 0、备份保留期已过、回滚窗口结束后，从 `LANGCHAT_ENCRYPTION_KEYS` 删除 `v1` 并重启自检。删除前再次备份密钥环。
+退役旧密钥：确认 `rekey --from v1 --to v2 --dry-run` 为 0、备份保留期已过、回滚窗口结束后，从 `LANGNEXA_ENCRYPTION_KEYS` 删除 `v1` 并重启自检。删除前再次备份密钥环。
 
 ### 4.2 历史隔离演练实测（2026-12-04，覆盖到 0021）
 
-环境：本机 Docker（v29.10.1），临时容器 `m8-drill-pg`（`pgvector/pgvector:0.8.0-pg16`）+ 独立 volume，端口 55433，**未触碰**运行中的 `langchat-*` 栈。命令：在本机空库上 `alembic upgrade 0011_observability` → `pg_dump -Fc` → `alembic upgrade head` → `pg_restore` 到第二库 → 再 `alembic upgrade head`。
+环境：本机 Docker（v29.10.1），临时容器 `m8-drill-pg`（`pgvector/pgvector:0.8.0-pg16`）+ 独立 volume，端口 55433，**未触碰**运行中的 `langnexa-*` 栈。命令：在本机空库上 `alembic upgrade 0011_observability` → `pg_dump -Fc` → `alembic upgrade head` → `pg_restore` 到第二库 → 再 `alembic upgrade head`。
 
 | 检查点 | 结果 |
 | --- | --- |
@@ -220,12 +220,12 @@ uv run python -m app.tenancy.secret_audit --report-only
 ### 5.2 向量（pgvector / Milvus）与内容引用
 
 - `VECTOR_BACKEND=PGVECTOR`（默认）时，向量与分段同库；`MILVUS` 时向量在外部库。
-- 核对：分段行数（如 `knowledge_chunks`）与向量条目数一致；`memory_embeddings` 的 `model_id/dimension` 与 `LANGCHAT_MEMORY_EMBEDDING_MODEL_ID`/`_DIMENSION` 一致。
+- 核对：分段行数（如 `knowledge_chunks`）与向量条目数一致；`memory_embeddings` 的 `model_id/dimension` 与 `LANGNEXA_MEMORY_EMBEDDING_MODEL_ID`/`_DIMENSION` 一致。
 - 本轮：**无真实 embedding 服务/Milvus，SKIP**。不得据 2026-12-02 历史数据冒充本轮结果。
 
 ### 5.3 OSS（LOCAL / S3）对象引用
 
-- `FILE_STORAGE=LOCAL` 时核对 `LANGCHAT_FILE_ROOT` 下媒体/工作区/技能对象与 DB 引用（文件 id/路径）一一对应；`S3` 时核对 bucket key 与前缀 `LANGCHAT_S3_PREFIX`。
+- `FILE_STORAGE=LOCAL` 时核对 `LANGNEXA_FILE_ROOT` 下媒体/工作区/技能对象与 DB 引用（文件 id/路径）一一对应；`S3` 时核对 bucket key 与前缀 `LANGNEXA_S3_PREFIX`。
 - 核对 media 任务产物、workspace 文件树节点、技能快照三类引用；孤儿对象与悬空引用都要列出。
 - 本轮：`FILE_STORAGE=LOCAL`，**无真实 S3 与媒体产物数据，SKIP**（LOCAL 卷打包/解包仅做流程验证时同样需真实文件，本轮未造数据）。
 
@@ -241,10 +241,10 @@ uv run python -m app.tenancy.secret_audit --report-only
 cd frontend
 pnpm install --frozen-lockfile
 pnpm --filter @vben/web-naive typecheck
-pnpm --filter @vben/web-naive build     # 产出 apps/langchat/dist 与 dist.zip
+pnpm --filter @vben/web-naive build     # 产出 apps/langnexa/dist 与 dist.zip
 ```
 
-品牌主题由 `frontend/apps/langchat/src/main.ts:7` 在 `index.scss` 之后引入 `brand-theme.css`；token 唯一源为 `docs/phase2-brand-tokens.json`。构建后由 Nginx 提供静态资源，不涉及数据库迁移。
+品牌主题由 `frontend/apps/langnexa/src/main.ts:7` 在 `index.scss` 之后引入 `brand-theme.css`；token 唯一源为 `docs/phase2-brand-tokens.json`。构建后由 Nginx 提供静态资源，不涉及数据库迁移。
 
 ## 7. downgrade 边界
 
@@ -257,7 +257,7 @@ pnpm --filter @vben/web-naive build     # 产出 apps/langchat/dist 与 dist.zip
 
 遇到以下任一情况，停止升级并列出缺项，交 owner 决策：
 
-- 缺密钥材料（`LANGCHAT_ENCRYPTION_KEYS`，或旧部署的 `LANGCHAT_ENCRYPTION_MASTER_KEY`），或 active 版本不在密钥环中 / 与存量 `key_version` 无法对应；
+- 缺密钥材料（`LANGNEXA_ENCRYPTION_KEYS`，或旧部署的 `LANGNEXA_ENCRYPTION_MASTER_KEY`），或 active 版本不在密钥环中 / 与存量 `key_version` 无法对应；
 - 数据库/Redis 连接不可用，或 `alembic current` 不在预期 revision；
 - 备份未完成或备份体积异常（远小于历史量级）；
 - 选择了外部解析器/OCR/媒体/信创库/IdP profile 但对应 URL/凭据为空（应按“未部署”显式失败，而非静默回退）；

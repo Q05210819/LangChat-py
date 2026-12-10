@@ -1,6 +1,6 @@
 """Run the real Alembic CLI (`uv run alembic`) against throwaway databases.
 
-Subprocesses get a scrubbed environment (no inherited LANGCHAT_* values) and run from a temp
+Subprocesses get a scrubbed environment (no inherited LANGNEXA_* values) and run from a temp
 directory so no developer .env is read; only placeholder credentials are used.
 """
 
@@ -41,7 +41,7 @@ from app.db import Base
 
 BACKEND = Path(__file__).resolve().parents[2]
 UV = shutil.which('uv')
-HEAD = '0037_data_subject_request'
+HEAD = '0039_display_brand_rename'
 ORM_MODULES = (
     'app.auth.entities', 'app.files.entities', 'app.models.entities',
     'app.knowledge.entities', 'app.jobs.entities', 'app.agents.entities',
@@ -57,8 +57,8 @@ pytestmark = pytest.mark.skipif(UV is None, reason='uv is required to run the Al
 
 
 def alembic(cwd: Path, database_url: str, *args: str) -> subprocess.CompletedProcess[str]:
-    env = {key: value for key, value in os.environ.items() if not key.startswith('LANGCHAT_')}
-    env['LANGCHAT_DATABASE_URL'] = database_url
+    env = {key: value for key, value in os.environ.items() if not key.startswith('LANGNEXA_')}
+    env['LANGNEXA_DATABASE_URL'] = database_url
     result = subprocess.run(
         [UV, 'run', '--project', str(BACKEND), 'alembic', '-c', str(BACKEND / 'alembic.ini'),
          *args],
@@ -125,7 +125,7 @@ def version_rows(path: Path) -> list[tuple[str]]:
 
 def test_sqlite_upgrade_is_repeatable_matches_orm_and_downgrades(tmp_path):
     # A literal '%' in the path proves the URL bypasses ConfigParser interpolation.
-    database = tmp_path / 'pct%41dir' / 'langchat.db'
+    database = tmp_path / 'pct%41dir' / 'langnexa.db'
     database.parent.mkdir()
     url = sqlite_url(database).render_as_string()
 
@@ -686,7 +686,7 @@ def test_0023_binds_sessions_to_tenant_and_backfills_accounts(tmp_path):
 
 def test_offline_postgresql_sql_uses_orm_names_and_hides_encoded_password(tmp_path):
     placeholder = 'placeholder%25pw%40x'
-    url = f'postgresql+psycopg://migration_test:{placeholder}@127.0.0.1:1/langchat_test'
+    url = f'postgresql+psycopg://migration_test:{placeholder}@127.0.0.1:1/langnexa_test'
 
     result = alembic(tmp_path, url, 'upgrade', 'head', '--sql')
 

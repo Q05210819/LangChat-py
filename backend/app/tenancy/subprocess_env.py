@@ -10,9 +10,9 @@ from app.api.errors import request_id_context
 from app.observability.logging_context import job_id_context
 from app.tenancy.context import current
 
-ORGANIZATION_ID = 'LANGCHAT_ORGANIZATION_ID'
-JOB_ID = 'LANGCHAT_JOB_ID'
-REQUEST_ID = 'LANGCHAT_REQUEST_ID'
+ORGANIZATION_ID = 'LANGNEXA_ORGANIZATION_ID'
+JOB_ID = 'LANGNEXA_JOB_ID'
+REQUEST_ID = 'LANGNEXA_REQUEST_ID'
 
 
 def tenant_env() -> dict[str, str]:

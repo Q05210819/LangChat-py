@@ -1,6 +1,6 @@
 """Backup directory layout and the ``manifest.json`` contract.
 
-A backup is one directory under ``LANGCHAT_BACKUP_ROOT``::
+A backup is one directory under ``LANGNEXA_BACKUP_ROOT``::
 
     <root>/20261208T031500Z-ab12cd/
         manifest.json

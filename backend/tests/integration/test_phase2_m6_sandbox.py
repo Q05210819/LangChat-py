@@ -229,15 +229,15 @@ def _docker_ready() -> bool:
 
 
 async def test_real_container_execution_when_configured(tmp_path):
-    image = os.environ.get('LANGCHAT_SANDBOX_TEST_IMAGE', '').strip()
-    seccomp = os.environ.get('LANGCHAT_SANDBOX_TEST_SECCOMP', '').strip()
+    image = os.environ.get('LANGNEXA_SANDBOX_TEST_IMAGE', '').strip()
+    seccomp = os.environ.get('LANGNEXA_SANDBOX_TEST_SECCOMP', '').strip()
     missing: list[str] = []
     if not _docker_ready():
         missing.append('Docker 守护进程不可用')
     if not image:
-        missing.append('未设置 LANGCHAT_SANDBOX_TEST_IMAGE')
+        missing.append('未设置 LANGNEXA_SANDBOX_TEST_IMAGE')
     if not seccomp or not os.path.isfile(seccomp):
-        missing.append('未设置有效的 LANGCHAT_SANDBOX_TEST_SECCOMP')
+        missing.append('未设置有效的 LANGNEXA_SANDBOX_TEST_SECCOMP')
     if missing:
         pytest.skip('真实容器执行需要: ' + '; '.join(missing))
 

@@ -416,7 +416,7 @@ async def test_stdio_fails_closed_and_validates_launch(tmp_path):
     image_index = launch.args.index('ghcr.io/x/mcp:1')
     assert launch.args[image_index + 1:] == ('--flag', 'value')
     assert launch.args[launch.args.index('-e') + 1] == 'TOKEN=t'
-    assert launch.container_name.startswith('langchat-mcp-')
+    assert launch.container_name.startswith('langnexa-mcp-')
 
     denied = server_row(
         '', name='STDIO MCP', transport='STDIO', docker_image='evil/image:latest',

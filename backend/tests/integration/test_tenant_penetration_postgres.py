@@ -26,7 +26,7 @@ Coverage map (§7):
 7. dynamic policy coverage: every tenant table has ``<table>_tenant_isolation``;
 8. GUC propagation from the tenant context + default-deny with no context.
 
-When the container is unreachable the module skips; ``LANGCHAT_REQUIRE_PG=1`` turns that
+When the container is unreachable the module skips; ``LANGNEXA_REQUIRE_PG=1`` turns that
 into a hard failure so PR acceptance cannot mistake a missing container for a green run.
 """
 
@@ -81,7 +81,7 @@ def _run(coro):
 
 def _admin_conn(database: str):
     return psycopg.connect(
-        host='127.0.0.1', port=PORT, user='langchat', password='langchat',
+        host='127.0.0.1', port=PORT, user='langnexa', password='langnexa',
         dbname=database, autocommit=True, connect_timeout=3,
     )
 
@@ -138,14 +138,14 @@ def pg(tmp_path_factory):
     finally:
         admin.close()
 
-    url = f'postgresql+psycopg://langchat:langchat@127.0.0.1:{PORT}/{database}'
+    url = f'postgresql+psycopg://langnexa:langnexa@127.0.0.1:{PORT}/{database}'
     role_url = f'postgresql+psycopg://{role}:{password}@127.0.0.1:{PORT}/{database}'
     alembic_dir = tmp_path_factory.mktemp('pen')
 
     def upgrade(revision):
         assert UV is not None, 'uv is required to run the Alembic CLI'
-        env = {k: v for k, v in os.environ.items() if not k.startswith('LANGCHAT_')}
-        env['LANGCHAT_DATABASE_URL'] = url
+        env = {k: v for k, v in os.environ.items() if not k.startswith('LANGNEXA_')}
+        env['LANGNEXA_DATABASE_URL'] = url
         result = subprocess.run(
             [UV, 'run', '--project', str(BACKEND), 'alembic', '-c',
              str(BACKEND / 'alembic.ini'), 'upgrade', revision],
@@ -158,7 +158,7 @@ def pg(tmp_path_factory):
     upgrade('0032_billing_lifecycle')
 
     seed = psycopg.connect(
-        host='127.0.0.1', port=PORT, user='langchat', password='langchat', dbname=database,
+        host='127.0.0.1', port=PORT, user='langnexa', password='langnexa', dbname=database,
     )
     try:
         drill._seed(seed, Scale(

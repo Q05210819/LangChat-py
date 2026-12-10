@@ -29,10 +29,10 @@ def create_storage(settings: Settings) -> LocalStorage | S3Storage:
     secret_key = _secret(settings.s3_secret_key)
     missing = [
         name for name, value in (
-            ('LANGCHAT_S3_ENDPOINT', settings.s3_endpoint),
-            ('LANGCHAT_S3_BUCKET', settings.s3_bucket),
-            ('LANGCHAT_S3_ACCESS_KEY', access_key),
-            ('LANGCHAT_S3_SECRET_KEY', secret_key),
+            ('LANGNEXA_S3_ENDPOINT', settings.s3_endpoint),
+            ('LANGNEXA_S3_BUCKET', settings.s3_bucket),
+            ('LANGNEXA_S3_ACCESS_KEY', access_key),
+            ('LANGNEXA_S3_SECRET_KEY', secret_key),
         ) if not (value or '').strip()
     ]
     if missing:

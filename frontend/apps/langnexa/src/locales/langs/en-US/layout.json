@@ -1,0 +1,17 @@
+{
+  "product": {
+    "title": "Product & Open Source",
+    "about": "About",
+    "aboutTitle": "About LangNexa",
+    "github": "GitHub",
+    "githubTitle": "Visit the LangNexa GitHub repository"
+  },
+  "sidebar": {
+    "about": "About LangNexa",
+    "feedback": "Feedback"
+  },
+  "user": {
+    "currentTenant": "Current tenant: {tenantId}",
+    "defaultDesc": "LangNexa admin user"
+  }
+}

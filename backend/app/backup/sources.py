@@ -5,10 +5,10 @@ Three source families, each streamed so nothing is ever materialised as plaintex
 * PostgreSQL — ``pg_dump --format=custom`` either from a host binary or through
   ``docker exec`` into the database container (production runs PostgreSQL in Compose, so
   the DB client usually exists only inside it).
-* File volume — a tar.gz of the configured ``LANGCHAT_FILE_ROOT`` when it is readable
+* File volume — a tar.gz of the configured ``LANGNEXA_FILE_ROOT`` when it is readable
   from the runner, or of the Docker volume (mounted read-only inside a throwaway
   ``alpine`` container) when it is not.
-* S3 — when ``LANGCHAT_FILE_STORAGE=S3`` the object bytes are streamed into a tar and an
+* S3 — when ``LANGNEXA_FILE_STORAGE=S3`` the object bytes are streamed into a tar and an
   NDJSON inventory is emitted beside them.
 
 Passwords are passed to child processes through the environment, never on a command line,
@@ -379,7 +379,7 @@ def resolve_files_plan(settings: Settings, requested: str) -> FilePlan:
         raise BackupSourceError(f'无法识别的 --files-source：{requested}（用 auto|none|host:路径|docker:卷名）')
 
     if (settings.file_storage or 'LOCAL').strip().upper() == 'S3':
-        return FilePlan('s3', reason='LANGCHAT_FILE_STORAGE=S3')
+        return FilePlan('s3', reason='LANGNEXA_FILE_STORAGE=S3')
     root = Path(settings.file_root).expanduser()
     if root.is_dir():
         return FilePlan('host', target=str(root))

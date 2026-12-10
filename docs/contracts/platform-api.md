@@ -2,7 +2,7 @@
 
 > 生成日期：2026-12-06。迁移 HEAD：`0035_knowledge_hnsw_index`（见 `alembic heads`）。
 >
-> **唯一机器可读来源**：`docs/contracts/openapi.json`（OpenAPI 3.1.0，title `LangChat Python`，version `0.1.0`）。
+> **唯一机器可读来源**：`docs/contracts/openapi.json`（OpenAPI 3.1.0，title `LangNexa Python`，version `0.1.0`）。
 > 本文档的路由、方法与请求字段均由该文件直接导出（147 paths / 226 operations / 81 component schemas）。
 > 鉴权、错误信封与 SSE 行为由真实代码核对；OpenAPI 未建模这些部分，不能从该文件推断。
 >

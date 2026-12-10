@@ -4,21 +4,21 @@
 
 状态（Wave 5，2026-12-05）：迁移演练已**自动化并覆盖到 `0033_tenant_lifecycle`**，见第 7 节。第 6 节的 0011→0021 手工演练作为历史证据保留，升级回环以第 7 节的自动化演练为准。2026-12-06 的 `0034`/`0035`（索引迁移）另在真实 PostgreSQL 隔离库完成 `upgrade head` → `downgrade -1` → `upgrade head` 回环，HNSW 索引随 downgrade 清理、随 upgrade 重建。
 
-历史状态（2026-12-02）：已在本地 Docker 隔离环境完成 0011 演练。演练在独立数据库 `langchat_restore`（完整性校验）与 `langchat_restore_app`（应用功能验证）、独立文件卷 `langchat-restore-files` 和独立 API 容器上进行，未触碰其他项目资源。操作步骤见 `deploy/backup-restore.md`。
+历史状态（2026-12-02）：已在本地 Docker 隔离环境完成 0011 演练。演练在独立数据库 `langnexa_restore`（完整性校验）与 `langnexa_restore_app`（应用功能验证）、独立文件卷 `langnexa-restore-files` 和独立 API 容器上进行，未触碰其他项目资源。操作步骤见 `deploy/backup-restore.md`。
 
 ## 1. 结论
 
 - 已完成：真实 PostgreSQL 逻辑备份与恢复；文件卷 tar 备份与恢复；同一主密钥下凭据解密；恢复后管理员登录、历史会话读取、文件下载、Agent API Key 鉴权与调用；恢复库迁移版本核对与 `alembic upgrade head`。
 - 未完成：知识检索引用（受控环境中没有可用的真实 embedding 服务，恢复库 `aigc_segment_vector` 为 0 行，无法产生真实向量检索）；S3 场景恢复（当前部署使用 `LOCAL` 文件存储，未配置 S3）。
-- 环境：Docker Compose 项目 `langchat`，PostgreSQL 16 + pgvector 0.8.0，Redis 7.4.2；恢复侧使用镜像 `langchat-backend:local`，仅绑定 `127.0.0.1:18091`，未接入 Nginx。
+- 环境：Docker Compose 项目 `langnexa`，PostgreSQL 16 + pgvector 0.8.0，Redis 7.4.2；恢复侧使用镜像 `langnexa-backend:local`，仅绑定 `127.0.0.1:18091`，未接入 Nginx。
 
 ## 2. 演练范围
 
 同时恢复并验证：
 
 1. PostgreSQL 数据库（`pg_dump --format=custom`）；
-2. 文件卷 `langchat_files`（`tar -czf`，恢复目标为独立卷 `langchat-restore-files`）；
-3. `LANGCHAT_ENCRYPTION_MASTER_KEY` 与密钥版本（`v1`）。
+2. 文件卷 `langchat_files`（`tar -czf`，恢复目标为独立卷 `langnexa-restore-files`）；
+3. `LANGNEXA_ENCRYPTION_MASTER_KEY` 与密钥版本（`v1`）。
 
 ## 3. 演练记录
 
@@ -26,11 +26,11 @@
 
 | 项 | 计划 | 实际 | 结果 |
 | --- | --- | --- | --- |
-| 备份数据库 | `pg_dump --format=custom --no-owner` | `langchat` → 114,765 B dump，约 1 s | 通过 |
+| 备份数据库 | `pg_dump --format=custom --no-owner` | `langnexa` → 114,765 B dump，约 1 s | 通过 |
 | 备份文件卷 | `tar -czf`（alpine:3.20） | 9 文件 / 25,981 B → 968 B，1 s | 通过 |
 | 备份主密钥 | secret 存储导出 | 主密钥与 `v1` 版本复制到 `.local/` 下的临时目录（已被 `.gitignore` 忽略），未写入仓库或报告 | 通过 |
-| 恢复数据库到隔离库 | `createdb langchat_restore` + `pg_restore --no-owner` | 1 s，退出码 0，0 条错误 | 通过 |
-| 恢复文件卷到隔离卷 | 新建 `langchat-restore-files` + `tar -xzf` | 1 s，9 个文件；恢复前后文件清单 SHA-256 汇总均为 `d649eb317c78cde1e4a6c154460c857cd40fbdeba2bf9b785ca7f4f1ba174248` | 通过 |
+| 恢复数据库到隔离库 | `createdb langnexa_restore` + `pg_restore --no-owner` | 1 s，退出码 0，0 条错误 | 通过 |
+| 恢复文件卷到隔离卷 | 新建 `langnexa-restore-files` + `tar -xzf` | 1 s，9 个文件；恢复前后文件清单 SHA-256 汇总均为 `d649eb317c78cde1e4a6c154460c857cd40fbdeba2bf9b785ca7f4f1ba174248` | 通过 |
 | 启动迁移/API | `alembic current` + `alembic upgrade head` + 隔离 API 容器 | `0011_observability (head)`；`upgrade head` 无变更，约 1.6 s；容器启动后 4 s 内 ready | 通过 |
 | 管理员登录 | 原账号密码 | `POST /api/v1/auth/login` 200，`GET /api/v1/auth/me`、`access-routes`、`menus/tree` 均 200 | 通过 |
 | 历史会话可读 | 打开既有会话 | 会话列表 3 条；`GET /api/v1/chat/conversations/{id}/messages` 200，返回 12 条消息 | 通过 |
@@ -47,7 +47,7 @@
 - 逐表行数完全一致（`diff` 无差异）：`aigc_agent=2`、`aigc_agent_api_key=2`、`aigc_conversation=3`、`aigc_message=14`、`aigc_model=2`、`aigc_model_call=7`、`aigc_knowledge=3`、`aigc_docs=2`、`aigc_segment=23`、`aigc_oss=11`、`aigc_datasource=1`、`credentials=6`、`aigc_mcp=1`、`aigc_skill=1`、`aigc_job=5` 等。
 - 关键内容校验：`credentials` 校验和 `2a32f0a8…`、Agent API Key `d9306a75…`、知识文档 `7de6c611…`、消息表 `107d58ad…` 在源库与恢复库完全一致。
 - 文件对象 `425c61a1…_e2e-knowledge.txt` 恢复后 SHA-256 与 `aigc_oss.sha256` 一致（`0951abc8f069fe4a21c123cd97a6edeb4cb0020e2a53065ab69ac8855b010b1e`）。
-- 应用功能验证在 `langchat_restore_app`（同一 dump 的独立副本）上执行，避免写入完整性校验库；`langchat_restore` 保持恢复时状态。
+- 应用功能验证在 `langnexa_restore_app`（同一 dump 的独立副本）上执行，避免写入完整性校验库；`langnexa_restore` 保持恢复时状态。
 - 受控上游为本地验收用 OpenAI 兼容 stub，不是真实模型供应商；本次仅验证恢复后的凭据解密、API Key 鉴权和调用链路。
 
 ## 4. 已完成的替代验证
@@ -74,7 +74,7 @@
 ### 6.1 环境与范围
 
 - 时间：2026-12-04；环境：本机 Docker（v29.10.1）。
-- 使用**临时容器** `m8-drill-pg`（镜像 `pgvector/pgvector:0.8.0-pg16`）+ **独立 volume**，宿主端口 55433；**未触碰**运行中的 `langchat-api/postgres/redis/nginx` 栈，也未操作其他项目容器。
+- 使用**临时容器** `m8-drill-pg`（镜像 `pgvector/pgvector:0.8.0-pg16`）+ **独立 volume**，宿主端口 55433；**未触碰**运行中的 `langnexa-api/postgres/redis/nginx` 栈，也未操作其他项目容器。
 - 演练对象为**空库**（无业务数据）：目标是在隔离环境验证 0011→0021 的迁移链、`pg_dump --format=custom --no-owner` 备份、`pg_restore` 恢复到独立库、以及恢复库再次升级的能力。
 
 ### 6.2 步骤与实测结果
@@ -84,7 +84,7 @@
 | 建 0011 基线 | `alembic upgrade 0011_observability` | revision=`0011_observability`，public 表 29 | PASS |
 | 备份 0011 | `pg_dump -Fc --no-owner` | 92,584 bytes（空库 schema） | PASS |
 | 升级到 HEAD | `alembic upgrade head` | revision=`0021_media_tasks`，public 表 72，约 1 s | PASS |
-| 恢复到独立库 | `createdb langchat_restored` + `pg_restore --no-owner`（dump 经 stdin 流入容器） | 退出 0；revision=`0011_observability`，public 表 29 | PASS |
+| 恢复到独立库 | `createdb langnexa_restored` + `pg_restore --no-owner`（dump 经 stdin 流入容器） | 退出 0；revision=`0011_observability`，public 表 29 | PASS |
 | 恢复库再升级 | `alembic upgrade head`（指向恢复库） | revision=`0021_media_tasks`，public 表 72 | PASS |
 
 > 说明：首次执行时 `pg_restore` 误把宿主路径传给容器内进程，导致“文件不存在”、恢复库为空；改为通过 stdin 流式恢复后通过。该问题是演练脚本路径问题，不是产品缺陷，已修正并复跑成功。本报告采用修正后的结果。
@@ -95,7 +95,7 @@
 
 | 核对项 | 本轮结果 | 判定 | 原因 |
 | --- | --- | --- | --- |
-| media/workspace OSS 对象引用 | 未验证 | **SKIP** | `LANGCHAT_FILE_STORAGE=LOCAL`，无真实 S3，且演练库无媒体/工作区产物 |
+| media/workspace OSS 对象引用 | 未验证 | **SKIP** | `LANGNEXA_FILE_STORAGE=LOCAL`，无真实 S3，且演练库无媒体/工作区产物 |
 | memory 向量一致性 | 未验证 | **SKIP** | 无真实 embedding 服务，`memory_embedding_model_id`/维度未配置 |
 | checkpoint 表可用性 | schema 存在（`0021` 表 72 含 checkpoint 表） | **PASS**（schema）/ **SKIP**（数据） | 无真实 run/checkpoint 行 |
 | Job 状态一致性 | schema 存在 | **PASS**（schema）/ **SKIP**（在途） | 演练库无运行中 Job |
@@ -120,7 +120,7 @@
 ```bash
 # 需要一个隔离的 PostgreSQL（本地测试容器即可，见 deploy/test-postgres.compose.yaml）
 uv run --project backend python -m app.tenancy.drill \
-  --database-url 'postgresql+psycopg://langchat:langchat@127.0.0.1:55432/langchat_drill_manual' \
+  --database-url 'postgresql+psycopg://langnexa:langnexa@127.0.0.1:55432/langnexa_drill_manual' \
   --scale small
 ```
 
@@ -131,7 +131,7 @@ RLS、不引入新的 autogenerate 漂移。脚本默认 **small**；`--scale me
 
 安全护栏（脚本强制）：
 
-- `--database-url` 必须显式给出，且库名必须以 `langchat_drill_` 开头；
+- `--database-url` 必须显式给出，且库名必须以 `langnexa_drill_` 开头；
 - 拒绝与 `Settings().database_url`（应用配置库）相同的目标；
 - 拒绝复用已存在的数据库；
 - 结束（成功或失败）时默认 `DROP DATABASE ... WITH (FORCE)`；仅 `--keep` 保留现场。

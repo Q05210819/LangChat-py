@@ -44,13 +44,13 @@ def _spec() -> EncryptorSpec:
 
 
 def test_scratch_name_is_a_safe_postgres_identifier():
-    name = _scratch_name('langchat_restore_drill_')
+    name = _scratch_name('langnexa_restore_drill_')
 
     assert name == name.lower()
     assert re.fullmatch(r'[a-z_][a-z0-9_]*', name)
     assert len(name) <= 60
-    assert name.startswith('langchat_restore_drill_')
-    assert _scratch_name('langchat_restore_drill_') != name
+    assert name.startswith('langnexa_restore_drill_')
+    assert _scratch_name('langnexa_restore_drill_') != name
 
 
 def test_scratch_name_sanitizes_hostile_prefixes():

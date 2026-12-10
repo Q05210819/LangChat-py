@@ -7,7 +7,7 @@ Create Date: 2026-12-08
 ``aigc_content_check.payload_ciphertext`` holds the original text of a FLAGged request
 until a reviewer approves or rejects it. Before this revision the decrypt path ignored any
 stored version and always used the currently configured single key
-(``LANGCHAT_ENCRYPTION_KEY_VERSION``). With a key ring that is no longer safe: after the
+(``LANGNEXA_ENCRYPTION_KEY_VERSION``). With a key ring that is no longer safe: after the
 active version moves to ``v2`` a payload written under ``v1`` must still decrypt with the
 ``v1`` key.
 
@@ -16,7 +16,7 @@ checks, and decided reviews that discard the ciphertext). The backfill only touc
 that still hold ciphertext.
 
 Backfill rationale: those rows were encrypted by the single configured master key, whose
-label was ``LANGCHAT_ENCRYPTION_KEY_VERSION`` (default ``v1``) at write time. The label was
+label was ``LANGNEXA_ENCRYPTION_KEY_VERSION`` (default ``v1``) at write time. The label was
 never persisted before this revision, so the best available historical value is the
 environment's configured label. It is read here (validated against the same version
 pattern used by ``Settings``) rather than hard-coded, so a deployment that already used a
@@ -48,10 +48,10 @@ _VERSION_RE = r"^[A-Za-z0-9._-]{1,50}$"
 
 
 def _legacy_version() -> str:
-    version = os.environ.get("LANGCHAT_ENCRYPTION_KEY_VERSION", "v1").strip() or "v1"
+    version = os.environ.get("LANGNEXA_ENCRYPTION_KEY_VERSION", "v1").strip() or "v1"
     if not re.fullmatch(_VERSION_RE, version):
         raise ValueError(
-            "LANGCHAT_ENCRYPTION_KEY_VERSION 不合法：仅允许字母、数字和 . _ -（1-50 字符）"
+            "LANGNEXA_ENCRYPTION_KEY_VERSION 不合法：仅允许字母、数字和 . _ -（1-50 字符）"
         )
     return version
 

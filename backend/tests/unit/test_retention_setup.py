@@ -12,13 +12,13 @@ from app.settings import Settings
 
 
 def test_retention_task_is_registered():
-    assert 'langchat.retention_cleanup' in celery_app.tasks
+    assert 'langnexa.retention_cleanup' in celery_app.tasks
 
 
 def test_beat_schedule_targets_retention_queue():
-    entry = celery_app.conf.beat_schedule['langchat.retention_cleanup']
-    assert entry['task'] == 'langchat.retention_cleanup'
-    assert entry['options']['queue'] == 'langchat'
+    entry = celery_app.conf.beat_schedule['langnexa.retention_cleanup']
+    assert entry['task'] == 'langnexa.retention_cleanup'
+    assert entry['options']['queue'] == 'langnexa'
     # Daily at the configured UTC hour (default 03:00).
     assert '0 3 * * *' in str(entry['schedule'])
 
@@ -32,8 +32,8 @@ def test_compose_defines_beat_service_and_retention_defaults():
     assert command[0] == 'celery'
     assert 'app.jobs.celery_app:celery_app' in command
     assert 'beat' in command
-    assert '${LANGCHAT_RETENTION_ENABLED:-true}' in text
-    assert '${LANGCHAT_RETENTION_DRY_RUN:-false}' in text
+    assert '${LANGNEXA_RETENTION_ENABLED:-true}' in text
+    assert '${LANGNEXA_RETENTION_DRY_RUN:-false}' in text
 
 
 def test_retention_settings_defaults_match_matrix():

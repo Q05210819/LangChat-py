@@ -7,7 +7,7 @@ applies the knowledge filter inside Milvus, then hydrates the surviving candidat
 SQL and re-checks the live revision/enabled/visibility rules there — the database remains
 the source of truth even if the vector index is stale.
 
-The upload path never contacts Milvus lazily: a missing ``LANGCHAT_MILVUS_URI`` fails
+The upload path never contacts Milvus lazily: a missing ``LANGNEXA_MILVUS_URI`` fails
 explicitly instead of silently pretending indexing succeeded.
 """
 
@@ -42,7 +42,7 @@ _ENTITIES = '/v2/vectordb/entities'
 def _not_configured() -> PlatformError:
     return PlatformError(
         'KNOWLEDGE_VECTOR_NOT_CONFIGURED',
-        '未配置 Milvus 连接（LANGCHAT_MILVUS_URI），向量后端不可用',
+        '未配置 Milvus 连接（LANGNEXA_MILVUS_URI），向量后端不可用',
         503,
     )
 

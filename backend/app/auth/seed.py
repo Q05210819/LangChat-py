@@ -22,7 +22,7 @@ _ROLE_DATA = (
         "role_admin",
         "超级管理员",
         "ADMIN",
-        "LangChat 系统内置管理员角色，拥有全部权限（内置角色，不可编辑/删除）",
+        "LangNexa 系统内置管理员角色，拥有全部权限（内置角色，不可编辑/删除）",
     ),
     ("role_user", "普通用户", "USER", "业务使用者：可使用智能应用、知识库与智能问数"),
     ("role_ops", "运维管理员", "OPS", "负责模型、向量存储、技能、MCP 与数据源等基础能力运维"),
@@ -31,7 +31,7 @@ _ROLE_DATA = (
 
 # Keep these IDs stable: clients and existing role grants refer to them.
 _MENU_DATA = (
-    ("menu_ai", "智能应用", None, "/ai", "langchat:ai:view", "CATALOG", 10, "lucide:layout-grid", "BasicLayout", False),
+    ("menu_ai", "智能应用", None, "/ai", "langnexa:ai:view", "CATALOG", 10, "lucide:layout-grid", "BasicLayout", False),
     ("menu_agents", "Agent管理", "menu_ai", "/agents", "aigc:agent:list", "MENU", 11, "lucide:bot-message-square", "/views/agents/index.vue", False),
     ("menu_prompts", "提示词管理", "menu_ai", "/prompts", "aigc:prompt:list", "MENU", 15, "lucide:message-square-text", "/views/prompts/index.vue", False),
     ("menu_knowledges", "知识库", "menu_ai", "/knowledges", "aigc:knowledge:list", "MENU", 12, "lucide:library-big", "/views/knowledges/index.vue", False),
@@ -48,7 +48,7 @@ _MENU_DATA = (
     ("menu_studio_image", "图片生成", "menu_studio", "/studio/image-generation", "aigc:studio:image", "MENU", 14, "lucide:image-plus", "/views/studio/image-generation/index.vue", False),
     ("menu_studio_ocr", "图片识别", "menu_studio", "/studio/ocr", "aigc:studio:ocr", "MENU", 15, "lucide:scan-text", "/views/studio/ocr/index.vue", False),
     ("menu_studio_video", "视频生成", "menu_studio", "/studio/video", "aigc:studio:video", "MENU", 16, "lucide:clapperboard", "/views/studio/video/index.vue", False),
-    ("menu_model", "模型与能力", None, "/model", "langchat:model:view", "CATALOG", 20, "lucide:cpu", "BasicLayout", False),
+    ("menu_model", "模型与能力", None, "/model", "langnexa:model:view", "CATALOG", 20, "lucide:cpu", "BasicLayout", False),
     ("menu_models", "模型管理", "menu_model", "/models", "aigc:model:list", "MENU", 21, "lucide:brain-circuit", "/views/models/index.vue", False),
     ("menu_vector_stores", "向量存储", "menu_model", "/vector-stores", "aigc:vector-store:list", "MENU", 22, "lucide:database-zap", "/views/vector-stores/index.vue", False),
     ("menu_skills", "技能管理", "menu_model", "/skills", "aigc:skill:list", "MENU", 23, "lucide:wrench", "/views/skills/index.vue", False),
@@ -61,11 +61,11 @@ _MENU_DATA = (
     ("menu_governance_cost", "成本告警", "menu_governance", "/governance/cost-alerts", "aigc:governance:cost-alert:manage", "MENU", 261, "lucide:circle-dollar-sign", "/views/governance/cost-alerts/index.vue", False),
     ("menu_governance_content", "内容审核", "menu_governance", "/governance/content-reviews", "aigc:governance:content-review", "MENU", 262, "lucide:file-check-2", "/views/governance/content-reviews/index.vue", False),
     ("menu_governance_security", "安全事件", "menu_governance", "/governance/security-events", "aigc:governance:security-event", "MENU", 263, "lucide:shield-x", "/views/governance/security-events/index.vue", False),
-    ("menu_permissions", "系统管理", None, "/permissions", "langchat:permission:view", "CATALOG", 30, "lucide:settings", "BasicLayout", False),
-    ("menu_users", "用户管理", "menu_permissions", "/permissions/users", "langchat:user:list", "MENU", 31, "lucide:users", "/views/users/index.vue", False),
-    ("menu_roles", "角色管理", "menu_permissions", "/permissions/roles", "langchat:role:list", "MENU", 32, "lucide:shield", "/views/roles/index.vue", False),
-    ("menu_permission_menus", "菜单管理", "menu_permissions", "/permissions/menus", "langchat:menu:list", "MENU", 33, "lucide:menu-square", "/views/menus/index.vue", False),
-    ("menu_org_departments", "组织架构", "menu_permissions", "/permissions/departments", "langchat:department:list", "MENU", 34, "lucide:network", "/views/departments/index.vue", False),
+    ("menu_permissions", "系统管理", None, "/permissions", "langnexa:permission:view", "CATALOG", 30, "lucide:settings", "BasicLayout", False),
+    ("menu_users", "用户管理", "menu_permissions", "/permissions/users", "langnexa:user:list", "MENU", 31, "lucide:users", "/views/users/index.vue", False),
+    ("menu_roles", "角色管理", "menu_permissions", "/permissions/roles", "langnexa:role:list", "MENU", 32, "lucide:shield", "/views/roles/index.vue", False),
+    ("menu_permission_menus", "菜单管理", "menu_permissions", "/permissions/menus", "langnexa:menu:list", "MENU", 33, "lucide:menu-square", "/views/menus/index.vue", False),
+    ("menu_org_departments", "组织架构", "menu_permissions", "/permissions/departments", "langnexa:department:list", "MENU", 34, "lucide:network", "/views/departments/index.vue", False),
 )
 
 _ROLE_MENUS = {
@@ -134,7 +134,7 @@ async def _seed(db: AsyncSession, settings: Settings) -> None:
     organization_id = settings.default_organization_id
     organization = await _get(db, Organization, organization_id)
     if organization is None:
-        db.add(Organization(id=organization_id, name="LangChat"))
+        db.add(Organization(id=organization_id, name="LangNexa"))
         await db.flush()
 
     created_roles: set[str] = set()
@@ -216,11 +216,11 @@ async def _seed(db: AsyncSession, settings: Settings) -> None:
                 organization_id=organization_id,
                 username=settings.bootstrap_admin_username,
                 password_hash=hash_password(password),
-                real_name="LangChat 管理员",
+                real_name="LangNexa 管理员",
                 sex="UNKNOWN",
                 phone="13800138000",
-                email="admin@langchat.local",
-                avatar="https://api.dicebear.com/9.x/glass/svg?seed=LangChat",
+                email="admin@langnexa.local",
+                avatar="https://api.dicebear.com/9.x/glass/svg?seed=LangNexa",
                 status=1,
                 creator="system",
                 updater="system",

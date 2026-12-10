@@ -2,9 +2,9 @@
 
 Safety rails, in order of importance:
 
-1. The scratch database name is generated locally (``LANGCHAT_BACKUP_SCRATCH_PREFIX`` +
+1. The scratch database name is generated locally (``LANGNEXA_BACKUP_SCRATCH_PREFIX`` +
    UTC stamp + random suffix) and validated against ``[a-z0-9_]``. It is compared against
-   the live source database name and the database named in ``LANGCHAT_DATABASE_URL``
+   the live source database name and the database named in ``LANGNEXA_DATABASE_URL``
    before anything is created, and creation aborts if it already exists.
 2. The backup's payload is decrypted in memory and streamed straight into
    ``pg_restore``; no plaintext dump ever lands on disk.
@@ -20,7 +20,7 @@ credential or file rows) is a **failure** by default: an empty backup must never
 green drill. ``--allow-empty`` is the explicit opt-in for a genuinely empty deployment;
 ``--strict`` still fails empty checks even with that flag.
 
-The backup must also be fresh: ``LANGCHAT_BACKUP_MAX_AGE_HOURS`` (default 48) bounds its
+The backup must also be fresh: ``LANGNEXA_BACKUP_MAX_AGE_HOURS`` (default 48) bounds its
 age, and ``--allow-stale`` is the explicit opt-in for older input.
 
 The module is operator tooling, not API code: it is imported by ``app.backup.cli`` only.
@@ -83,7 +83,7 @@ class DrillOptions:
     url: str
     backup_dir: Path
     backup_root: Path
-    scratch_prefix: str = 'langchat_restore_drill_'
+    scratch_prefix: str = 'langnexa_restore_drill_'
     pg_container: str = ''
     keep: bool = False
     strict: bool = False

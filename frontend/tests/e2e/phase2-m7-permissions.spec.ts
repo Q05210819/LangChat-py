@@ -12,12 +12,12 @@ import { expect, test } from '@playwright/test';
  * on the backend. These tests therefore only assert the *frontend* menu/route
  * gating. They do NOT claim the backend rejected any request.
  *
- * Requires LANGCHAT_LIMITED_USERNAME / LANGCHAT_LIMITED_PASSWORD; skipped
+ * Requires LANGNEXA_LIMITED_USERNAME / LANGNEXA_LIMITED_PASSWORD; skipped
  * (honestly) when they are absent.
  */
 
-const USERNAME = process.env.LANGCHAT_LIMITED_USERNAME ?? '';
-const PASSWORD = process.env.LANGCHAT_LIMITED_PASSWORD ?? '';
+const USERNAME = process.env.LANGNEXA_LIMITED_USERNAME ?? '';
+const PASSWORD = process.env.LANGNEXA_LIMITED_PASSWORD ?? '';
 
 /** Menu paths the limited role does NOT hold (per backend seed role_user). */
 const ADMIN_ONLY_PATHS = [
@@ -40,7 +40,7 @@ const ADMIN_ONLY_PAGES = [
 test.describe('M7 权限（前端菜单/路由门控，非后端拒绝）', () => {
   test.skip(
     !USERNAME || !PASSWORD,
-    '缺少 LANGCHAT_LIMITED_USERNAME / LANGCHAT_LIMITED_PASSWORD，跳过权限 E2E（如实 SKIP）。',
+    '缺少 LANGNEXA_LIMITED_USERNAME / LANGNEXA_LIMITED_PASSWORD，跳过权限 E2E（如实 SKIP）。',
   );
 
   test('受限用户登录后 access-routes 不含管理页，且直达管理路由不可达', async ({

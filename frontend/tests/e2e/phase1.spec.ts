@@ -34,7 +34,7 @@ const STUB_REPLY = '这是受控上游的固定回复，用于一期验收。';
 test.describe('一期验收 E2E（真实前后端）', () => {
   test('登录态可进入概览，并展示真实后端下发的菜单', async ({ page }) => {
     await page.goto('/explore');
-    await expect(page.getByText('LangChat 管理员').first()).toBeVisible();
+    await expect(page.getByText('LangNexa 管理员').first()).toBeVisible();
     await expect(page.getByText('Agent 管理').first()).toBeVisible();
     await expect(page.getByText('知识库').first()).toBeVisible();
     await expect(page.getByText('模型与能力').first()).toBeVisible();

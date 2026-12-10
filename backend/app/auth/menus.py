@@ -73,10 +73,10 @@ def menu_tree(
 
 
 def _route_path(path: str | None) -> str | None:
-    if path == "/langchat/auth" or (path or "").startswith("/langchat/auth/"):
-        return "/permissions" + path[len("/langchat/auth") :]
-    if (path or "").startswith("/langchat/"):
-        return path[len("/langchat") :]
+    if path == "/langnexa/auth" or (path or "").startswith("/langnexa/auth/"):
+        return "/permissions" + path[len("/langnexa/auth") :]
+    if (path or "").startswith("/langnexa/"):
+        return path[len("/langnexa") :]
     return path
 
 

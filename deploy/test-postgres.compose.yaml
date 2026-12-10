@@ -11,11 +11,11 @@
 # It listens on host port 55432 so it never collides with a real database on 5432.
 # The image matches ``compose.yaml``'s pgvector tag so vector tests run on identical
 # major/minor versions. Credentials are the throwaway dev defaults used by the tests
-# (langchat/langchat) and must never be reused anywhere real.
+# (langnexa/langnexa) and must never be reused anywhere real.
 services:
-  langchat-test-pg:
+  langnexa-test-pg:
     image: pgvector/pgvector:0.8.0-pg16
-    container_name: langchat-test-pg
+    container_name: langnexa-test-pg
     command:
       - postgres
       - -c
@@ -23,20 +23,20 @@ services:
       - -c
       - max_connections=80
     environment:
-      POSTGRES_USER: langchat
-      POSTGRES_PASSWORD: langchat
+      POSTGRES_USER: langnexa
+      POSTGRES_PASSWORD: langnexa
       POSTGRES_DB: postgres
     ports:
       - "55432:5432"
     volumes:
-      - langchat-test-pg-data:/var/lib/postgresql/data
+      - langnexa-test-pg-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U langchat -d postgres"]
+      test: ["CMD-SHELL", "pg_isready -U langnexa -d postgres"]
       interval: 5s
       timeout: 3s
       retries: 20
 
 volumes:
-  langchat-test-pg-data:
+  langnexa-test-pg-data:
     # No explicit ``name:`` so ``down -v`` always targets this throwaway volume and can
     # never be pointed at a production one.

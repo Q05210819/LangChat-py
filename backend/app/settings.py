@@ -30,7 +30,7 @@ def parse_key_ring(raw: str) -> dict[str, str]:
     ring: dict[str, str] = {}
     items = raw.split(',')
     if not raw.strip():
-        raise ValueError('加密密钥环为空：LANGCHAT_ENCRYPTION_KEYS 需为 version:key,... 格式')
+        raise ValueError('加密密钥环为空：LANGNEXA_ENCRYPTION_KEYS 需为 version:key,... 格式')
     for position, item in enumerate(items, start=1):
         item = item.strip()
         if not item:
@@ -52,7 +52,7 @@ def parse_key_ring(raw: str) -> dict[str, str]:
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="LANGCHAT_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="LANGNEXA_", env_file=".env", extra="ignore")
 
     database_url: str = Field(
         default="postgresql+psycopg://langchat@localhost:5432/langchat", repr=False
@@ -263,7 +263,7 @@ class Settings(BaseSettings):
     turnstile_timeout_seconds: float = Field(default=5, gt=0, le=30)
     # Outbound mail. LOG never touches the network; SMTP refuses to drop mail silently.
     mail_backend: Literal['LOG', 'SMTP'] = 'LOG'
-    mail_from: str = "no-reply@langchat.local"
+    mail_from: str = "no-reply@langnexa.local"
     smtp_host: str = ''
     smtp_port: int = Field(default=587, gt=0, le=65535)
     smtp_username: str = ''
@@ -335,7 +335,7 @@ class Settings(BaseSettings):
     tenant_backup_max_seconds: int = Field(default=3600, gt=0, le=86400)
 
     # M2 deployment backup/restore drill. Only names, never values, are documented; the
-    # encryption key is read exclusively from LANGCHAT_BACKUP_ENCRYPTION_KEY.
+    # encryption key is read exclusively from LANGNEXA_BACKUP_ENCRYPTION_KEY.
     backup_root: Path = Path('data/backups')
     backup_encryption_key: SecretStr | None = None
     backup_encryptor: Literal['auto', 'aes-256-gcm', 'age'] = 'auto'
@@ -345,7 +345,7 @@ class Settings(BaseSettings):
     backup_files_volume: str = ''
     backup_files_source: str = 'auto'
     backup_scratch_prefix: str = Field(
-        default='langchat_restore_drill_', min_length=1, max_length=40,
+        default='langnexa_restore_drill_', min_length=1, max_length=40,
     )
     backup_alert_command: str = ''
     # Verify/drill refuse a backup older than this unless the operator passes the explicit
@@ -379,7 +379,7 @@ class Settings(BaseSettings):
     def _validate_encryption_key_ring(self):
         if self.encryption_keys is not None and _secret_text(self.encryption_master_key):
             raise ValueError(
-                'LANGCHAT_ENCRYPTION_KEYS 与 LANGCHAT_ENCRYPTION_MASTER_KEY 不能同时配置；'
+                'LANGNEXA_ENCRYPTION_KEYS 与 LANGNEXA_ENCRYPTION_MASTER_KEY 不能同时配置；'
                 '迁移到密钥环后请移除旧的主密钥变量'
             )
         # Fail fast on an unparseable ring. The property raises a message with positions
@@ -388,23 +388,23 @@ class Settings(BaseSettings):
         if self.encryption_active_version is not None:
             if not KEY_VERSION_RE.fullmatch(self.encryption_active_version):
                 raise ValueError(
-                    'LANGCHAT_ENCRYPTION_ACTIVE_VERSION 不合法：仅允许字母、数字和 . _ -'
+                    'LANGNEXA_ENCRYPTION_ACTIVE_VERSION 不合法：仅允许字母、数字和 . _ -'
                     '（1-50 字符）'
                 )
             if not ring:
                 raise ValueError(
-                    '配置了 LANGCHAT_ENCRYPTION_ACTIVE_VERSION，但未配置加密密钥环'
+                    '配置了 LANGNEXA_ENCRYPTION_ACTIVE_VERSION，但未配置加密密钥环'
                 )
             if self.encryption_active_version not in ring:
                 raise ValueError(
-                    'LANGCHAT_ENCRYPTION_ACTIVE_VERSION 必须存在于 LANGCHAT_ENCRYPTION_KEYS 中'
+                    'LANGNEXA_ENCRYPTION_ACTIVE_VERSION 必须存在于 LANGNEXA_ENCRYPTION_KEYS 中'
                 )
         elif ring and self.encryption_key_version not in ring:
             # A ring without the legacy label needs an explicit active version; guessing
             # would silently pick the wrong key.
             raise ValueError(
                 '加密密钥环中不包含默认版本 '
-                f'{self.encryption_key_version}，请设置 LANGCHAT_ENCRYPTION_ACTIVE_VERSION'
+                f'{self.encryption_key_version}，请设置 LANGNEXA_ENCRYPTION_ACTIVE_VERSION'
             )
         return self
 

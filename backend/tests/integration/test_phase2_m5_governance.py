@@ -4,7 +4,7 @@ No external moderation provider, mail or IM is configured here. Content moderati
 fails closed (BLOCK) and no external notification is attempted — both are asserted, not
 mocked away. The true concurrent-reservation case needs a real Postgres (SQLite serializes
 all writers and cannot reproduce the race); it runs only when
-``LANGCHAT_TEST_POSTGRES_URL`` points at a disposable database and is otherwise skipped
+``LANGNEXA_TEST_POSTGRES_URL`` points at a disposable database and is otherwise skipped
 with an explicit reason. No acceptance result is fabricated.
 
 Calibration uses the built-in deterministic local score map; a real precision/recall
@@ -76,7 +76,7 @@ ORG = 'org_default'
 ORG2 = 'org_other'
 PII_TEXT = '联系我 user@example.com'
 TOXIC_TEXT = 'I will kill you'
-POSTGRES_URL = os.environ.get('LANGCHAT_TEST_POSTGRES_URL')
+POSTGRES_URL = os.environ.get('LANGNEXA_TEST_POSTGRES_URL')
 
 if POSTGRES_URL and os.name == 'nt':
     # psycopg async refuses Windows' default ProactorEventLoop; the concurrency case
@@ -360,7 +360,7 @@ async def test_cost_quota_requires_a_price_snapshot(database):
 
 @pytest.mark.skipif(
     not POSTGRES_URL,
-    reason='LANGCHAT_TEST_POSTGRES_URL 未设置：SQLite 单写锁无法复现并发，跳过真实并发用例',
+    reason='LANGNEXA_TEST_POSTGRES_URL 未设置：SQLite 单写锁无法复现并发，跳过真实并发用例',
 )
 async def test_concurrent_reservations_do_not_overspend_postgres():
     settings = Settings(_env_file=None, database_url=POSTGRES_URL)

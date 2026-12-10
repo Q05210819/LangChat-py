@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright';
 
-const password = process.env.LANGCHAT_BOOTSTRAP_ADMIN_PASSWORD;
+const password = process.env.LANGNEXA_BOOTSTRAP_ADMIN_PASSWORD;
 assert(password, 'The controlled test must provide a bootstrap password');
 const browser = await chromium.launch({ headless: true });
 try {
@@ -32,12 +32,12 @@ try {
   await page.mouse.up();
   await page.getByRole('button', { name: 'login', exact: true }).click();
   await page.waitForURL('**/explore', { timeout: 60_000 });
-  await page.getByText('LangChat 管理员').first().waitFor({ timeout: 30_000 });
+  await page.getByText('LangNexa 管理员').first().waitFor({ timeout: 30_000 });
   const output = resolve('../.local/screenshots');
   await mkdir(output, { recursive: true });
   await page.screenshot({ path: resolve(output, 't2-home.png'), fullPage: true });
   await page.goto('http://127.0.0.1:5888/permissions/users');
-  await page.getByText('LangChat 管理员').first().waitFor({ timeout: 30_000 });
+  await page.getByText('LangNexa 管理员').first().waitFor({ timeout: 30_000 });
   await page.screenshot({ path: resolve(output, 't2-users.png'), fullPage: true });
   assert(authResponses.some((r) => r.path.endsWith('/login') && r.status === 200));
   assert(authResponses.some((r) => r.path.endsWith('/access-routes') && r.status === 200));

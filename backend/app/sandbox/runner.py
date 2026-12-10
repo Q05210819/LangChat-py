@@ -128,7 +128,7 @@ class ContainerSandboxRunner:
 
     async def run(self, *, image: str, script: str) -> SandboxRunResult:
         settings = self.settings
-        name = f'langchat-sbx-{uuid4().hex}'
+        name = f'langnexa-sbx-{uuid4().hex}'
         try:
             process = await asyncio.create_subprocess_exec(
                 *self._command(image, name),

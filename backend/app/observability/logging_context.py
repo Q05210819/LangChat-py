@@ -75,7 +75,7 @@ class _ContextFormatter(logging.Formatter):
         return base
 
 
-_MARKER = '_langchat_context_installed'
+_MARKER = '_langnexa_context_installed'
 
 
 def install_logging_context() -> None:
