@@ -20,10 +20,10 @@ COPY alembic.ini ./
 COPY migrations ./migrations
 COPY app ./app
 
-RUN useradd --create-home --uid 10001 langchat \
+RUN useradd --create-home --uid 10001 langnexa \
     && mkdir -p /data/files \
-    && chown -R langchat:langchat /app /data/files
-USER langchat
+    && chown -R langnexa:langnexa /app /data/files
+USER langnexa
 
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", \

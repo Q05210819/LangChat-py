@@ -5,15 +5,15 @@ import { expect, test as setup } from '@playwright/test';
 
 const acceptDir = path.resolve(process.cwd(), '../.local/accept');
 const authFile = path.join(acceptDir, 'playwright-admin.json');
-const username = process.env.LANGCHAT_BOOTSTRAP_ADMIN_USERNAME || 'admin';
-const password = process.env.LANGCHAT_BOOTSTRAP_ADMIN_PASSWORD;
+const username = process.env.LANGNEXA_BOOTSTRAP_ADMIN_USERNAME || 'admin';
+const password = process.env.LANGNEXA_BOOTSTRAP_ADMIN_PASSWORD;
 
 setup('authenticate as the bootstrap admin through the real login form', async ({
   page,
 }) => {
   expect(
     password,
-    'LANGCHAT_BOOTSTRAP_ADMIN_PASSWORD must be provided by the caller (never committed)',
+    'LANGNEXA_BOOTSTRAP_ADMIN_PASSWORD must be provided by the caller (never committed)',
   ).toBeTruthy();
   await mkdir(acceptDir, { recursive: true });
 
@@ -41,7 +41,7 @@ setup('authenticate as the bootstrap admin through the real login form', async (
 
   await page.getByRole('button', { name: 'login', exact: true }).click();
   await page.waitForURL('**/explore', { timeout: 60_000 });
-  await page.getByText('LangChat 管理员').first().waitFor();
+  await page.getByText('LangNexa 管理员').first().waitFor();
 
   await page.context().storageState({ path: authFile });
 });

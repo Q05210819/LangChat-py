@@ -190,7 +190,7 @@ async def routes(current: Current):
 
 @router.get('/menus/tree')
 async def menus_tree(db: DB, current: Current, keyword: str | None = None, type: str | None = None):
-    require_permission(current.principal, 'langchat:menu:list')
+    require_permission(current.principal, 'langnexa:menu:list')
     menus = list(await db.scalars(select(Menu).where(
         Menu.organization_id == current.principal.organization_id,
     )))
@@ -329,14 +329,14 @@ def register_crud(path: str, model, input_type, dto_type, permission: str):
                              name=f'{path}_{endpoint.__name__}')
 
 
-register_crud('users', User, UserInput, UserDTO, 'langchat:user:list')
-register_crud('roles', Role, RoleInput, RoleDTO, 'langchat:role:list')
-register_crud('menus', Menu, MenuInput, MenuDTO, 'langchat:menu:list')
+register_crud('users', User, UserInput, UserDTO, 'langnexa:user:list')
+register_crud('roles', Role, RoleInput, RoleDTO, 'langnexa:role:list')
+register_crud('menus', Menu, MenuInput, MenuDTO, 'langnexa:menu:list')
 
 
 @router.get('/user-roles')
 async def user_roles(db: DB, current: Current):
-    require_permission(current.principal, 'langchat:user:list')
+    require_permission(current.principal, 'langnexa:user:list')
     rows = (await db.execute(select(UserRole).join(User, User.id == UserRole.user_id)
                             .join(Role, Role.id == UserRole.role_id).where(
         User.organization_id == current.principal.organization_id,
@@ -346,7 +346,7 @@ async def user_roles(db: DB, current: Current):
 
 
 async def change_user_role(body: UserRoleInput, db: DB, current: Current, *, remove: bool):
-    require_permission(current.principal, 'langchat:user:list')
+    require_permission(current.principal, 'langnexa:user:list')
     await scoped(db, current, User, body.user_id)
     await scoped(db, current, Role, body.role_id)
     relation = await db.get(UserRole, (body.user_id, body.role_id))
@@ -380,7 +380,7 @@ async def revoke_role(body: UserRoleInput, db: DB, current: Current):
 
 @router.get('/role-menus')
 async def role_menus(db: DB, current: Current):
-    require_permission(current.principal, 'langchat:role:list')
+    require_permission(current.principal, 'langnexa:role:list')
     rows = (await db.execute(select(RoleMenu).join(Role, Role.id == RoleMenu.role_id)
                             .join(Menu, Menu.id == RoleMenu.menu_id).where(
         Role.organization_id == current.principal.organization_id,
@@ -390,7 +390,7 @@ async def role_menus(db: DB, current: Current):
 
 
 async def change_role_menu(body: RoleMenuInput, db: DB, current: Current, *, remove: bool):
-    require_permission(current.principal, 'langchat:role:list')
+    require_permission(current.principal, 'langnexa:role:list')
     role = await scoped(db, current, Role, body.role_id)
     await scoped(db, current, Menu, body.menu_id)
     # Only prevent editing the built‑in ADMIN role of the current organization.

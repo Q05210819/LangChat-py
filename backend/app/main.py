@@ -250,7 +250,7 @@ def create_app(settings: Settings) -> FastAPI:
             await redis.aclose()
             await database.close()
 
-    app = FastAPI(title="LangChat Python", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="LangNexa Python", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.file_service = FileService(settings, create_storage(settings))
 

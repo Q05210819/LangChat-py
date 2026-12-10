@@ -18,7 +18,7 @@ RLS-forced, the block sets ``app.tenant_bypass`` locally so the walk sees every 
 generations even when the migration role does not bypass RLS.
 
 New collections created after this revision get the same index lazily from
-``VectorStore._ensure_collection`` (guarded by ``LANGCHAT_KNOWLEDGE_VECTOR_HNSW_ENABLED``).
+``VectorStore._ensure_collection`` (guarded by ``LANGNEXA_KNOWLEDGE_VECTOR_HNSW_ENABLED``).
 Downgrade drops exactly the indexes this revision could have created.
 """
 from collections.abc import Sequence

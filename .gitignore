@@ -19,10 +19,10 @@
 !.env.example
 !*.env.example
 # Reviewed public upstream Vite build configuration; never put runtime secrets here.
-!/frontend/apps/langchat/.env
-!/frontend/apps/langchat/.env.analyze
-!/frontend/apps/langchat/.env.development
-!/frontend/apps/langchat/.env.production
+!/frontend/apps/langnexa/.env
+!/frontend/apps/langnexa/.env.analyze
+!/frontend/apps/langnexa/.env.development
+!/frontend/apps/langnexa/.env.production
 **/secrets/
 **/*.key
 **/*.pem

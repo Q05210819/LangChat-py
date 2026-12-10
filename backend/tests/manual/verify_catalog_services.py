@@ -1,6 +1,6 @@
 """Live-stack smoke check for files, model catalog and agent visibility.
 
-Run against a running compose stack (nginx on LANGCHAT_HTTP_PORT, default 8080):
+Run against a running compose stack (nginx on LANGNEXA_HTTP_PORT, default 8080):
 
     uv run python -m tests.manual.verify_catalog_services
 
@@ -85,12 +85,12 @@ def cleanup(admin: 'Client') -> None:
 
 def main() -> int:
     env = read_env()
-    username = env.get('LANGCHAT_BOOTSTRAP_ADMIN_USERNAME', 'admin')
-    password = env.get('LANGCHAT_BOOTSTRAP_ADMIN_PASSWORD', '')
+    username = env.get('LANGNEXA_BOOTSTRAP_ADMIN_USERNAME', 'admin')
+    password = env.get('LANGNEXA_BOOTSTRAP_ADMIN_PASSWORD', '')
     if not password:
-        print('SKIP: LANGCHAT_BOOTSTRAP_ADMIN_PASSWORD is not configured in .env')
+        print('SKIP: LANGNEXA_BOOTSTRAP_ADMIN_PASSWORD is not configured in .env')
         return 2
-    port = env.get('LANGCHAT_HTTP_PORT', '8080')
+    port = env.get('LANGNEXA_HTTP_PORT', '8080')
     base = f'http://localhost:{port}'
     suffix = uuid4().hex[:10]
     admin = Client(base)
@@ -100,7 +100,7 @@ def main() -> int:
     cleanup(admin)
 
     # T3: file upload/detail/content round-trip through nginx.
-    body = f'langchat smoke {suffix}'.encode()
+    body = f'langnexa smoke {suffix}'.encode()
     upload = admin.data('POST', '/api/v1/aigc/oss/upload',
                         files={'file': ('smoke.txt', body, 'text/plain')})
     file_id = upload['id']

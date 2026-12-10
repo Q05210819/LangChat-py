@@ -2,17 +2,17 @@
 
 一期默认部署（`compose.yaml`）只启动 PostgreSQL + pgvector、Redis、迁移/初始化、API 与 Nginx。本文件描述 Milvus、S3/MinIO、Docling、LibreOffice 旧版 Office 转换与额外数据库驱动的按需启用方式。**这些服务默认不启动**，启用前请对照 `docs/03-local-capacity.md` 的本机预算，优先外接已有服务。
 
-所有新增配置都通过 `LANGCHAT_` 前缀的环境变量注入；密钥只放 `.env` 或部署平台的 secret 存储，不写入镜像与仓库。未配置完整时相关能力应显式失败（见 `docs/integration-matrix.md` 的错误码），不会静默回退到本地实现。
+所有新增配置都通过 `LANGNEXA_` 前缀的环境变量注入；密钥只放 `.env` 或部署平台的 secret 存储，不写入镜像与仓库。未配置完整时相关能力应显式失败（见 `docs/integration-matrix.md` 的错误码），不会静默回退到本地实现。
 
 ## 1. Milvus（向量存储，可选）
 
-默认 `LANGCHAT_VECTOR_BACKEND=PGVECTOR`，使用 PostgreSQL + pgvector，无需额外服务。切换到 Milvus：
+默认 `LANGNEXA_VECTOR_BACKEND=PGVECTOR`，使用 PostgreSQL + pgvector，无需额外服务。切换到 Milvus：
 
 ```bash
-LANGCHAT_VECTOR_BACKEND=MILVUS
-LANGCHAT_MILVUS_URI=http://milvus:19530      # 或 https://...
-LANGCHAT_MILVUS_TOKEN=<可选，Zilliz/鉴权实例的 token>
-LANGCHAT_MILVUS_TIMEOUT_SECONDS=10
+LANGNEXA_VECTOR_BACKEND=MILVUS
+LANGNEXA_MILVUS_URI=http://milvus:19530      # 或 https://...
+LANGNEXA_MILVUS_TOKEN=<可选，Zilliz/鉴权实例的 token>
+LANGNEXA_MILVUS_TIMEOUT_SECONDS=10
 ```
 
 本机试用可用官方 standalone compose（etcd + MinIO + Milvus，内存占用明显高于默认集合，**不要加入默认 `compose.yaml`**）：
@@ -29,7 +29,7 @@ curl -fsS http://127.0.0.1:9091/healthz
 
 ```bash
 cd backend
-LANGCHAT_TEST_MILVUS_URI=http://127.0.0.1:19530 \
+LANGNEXA_TEST_MILVUS_URI=http://127.0.0.1:19530 \
   uv run pytest tests/connectors/test_real_services.py -q -m external_service -k milvus
 ```
 
@@ -41,66 +41,66 @@ LANGCHAT_TEST_MILVUS_URI=http://127.0.0.1:19530 \
 
 ## 2. S3 / MinIO（对象存储，可选）
 
-默认 `LANGCHAT_FILE_STORAGE=LOCAL`，文件写入 `LANGCHAT_FILE_ROOT` 持久卷。切换到 S3 兼容存储：
+默认 `LANGNEXA_FILE_STORAGE=LOCAL`，文件写入 `LANGNEXA_FILE_ROOT` 持久卷。切换到 S3 兼容存储：
 
 ```bash
-LANGCHAT_FILE_STORAGE=S3
-LANGCHAT_S3_ENDPOINT=https://s3.example.com        # MinIO 例：http://minio:9000
-LANGCHAT_S3_REGION=us-east-1
-LANGCHAT_S3_BUCKET=langchat-files
-LANGCHAT_S3_ACCESS_KEY=<access-key>
-LANGCHAT_S3_SECRET_KEY=<secret-key>
-LANGCHAT_S3_PREFIX=langchat                         # 可选
-LANGCHAT_S3_FORCE_PATH_STYLE=true                   # MinIO 通常为 true
-LANGCHAT_S3_TIMEOUT_SECONDS=30
+LANGNEXA_FILE_STORAGE=S3
+LANGNEXA_S3_ENDPOINT=https://s3.example.com        # MinIO 例：http://minio:9000
+LANGNEXA_S3_REGION=us-east-1
+LANGNEXA_S3_BUCKET=langnexa-files
+LANGNEXA_S3_ACCESS_KEY=<access-key>
+LANGNEXA_S3_SECRET_KEY=<secret-key>
+LANGNEXA_S3_PREFIX=langnexa                         # 可选
+LANGNEXA_S3_FORCE_PATH_STYLE=true                   # MinIO 通常为 true
+LANGNEXA_S3_TIMEOUT_SECONDS=30
 ```
 
 MinIO 本机示例（单独启动，不加入默认集合）：
 
 ```bash
-docker run -d --name langchat-minio \
+docker run -d --name langnexa-minio \
   -p 9000:9000 -p 9001:9001 \
-  -e MINIO_ROOT_USER=langchat -e MINIO_ROOT_PASSWORD='<strong-password>' \
-  -v langchat-minio-data:/data \
+  -e MINIO_ROOT_USER=langnexa -e MINIO_ROOT_PASSWORD='<strong-password>' \
+  -v langnexa-minio-data:/data \
   minio/minio:latest server /data --console-address ':9001'
 # 创建桶（也可在 http://127.0.0.1:9001 控制台操作）
 docker run --rm --network host --entrypoint sh minio/mc:latest -c \
-  "mc alias set local http://127.0.0.1:9000 langchat '<strong-password>' && mc mb -p local/langchat-files"
+  "mc alias set local http://127.0.0.1:9000 langnexa '<strong-password>' && mc mb -p local/langnexa-files"
 ```
 
 接入后验证：
 
 ```bash
 cd backend
-LANGCHAT_TEST_S3_ENDPOINT=http://127.0.0.1:9000 \
-LANGCHAT_TEST_S3_BUCKET=langchat-files \
-LANGCHAT_TEST_S3_ACCESS_KEY=langchat \
-LANGCHAT_TEST_S3_SECRET_KEY='<strong-password>' \
+LANGNEXA_TEST_S3_ENDPOINT=http://127.0.0.1:9000 \
+LANGNEXA_TEST_S3_BUCKET=langnexa-files \
+LANGNEXA_TEST_S3_ACCESS_KEY=langnexa \
+LANGNEXA_TEST_S3_SECRET_KEY='<strong-password>' \
   uv run pytest tests/connectors/test_real_services.py -q -m external_service -k s3
 ```
 
 注意：
 
 - 凭据需具备该桶的 `PutObject/GetObject/HeadObject/DeleteObject` 最小权限；不要使用根账号长期凭据。
-- 上传会为 SigV4 计算负载哈希而缓冲至 `LANGCHAT_MAX_FILE_BYTES`；超大文件请提高该上限前先评估内存。
+- 上传会为 SigV4 计算负载哈希而缓冲至 `LANGNEXA_MAX_FILE_BYTES`；超大文件请提高该上限前先评估内存。
 - 切换存储后端不会自动迁移既有文件；需另行复制 `FILE_ROOT` 中的对象到桶内相同对象键。
 - 预签名预览 URL 与对象存储签名相互独立，仍由平台自身的文件签名密钥签发。
 
 ## 3. Docling（文档解析，可选）
 
-默认 `LANGCHAT_DOCUMENT_PARSER=BUILTIN`，完全本地解析。启用 Docling：
+默认 `LANGNEXA_DOCUMENT_PARSER=BUILTIN`，完全本地解析。启用 Docling：
 
 ```bash
-LANGCHAT_DOCUMENT_PARSER=DOCLING      # 或 AUTO：Docling 不可用时回退内置解析
-LANGCHAT_DOCLING_URL=http://docling:5001
-LANGCHAT_DOCLING_API_KEY=<可选>
-LANGCHAT_DOCLING_TIMEOUT_SECONDS=120
+LANGNEXA_DOCUMENT_PARSER=DOCLING      # 或 AUTO：Docling 不可用时回退内置解析
+LANGNEXA_DOCLING_URL=http://docling:5001
+LANGNEXA_DOCLING_API_KEY=<可选>
+LANGNEXA_DOCLING_TIMEOUT_SECONDS=120
 ```
 
 Docling Serve 本机示例（单独启动）：
 
 ```bash
-docker run -d --name langchat-docling -p 5001:5001 \
+docker run -d --name langnexa-docling -p 5001:5001 \
   quay.io/docling-project/docling-serve:latest
 curl -fsS http://127.0.0.1:5001/health
 ```
@@ -109,7 +109,7 @@ curl -fsS http://127.0.0.1:5001/health
 
 ```bash
 cd backend
-LANGCHAT_TEST_DOCLING_URL=http://127.0.0.1:5001 \
+LANGNEXA_TEST_DOCLING_URL=http://127.0.0.1:5001 \
   uv run pytest tests/connectors/test_real_services.py -q -m external_service -k docling
 ```
 
@@ -117,15 +117,15 @@ LANGCHAT_TEST_DOCLING_URL=http://127.0.0.1:5001 \
 
 - `AUTO` 只在“未配置/不可达/超时”时回退，并在解析结果写入 `DOCLING_FALLBACK:` warning；认证失败、限流、响应格式错误、空文档不会回退。
 - 解析结果为空一律视为失败（`DOC_NO_TEXT`），不会生成“已索引的空文档”。
-- 大文件解析耗时较长，需同时调整 `LANGCHAT_DOCLING_TIMEOUT_SECONDS` 与任务侧超时。
+- 大文件解析耗时较长，需同时调整 `LANGNEXA_DOCLING_TIMEOUT_SECONDS` 与任务侧超时。
 
 ## 4. LibreOffice（旧版 Office 转换，可选）
 
 `.doc/.xls/.ppt` 需要先转换为 OOXML。未配置转换命令时接口返回 `DOC_CONVERTER_UNAVAILABLE`（503），不会假装解析成功。
 
 ```bash
-LANGCHAT_OFFICE_CONVERTER_COMMAND=/usr/bin/libreoffice   # Windows 例：C:\Program Files\LibreOffice\program\soffice.exe
-LANGCHAT_OFFICE_CONVERSION_TIMEOUT_SECONDS=120
+LANGNEXA_OFFICE_CONVERTER_COMMAND=/usr/bin/libreoffice   # Windows 例：C:\Program Files\LibreOffice\program\soffice.exe
+LANGNEXA_OFFICE_CONVERSION_TIMEOUT_SECONDS=120
 ```
 
 容器内启用时，需在 API/worker 镜像中安装 LibreOffice（会显著增大镜像），或把转换服务作为独立受控进程外接。注意：
@@ -149,9 +149,9 @@ uv pip install aioodbc        # SQL Server（另需系统 ODBC Driver 18 for SQL
 
 ```bash
 cd backend
-LANGCHAT_TEST_MYSQL_URL='mysql+asyncmy://user:pass@127.0.0.1:3306/testdb' \
+LANGNEXA_TEST_MYSQL_URL='mysql+asyncmy://user:pass@127.0.0.1:3306/testdb' \
   uv run pytest tests/connectors/test_real_services.py -q -m external_service -k mysql
-# 同理：LANGCHAT_TEST_ORACLE_URL、LANGCHAT_TEST_SQLSERVER_URL
+# 同理：LANGNEXA_TEST_ORACLE_URL、LANGNEXA_TEST_SQLSERVER_URL
 ```
 
 注意：

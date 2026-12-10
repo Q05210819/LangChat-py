@@ -1,0 +1,46 @@
+{
+  "title": "Account Settings",
+  "subtitle": "Manage your personal data export and account deletion.",
+  "export": {
+    "title": "Export my data",
+    "description": "Download a bundle of your personal data in LangNexa: account and organization memberships, conversations and messages, memories, file metadata, runs, usage, security events and more. The file is NDJSON and secrets are redacted.",
+    "action": "Export my data",
+    "hint": "The browser downloads the bundle automatically; the download token is single-use.",
+    "success": "Your account data is downloading.",
+    "failed": "Export failed",
+    "tokenMissing": "The export token is missing. Please request a new export."
+  },
+  "request": {
+    "id": "Request ID",
+    "status": "Status",
+    "requestedAt": "Requested at",
+    "completedAt": "Completed at"
+  },
+  "status": {
+    "pending": "Pending",
+    "in_progress": "In progress",
+    "completed": "Completed",
+    "rejected": "Rejected"
+  },
+  "delete": {
+    "title": "Delete my account",
+    "description": "Permanently delete your account and all content you own: conversations, messages, memories, files, runs and more. This cannot be undone; only a content-free compliance audit skeleton is retained.",
+    "action": "Delete my account",
+    "confirmTitle": "Confirm account deletion",
+    "confirmBody": "Deletion cannot be undone. Please confirm you have exported anything you need to keep and understand the consequences:",
+    "confirmPointContent": "Conversations, messages, memories, files and runs you created and own will be deleted.",
+    "confirmPointOwner": "If you own an organization, transfer ownership to another member or delete the organization first.",
+    "confirmPointAudit": "The compliance audit keeps only event ids, actions and timestamps, never content.",
+    "acknowledge": "I understand the consequences and want to permanently delete my account.",
+    "cancel": "Cancel",
+    "confirm": "Delete permanently",
+    "success": "Your account was deleted. You will be signed out.",
+    "failed": "Account deletion failed",
+    "blocked": {
+      "title": "Account deletion is blocked",
+      "OWNER_TRANSFER_REQUIRED": "You own this organization and it has other members. Transfer ownership in User Management, or delete the organization, then delete your account.",
+      "ORGANIZATION_DELETE_REQUIRED": "You are the only member of an organization. Delete that organization first, then delete your account.",
+      "goMembers": "Go to User Management"
+    }
+  }
+}

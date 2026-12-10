@@ -1,7 +1,7 @@
 """Optional OCR adapters used only when a document has no text layer.
 
-Two profiles are accepted: ``PADDLEOCR_V1`` (``LANGCHAT_OCR_URL``) and ``REMOTE_OCR_V1``
-(``LANGCHAT_REMOTE_OCR_URL``). Both post the original bytes to ``POST {base}/v1/ocr`` and
+Two profiles are accepted: ``PADDLEOCR_V1`` (``LANGNEXA_OCR_URL``) and ``REMOTE_OCR_V1``
+(``LANGNEXA_REMOTE_OCR_URL``). Both post the original bytes to ``POST {base}/v1/ocr`` and
 expect ``{"text": "..."}`` or ``{"blocks": [{"text": "..."}]}``. An unconfigured profile is
 an explicit failure, never a silent fallback to the built-in parser: a scanned document
 that could not be OCRed must not become an apparently indexed empty document.

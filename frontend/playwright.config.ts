@@ -8,7 +8,7 @@ import { defineConfig } from '@playwright/test';
  * Run from `frontend/` with the real backend and the controlled
  * OpenAI-compatible upstream already running:
  *
- *   LANGCHAT_BOOTSTRAP_ADMIN_PASSWORD=... pnpm exec playwright test
+ *   LANGNEXA_BOOTSTRAP_ADMIN_PASSWORD=... pnpm exec playwright test
  *
  * Tokens/screenshots are written outside the repository (`.local/` is ignored).
  */

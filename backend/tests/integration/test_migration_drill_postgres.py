@@ -1,12 +1,12 @@
 """Wave 5-E: execute the migration drill end-to-end against real PostgreSQL.
 
 Runs ``python -m app.tenancy.drill --scale small`` in a subprocess exactly the way an
-operator would. The drill builds a throwaway ``langchat_drill_*`` database, migrates
+operator would. The drill builds a throwaway ``langnexa_drill_*`` database, migrates
 0032 -> seed -> head, downgrades back to 0032, re-upgrades, and asserts row counts,
 schema shape, RLS coverage and ``alembic check`` stability at each waypoint, then drops
 the scratch database.
 
-Skipped when the test container is unreachable; ``LANGCHAT_REQUIRE_PG=1`` turns that
+Skipped when the test container is unreachable; ``LANGNEXA_REQUIRE_PG=1`` turns that
 skip into a failure. The manual ``--scale medium`` timing attached to the PR report is
 run by hand against the same container (the drill's ``--orgs``/``--users-per-org`` ...
 knobs make the larger scale explicit and on request only).
@@ -36,10 +36,10 @@ def test_small_scale_migration_drill_passes():
     uv = shutil.which('uv')
     assert uv is not None, 'uv is required to run the drill'
 
-    database = f'langchat_drill_test_{uuid.uuid4().hex[:8]}'
-    url = f'postgresql+psycopg://langchat:langchat@127.0.0.1:{PORT}/{database}'
-    env = {key: value for key, value in os.environ.items() if not key.startswith('LANGCHAT_')}
-    # Deliberately leave LANGCHAT_DATABASE_URL unset: the drill refuses to run when its
+    database = f'langnexa_drill_test_{uuid.uuid4().hex[:8]}'
+    url = f'postgresql+psycopg://langnexa:langnexa@127.0.0.1:{PORT}/{database}'
+    env = {key: value for key, value in os.environ.items() if not key.startswith('LANGNEXA_')}
+    # Deliberately leave LANGNEXA_DATABASE_URL unset: the drill refuses to run when its
     # target equals the *configured* database, and it injects the URL into the Alembic
     # subprocesses itself.
 

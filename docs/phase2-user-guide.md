@@ -2,7 +2,7 @@
 
 ## 1. 定位
 
-面向 **普通用户（role_user）** 与 **数据分析师（role_analyst）**：使用市场应用、知识库、长期记忆、工作空间、工作流与图片创作。所有菜单路径均来自当前已交付前端（`backend/app/auth/seed.py`、`frontend/apps/langchat/src/router/routes/static/index.ts`）。
+面向 **普通用户（role_user）** 与 **数据分析师（role_analyst）**：使用市场应用、知识库、长期记忆、工作空间、工作流与图片创作。所有菜单路径均来自当前已交付前端（`backend/app/auth/seed.py`、`frontend/apps/langnexa/src/router/routes/static/index.ts`）。
 
 > 普通用户默认可见：智能应用（Agent/提示词/知识库/智能问数/工作流/记忆/工作空间/知识处理）、图片创作；分析师额外可见语义模型与数据源。若菜单缺失，是角色授权问题，请联系管理员。
 

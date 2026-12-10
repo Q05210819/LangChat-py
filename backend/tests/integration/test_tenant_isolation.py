@@ -45,7 +45,7 @@ ORG2 = 'org_other'
 
 ALICE = Principal(
     kind='USER', subject_id='alice', organization_id=ORG, user_id='alice',
-    permissions=frozenset({'langchat:role:list'}),
+    permissions=frozenset({'langnexa:role:list'}),
 )
 
 

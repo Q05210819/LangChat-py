@@ -18,7 +18,7 @@ from app.settings import Settings
 
 ACCESS_KEY = 'AKIAIOSFODNN7EXAMPLE'
 SECRET_KEY = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'
-BUCKET = 'langchat-test'
+BUCKET = 'langnexa-test'
 
 
 def storage(async_handler=None, sync_handler=None, **overrides) -> S3Storage:
@@ -91,7 +91,7 @@ async def test_write_streams_a_signed_put_and_returns_size_and_digest():
     )
 
     assert seen['method'] == 'PUT'
-    assert seen['url'] == 'http://minio.test:9000/langchat-test/abc_notes.txt'
+    assert seen['url'] == 'http://minio.test:9000/langnexa-test/abc_notes.txt'
     assert seen['content'] == b'hello world'
     assert size == 11
     assert digest == hashlib.sha256(b'hello world').hexdigest()
@@ -235,7 +235,7 @@ async def test_write_uses_prefix_and_virtual_hosted_style_when_requested():
     await target.write('abc_notes.txt', agen([b'x']), 1024)
 
     assert seen['url'] == (
-        'https://langchat-test.s3.us-east-1.amazonaws.com/tenant/org-1/abc_notes.txt'
+        'https://langnexa-test.s3.us-east-1.amazonaws.com/tenant/org-1/abc_notes.txt'
     )
 
 

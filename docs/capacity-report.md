@@ -18,9 +18,9 @@
 | --- | --- |
 | 主机 | i7-13620H，15.8 GiB 内存，Docker Desktop 可用内存 7.653 GiB |
 | 磁盘 | 测量时 C: 131 GB 可用、D: 116 GB 可用 |
-| 业务栈 | `langchat` compose：PostgreSQL 16 + pgvector 0.8.0、Redis 7.4.2、API（单 worker）、Nginx |
-| 模型 | `langchat-upstream-stub`（OpenAI 兼容受控上游，固定回复，非真实模型），embedding 维度 8、模型名 `stub-embedding` |
-| 客户端 | `langchat-backend:local` 容器，`--network langchat_default`，与 API 分离进程但同机 |
+| 业务栈 | `langnexa` compose：PostgreSQL 16 + pgvector 0.8.0、Redis 7.4.2、API（单 worker）、Nginx |
+| 模型 | `langnexa-upstream-stub`（OpenAI 兼容受控上游，固定回复，非真实模型），embedding 维度 8、模型名 `stub-embedding` |
+| 客户端 | `langnexa-backend:local` 容器，`--network langchat_default`，与 API 分离进程但同机 |
 | 并发环境 | 测量期间 `w2e-agent-eval` 栈同时在运行（按要求未停止/未触碰）；并发 5 档启动时 Docker 正在拉取/解压 Oracle、SQL Server 镜像，`docker run` 启动被推迟约 40 s |
 | 数据规模 | 20,000 分段知识库 1 个；监控聚合临时灌入 70,000 行合成 `aigc_model_call`，测量后删除 |
 
@@ -144,7 +144,7 @@
 cd backend
 # 1/3/5 路 × 600 秒（API Key 需在 .env/本地文件中，不写入仓库）
 uv run python tests/load/scenarios.py \
-  --base-url http://127.0.0.1:8080 --api-key "$LANGCHAT_LOAD_API_KEY" \
+  --base-url http://127.0.0.1:8080 --api-key "$LANGNEXA_LOAD_API_KEY" \
   --model e2e-agent --concurrency 3 --duration 600 --sample-interval 1 \
   --out capacity-3.json
 ```
@@ -159,9 +159,9 @@ uv run python tests/load/scenarios.py \
 
 | 项 | 实际配置/事实 | 含义 |
 | --- | --- | --- |
-| `LANGCHAT_JOBS_INLINE_WORKER` | `True`（`settings.py`） | Job 在 API 进程内执行，无独立 worker |
-| `LANGCHAT_JOB_INLINE_CONCURRENCY` | `2` | 单 API 进程最多 2 个内联 Job 并发 |
-| `LANGCHAT_CELERY_ENABLED` | `False` | 未启用 Celery/外部队列 worker |
+| `LANGNEXA_JOBS_INLINE_WORKER` | `True`（`settings.py`） | Job 在 API 进程内执行，无独立 worker |
+| `LANGNEXA_JOB_INLINE_CONCURRENCY` | `2` | 单 API 进程最多 2 个内联 Job 并发 |
+| `LANGNEXA_CELERY_ENABLED` | `False` | 未启用 Celery/外部队列 worker |
 | API 进程数 | `--workers "1"`（`compose.yaml:118`） | 全栈仅 1 个 API worker |
 | 租约/心跳/超时 | `job_lease_seconds=120`、`job_heartbeat_seconds=15`、`job_soft_timeout_seconds=540`、`job_hard_timeout_seconds=600` | 回收与超时边界 |
 | 结论 | 重任务（索引、媒体、沙箱）与聊天**同进程竞争 CPU/内存** | 与 §5 并行索引实测一致：聊天吞吐下降约 53% |
@@ -205,11 +205,11 @@ uv run python tests/load/scenarios.py \
 
 | 数据 | 环境变量 | 默认 | 来源 |
 | --- | --- | --- | --- |
-| 运行事件 | `LANGCHAT_RUN_EVENT_RETENTION_SECONDS` | 90 天 | `settings.py` |
-| 工作流 checkpoint | `LANGCHAT_WORKFLOW_CHECKPOINT_RETENTION_SECONDS` | 7 天 | `settings.py` |
-| 长期记忆 | `LANGCHAT_MEMORY_DEFAULT_RETENTION_DAYS` | 180 天 | `settings.py` |
-| 安全审计事件 | `LANGCHAT_SECURITY_EVENT_RETENTION_SECONDS` | 365 天 | `settings.py` |
-| 内容标记 | `LANGCHAT_CONTENT_FLAG_RETENTION_SECONDS` | 7 天 | `settings.py` |
+| 运行事件 | `LANGNEXA_RUN_EVENT_RETENTION_SECONDS` | 90 天 | `settings.py` |
+| 工作流 checkpoint | `LANGNEXA_WORKFLOW_CHECKPOINT_RETENTION_SECONDS` | 7 天 | `settings.py` |
+| 长期记忆 | `LANGNEXA_MEMORY_DEFAULT_RETENTION_DAYS` | 180 天 | `settings.py` |
+| 安全审计事件 | `LANGNEXA_SECURITY_EVENT_RETENTION_SECONDS` | 365 天 | `settings.py` |
+| 内容标记 | `LANGNEXA_CONTENT_FLAG_RETENTION_SECONDS` | 7 天 | `settings.py` |
 | workspace/media/OSS artifact | 90 天 | 计划 §5 默认矩阵（**未在代码中强制**） | `docs/08-phase2-plan.md` |
 | 备份保留 | 30 天 | 计划 §5 默认矩阵（**运维约定**） | `docs/08-phase2-plan.md` |
 

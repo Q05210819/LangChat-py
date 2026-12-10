@@ -83,7 +83,7 @@ async def test_login_binds_session_to_account_and_organization(auth_app):
         account = await db.get(Account, user.account_id)
         session = await db.scalar(select(Session))
         memberships = list(await db.scalars(select(UserOrganization)))
-    assert account.email == 'admin@langchat.local'
+    assert account.email == 'admin@langnexa.local'
     assert session.account_id == account.id
     assert session.organization_id == user.organization_id == 'org_default'
     assert session.auth_method == 'LOCAL'

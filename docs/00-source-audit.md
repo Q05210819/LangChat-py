@@ -1,6 +1,6 @@
-# LangChat Python 复刻：原项目核查基线
+# LangNexa Python 复刻：原项目核查基线
 
-状态：原项目静态核查记录，保留事实和证据；需求访谈已结束，最终选择以 01-design-decisions.md 和 langchat-python-design.md 为准。
+状态：原项目静态核查记录，保留事实和证据；需求访谈已结束，最终选择以 01-design-decisions.md 和 langnexa-python-design.md 为准。
 
 ## 1. 来源与版本
 
@@ -72,7 +72,7 @@ README 同时介绍开源产品和商业产品。不能把商业版宣传内容�
 
 `docker/docker-compose.yml` 的基础服务包括应用、MySQL 8、PostgreSQL 16 + pgvector、RustFS（S3 兼容对象存储）。最终选择是 PostgreSQL + pgvector 主存储、默认本地文件卷、可选 S3，并按本机预算配置 Redis/任务 worker，详见设计方案。
 
-`docs/db/langchat.sql` 包括会话、文档、知识库、日志、MCP、菜单、消息、消息事件、模型、模型调用日志、Agent、Agent API Key、Skill、角色、对象存储、角色菜单、分段、用户、用户角色、向量存储、数据源等表。
+`docs/db/langnexa.sql` 包括会话、文档、知识库、日志、MCP、菜单、消息、消息事件、模型、模型调用日志、Agent、Agent API Key、Skill、角色、对象存储、角色菜单、分段、用户、用户角色、向量存储、数据源等表。
 
 存在 `tenantId` 字段或相关类型不等于已经满足 SaaS 多租户隔离；如需多租户，必须另外审查查询、文件、向量检索、任务和凭据的隔离。
 

@@ -38,8 +38,8 @@ def run(*args: str, env: dict[str, str]) -> str:
 
 async def check_api(env: dict[str, str], admin_password: str):
     settings = Settings(_env_file=None, **{
-        key.removeprefix('LANGCHAT_').lower(): value
-        for key, value in env.items() if key.startswith('LANGCHAT_')
+        key.removeprefix('LANGNEXA_').lower(): value
+        for key, value in env.items() if key.startswith('LANGNEXA_')
     })
     app = create_app(settings)
     async with app.router.lifespan_context(app):
@@ -85,7 +85,7 @@ def check_browser(env: dict[str, str]):
                  BACKEND, 'http://127.0.0.1:8080/health/ready'),
                 (['uv', 'run', '--project', str(BACKEND), 'node',
                   str(frontend / 'node_modules/vite/bin/vite.js'), '--host', '127.0.0.1',
-                  '--port', '5888', '--strictPort'], frontend / 'apps/langchat',
+                  '--port', '5888', '--strictPort'], frontend / 'apps/langnexa',
                  'http://127.0.0.1:5888/auth/login'),
             ]:
                 process = subprocess.Popen(command, cwd=cwd, env=env, stdout=logs, stderr=logs,
@@ -110,7 +110,7 @@ def check_browser(env: dict[str, str]):
             )
             if result.returncode:
                 # Browser errors have no input values; redact the generated password regardless.
-                detail = (result.stdout + result.stderr).replace(env['LANGCHAT_BOOTSTRAP_ADMIN_PASSWORD'], '[REDACTED]')
+                detail = (result.stdout + result.stderr).replace(env['LANGNEXA_BOOTSTRAP_ADMIN_PASSWORD'], '[REDACTED]')
                 raise RuntimeError(f'Browser smoke failed: {detail}')
             print(result.stdout.strip())
         finally:
@@ -125,15 +125,15 @@ def check_browser(env: dict[str, str]):
 
 
 def main():
-    env = {key: value for key, value in os.environ.items() if not key.startswith('LANGCHAT_')}
+    env = {key: value for key, value in os.environ.items() if not key.startswith('LANGNEXA_')}
     password, admin_password = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
     env['POSTGRES_PASSWORD'] = password
     suffix = uuid4().hex[:12]
-    pg, redis = f'langchat-t2-pg-{suffix}', f'langchat-t2-redis-{suffix}'
+    pg, redis = f'langnexa-t2-pg-{suffix}', f'langnexa-t2-redis-{suffix}'
     started = []
     try:
         for name, image, port, extra in [
-            (pg, 'postgres:16.6', '5432', ['-e', 'POSTGRES_PASSWORD', '-e', 'POSTGRES_DB=langchat_test']),
+            (pg, 'postgres:16.6', '5432', ['-e', 'POSTGRES_PASSWORD', '-e', 'POSTGRES_DB=langnexa_test']),
             (redis, 'redis:7.4-alpine', '6379', []),
         ]:
             run('docker', 'run', '--rm', '-d', '--name', name, '-p', f'127.0.0.1::{port}',
@@ -142,9 +142,9 @@ def main():
         pg_port = run('docker', 'port', pg, '5432', env=env).split(':')[-1]
         redis_port = run('docker', 'port', redis, '6379', env=env).split(':')[-1]
         env.update(
-            LANGCHAT_DATABASE_URL=f'postgresql+psycopg://postgres:{password}@127.0.0.1:{pg_port}/langchat_test',
-            LANGCHAT_REDIS_URL=f'redis://127.0.0.1:{redis_port}/0',
-            LANGCHAT_BOOTSTRAP_ADMIN_PASSWORD=admin_password,
+            LANGNEXA_DATABASE_URL=f'postgresql+psycopg://postgres:{password}@127.0.0.1:{pg_port}/langnexa_test',
+            LANGNEXA_REDIS_URL=f'redis://127.0.0.1:{redis_port}/0',
+            LANGNEXA_BOOTSTRAP_ADMIN_PASSWORD=admin_password,
         )
 
         async def wait_for_pg():

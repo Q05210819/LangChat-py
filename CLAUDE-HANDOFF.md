@@ -1,4 +1,4 @@
-# Claude Code 交接入口：LangChat Python 复刻 v1.0
+# Claude Code 交接入口：LangNexa Python 复刻 v1.0
 
 **状态：Q1–Q13 需求决策已完成，设计交接版已形成。** 本包交付设计与实施指引；本次未编写产品代码。用户另行将本包和[启动提示词](./CLAUDE-IMPLEMENTATION-PROMPT.md)交给 Claude Code 开始实施，不需要重复访谈已确认选择。
 
@@ -11,7 +11,7 @@
 ## 阅读顺序
 
 1. [决策记录](./docs/01-design-decisions.md)：Q1–Q13 已确认内容，区分用户选择与设计方参数。
-2. [正式架构方案](./docs/langchat-python-design.md)：技术栈、模块、数据模型、运行/权限/索引/工具/问数、部署与扩展。
+2. [正式架构方案](./docs/langnexa-python-design.md)：技术栈、模块、数据模型、运行/权限/索引/工具/问数、部署与扩展。
 3. [前端契约](./docs/04-frontend-contracts.md)：原接口、SSE、字段、认证及已发现缺口。
 4. [硬件与容量](./docs/03-local-capacity.md)：实际机器预算和待验证目标。
 5. [实施里程碑](./docs/06-implementation-tasks.md)及[逐任务执行计划](./docs/07-claude-execution-plan.md)：M0–M8、T1–T14 的文件/接口/验证步骤。

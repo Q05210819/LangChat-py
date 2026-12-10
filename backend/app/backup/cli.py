@@ -175,7 +175,7 @@ def run_backup(args, settings: Settings) -> dict:
                 extra=object_stats.as_dict(),
             ))
         else:
-            skipped.append({'kind': 's3', 'reason': 'LANGCHAT_FILE_STORAGE 不是 S3，未导出对象'})
+            skipped.append({'kind': 's3', 'reason': 'LANGNEXA_FILE_STORAGE 不是 S3，未导出对象'})
 
         manifest = build_manifest(
             created_at=created_at,
@@ -388,11 +388,11 @@ def run_drill_command(args, settings: Settings) -> dict:
 
 
 def _add_common(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument('--database-url', default='', help='默认取 LANGCHAT_DATABASE_URL')
-    parser.add_argument('--out-dir', default='', help='备份根目录，默认取 LANGCHAT_BACKUP_ROOT')
+    parser.add_argument('--database-url', default='', help='默认取 LANGNEXA_DATABASE_URL')
+    parser.add_argument('--out-dir', default='', help='备份根目录，默认取 LANGNEXA_BACKUP_ROOT')
     parser.add_argument(
         '--pg-container', default=None,
-        help='在数据库容器内执行 pg_dump/pg_restore（默认取 LANGCHAT_BACKUP_PG_CONTAINER）',
+        help='在数据库容器内执行 pg_dump/pg_restore（默认取 LANGNEXA_BACKUP_PG_CONTAINER）',
     )
 
 
@@ -400,7 +400,7 @@ def _add_freshness(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         '--max-age-hours', type=float, default=None,
         help=(
-            '拒绝超过该小时数的备份（默认取 LANGCHAT_BACKUP_MAX_AGE_HOURS，48 小时）；'
+            '拒绝超过该小时数的备份（默认取 LANGNEXA_BACKUP_MAX_AGE_HOURS，48 小时）；'
             '用于发现已停止运行的备份任务'
         ),
     )
@@ -413,7 +413,7 @@ def _add_freshness(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='deploy/backup.py',
-        description='LangChat 部署级加密备份、校验、保留策略与恢复演练',
+        description='LangNexa 部署级加密备份、校验、保留策略与恢复演练',
     )
     sub = parser.add_subparsers(dest='command', required=True)
 
@@ -422,14 +422,14 @@ def build_parser() -> argparse.ArgumentParser:
     backup.add_argument('--encryptor', choices=['auto', 'aes-256-gcm', 'age'], default='')
     backup.add_argument(
         '--files-source', default='',
-        help='auto | none | host:<路径> | docker:<卷名>（默认取 LANGCHAT_BACKUP_FILES_SOURCE）',
+        help='auto | none | host:<路径> | docker:<卷名>（默认取 LANGNEXA_BACKUP_FILES_SOURCE）',
     )
     backup.add_argument('--retention-days', type=int, default=0)
     backup.add_argument('--no-prune', action='store_true')
     backup.add_argument('--prune-dry-run', action='store_true')
     backup.add_argument(
         '--alert-command', default='',
-        help='失败时执行的命令，报告路径作为末位参数（默认取 LANGCHAT_BACKUP_ALERT_COMMAND）',
+        help='失败时执行的命令，报告路径作为末位参数（默认取 LANGNEXA_BACKUP_ALERT_COMMAND）',
     )
 
     verify = sub.add_parser('verify', help='校验备份产物摘要并确认 manifest revision')
@@ -439,7 +439,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_freshness(verify)
     verify.add_argument(
         '--alert-command', default='',
-        help='失败时执行的命令，报告路径作为末位参数（默认取 LANGCHAT_BACKUP_ALERT_COMMAND）',
+        help='失败时执行的命令，报告路径作为末位参数（默认取 LANGNEXA_BACKUP_ALERT_COMMAND）',
     )
 
     prune = sub.add_parser('prune', help='按 manifest 时间删除过期备份')

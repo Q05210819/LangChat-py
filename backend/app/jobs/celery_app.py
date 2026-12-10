@@ -15,7 +15,7 @@ from app.settings import Settings
 settings = Settings()
 
 celery_app = Celery(
-    'langchat',
+    'langnexa',
     broker=settings.redis_url,
     backend=settings.redis_url,
     include=['app.jobs.tasks'],
@@ -25,7 +25,7 @@ celery_app.conf.update(
     task_acks_late=True,
     task_reject_on_worker_lost=True,
     worker_prefetch_multiplier=1,
-    task_default_queue='langchat',
+    task_default_queue='langnexa',
     task_track_started=True,
     broker_transport_options={
         'visibility_timeout': settings.job_visibility_timeout_seconds,
@@ -37,13 +37,13 @@ celery_app.conf.update(
 )
 
 # A2: daily periodic retention cleanup. Beat only enqueues; the same `worker` service
-# executes it. The task itself is a no-op unless LANGCHAT_RETENTION_ENABLED=true, so this
+# executes it. The task itself is a no-op unless LANGNEXA_RETENTION_ENABLED=true, so this
 # schedule is always safe to load. Kept off CELERY_KINDS because it has no Job row.
 celery_app.conf.beat_schedule = {
-    'langchat.retention_cleanup': {
-        'task': 'langchat.retention_cleanup',
+    'langnexa.retention_cleanup': {
+        'task': 'langnexa.retention_cleanup',
         'schedule': crontab(hour=settings.retention_cleanup_hour_utc, minute=0),
-        'options': {'queue': 'langchat'},
+        'options': {'queue': 'langnexa'},
     },
 }
 

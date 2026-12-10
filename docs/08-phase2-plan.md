@@ -19,13 +19,13 @@
 ### 0.1 已核实的修正
 
 1. 市场页 views/market/index.vue:45-68 调用 agentApi.list()；该客户端在 api/aigc/agent.ts:29 指向 /v1/aigc/agents，再由前端 /api baseURL 形成 /api/v1/aigc/agents。页面本地过滤 PUBLISHED。后端另有 /api/v1/market/agents（backend/app/agents/market.py:25,132-136），但当前市场页没有使用专用市场 API。改造时新增专用市场 API 客户端，避免把管理列表误当市场契约。
-2. /v1/image/generate 与 /v1/image/recognition 是前端 requestClient 的相对路径（frontend/apps/langchat/src/api/aigc/image.ts:39-44）；开发/生产配置 VITE_GLOB_API_URL=/api（frontend/apps/langchat/.env.development:7、.env.production:4），因此实际请求路径为 /api/v1/image/generate 与 /api/v1/image/recognition。后端应挂载这两个实际 HTTP 路径，前端相对路径保持不变；禁止 OpenAI 风格复数路径 /v1/images/generations。
+2. /v1/image/generate 与 /v1/image/recognition 是前端 requestClient 的相对路径（frontend/apps/langnexa/src/api/aigc/image.ts:39-44）；开发/生产配置 VITE_GLOB_API_URL=/api（frontend/apps/langnexa/.env.development:7、.env.production:4），因此实际请求路径为 /api/v1/image/generate 与 /api/v1/image/recognition。后端应挂载这两个实际 HTTP 路径，前端相对路径保持不变；禁止 OpenAI 风格复数路径 /v1/images/generations。
 3. 图像/OCR 页源码存在，但按 docs/01-design-decisions.md:55、docs/02-extension-boundaries.md:24、docs/04-frontend-contracts.md:100 的一期边界，一期未暴露、未交付；二期复用现有源码并首次接入页面/菜单和后端。OCR 页发送 image data URL（views/studio/ocr/index.vue:38-51,72-76），不是服务端可访问的浏览器临时 URL。后端需解码并限制大小，不应抓取任意 URL。
 4. 索引代际按文档创建：enqueue_index 接受一个 document_id、创建该文档的新代际并 fence 同文档仍在 building 的代际（backend/app/knowledge/indexing.py:76-150）。二期只补解析/embedding 变更检测与自动调度，完成解析后调用原函数；不改代际激活、退役和 fence 算法。
 5. ToolDefinition 仅含 schema 与 executor（backend/app/tools/types.py:37-40），没有主体/权限上下文；工具注册器做 JSON Schema、超时、结果截断（backend/app/tools/registry.py:22-74），但不能据此声称新连接器已具备完整授权。二期须补带 Principal 的执行上下文、资源校验、出站策略和审计。
 6. 迁移 HEAD 是 0011。现有 Job 有租约与围栏，但部署默认 celery_enabled=False、jobs_inline_worker=True；当前 JobDispatcher 只执行索引任务，并为每个 job_id 分别 create_task，代码没有并发上限（backend/app/settings.py:37-47、backend/app/jobs/dispatch.py:30-54）。dispatch.py 模块注释声称并发为 1，与实现不符；本计划按实际代码行为处理，二期必须增加受配置控制的队列/worker 并发边界。
 7. users.dept_id 已存在（backend/app/auth/entities.py:30-42），但没有部门表、部门树或多部门成员；二期不得再加同义用户列，需把旧值迁入部门成员关系。
-8. frontend/apps/langchat/src/api/aigc/chat.ts 是聊天 API 和事件解析文件；底稿写的 src/api/chat.ts 与当前目录不符。新事件应扩展这个已存在的文件。
+8. frontend/apps/langnexa/src/api/aigc/chat.ts 是聊天 API 和事件解析文件；底稿写的 src/api/chat.ts 与当前目录不符。新事件应扩展这个已存在的文件。
 9. backend/app/workflows/、a2a/、workspace/、memory/、prompts/、sandbox/、media/ 和独立 semantic/ 目录当前均不存在；analysis/ 域存在但 analysis/semantic.py 不存在。前端视频页面目录也不存在。以下均以待新建目标处理。
 10. 内容安全草案中的 REWRITE 动作没有对应的返回内容/二次审核契约；首版只支持 BLOCK/FLAG。若要 REWRITE，必须另行实现可验证的变换结果与复检，不能用“策略命中”冒充已完成改写。
 
@@ -35,14 +35,14 @@
 
 - 后端当前为 Python 3.12、uv、FastAPI、Pydantic v2、SQLAlchemy async、Alembic；版本约束以 backend/pyproject.toml:1-24 和 uv.lock 为准，不从旧文档抄过时版本。新增依赖先证明对应能力确实使用；更新 uv.lock。
 - 后端域遵循 backend/app/<domain>/{entities,schemas,service,router}.py，复杂域按已有 runtime/、knowledge/ 拆分；ORM 表由 Identity、Audit mixin 起步（backend/app/auth/entities.py:14-22）。AI 域表以 aigc_ 开头。
-- 配置放 backend/app/settings.py，使用 LANGCHAT_ 前缀和 SecretStr（backend/app/settings.py:8-20）；凭据统一通过 CredentialService，连接器表只存 credential ID（backend/app/auth/credentials.py:17-31,52-76）。
+- 配置放 backend/app/settings.py，使用 LANGNEXA_ 前缀和 SecretStr（backend/app/settings.py:8-20）；凭据统一通过 CredentialService，连接器表只存 credential ID（backend/app/auth/credentials.py:17-31,52-76）。
 - 不新增通用微服务、插件市场框架或空适配层。新抽象必须被至少一个具体业务端点/执行器实际调用。
 
 ### 1.2 API、认证与流式协议
 
-- 平台内部 FastAPI 路径以 /api/v1/... 为准；前端 requestClient 配置 baseURL /api，请求模块传 /v1/... 相对路径（frontend/apps/langchat/src/api/request.ts:21,142 及环境文件）。除专门标出的媒体路径外，新平台端点遵循此约定。
+- 平台内部 FastAPI 路径以 /api/v1/... 为准；前端 requestClient 配置 baseURL /api，请求模块传 /v1/... 相对路径（frontend/apps/langnexa/src/api/request.ts:21,142 及环境文件）。除专门标出的媒体路径外，新平台端点遵循此约定。
 - 平台响应使用 {code,message,data,requestId}；成功 code 为 SUCCESS，DTO 走 PlatformDTO/camelCase/字符串 ID/毫秒时间；集合返回数组，除非既有端点已经定义分页（backend/app/api/errors.py:19-25,47-57）。前端拦截器解 envelope，页面拿到 data。
-- 平台会话头是 Authorization: <opaque-session-token>，不加 Bearer；只有外部 /v1/chat/completions OpenAI 兼容入口使用 Bearer API Key，不能混用（frontend/apps/langchat/src/api/request.ts:22,25-54、backend/app/api/openai.py:157-160）。
+- 平台会话头是 Authorization: <opaque-session-token>，不加 Bearer；只有外部 /v1/chat/completions OpenAI 兼容入口使用 Bearer API Key，不能混用（frontend/apps/langnexa/src/api/request.ts:22,25-54、backend/app/api/openai.py:157-160）。
 - Run 内部事件必须使用 RunEvent，再由 platform_sse/chunk_for_event 适配；线格式为 data: <JSON>\n\n、[DONE] 和 SSE comment heartbeat（backend/app/api/sse.py:22-54,93）。持久化事件需版本化，不能让页面各自解析另一套流。
 - 新资源必须注册资源类型并把权限谓词放入 SQL 查询；未知资源、未知 action、无 user_id 或空 API Key grants 都拒绝（backend/app/auth/policy.py:20-53,56-72）。不能在列表取回之后逐行过滤。
 
@@ -52,7 +52,7 @@
 - ORM/迁移模型保持一致；每迁移检查空库 upgrade、已有数据升级、离线 SQL、可逆 DDL downgrade。含用户数据的 downgrade 不得承诺无损：通过备份恢复/前向修复处理不可逆数据变更。
 - 复用 aigc_job 的 at-least-once、租约、attempt token、重试与 reconciler；handler 必须幂等并检查当前 attempt token。新增 `backend/app/jobs/registry.py`（目标文件，待新增）：`register(kind: str, handler: JobHandler)` 映射 kind 到 `async handle(JobContext(job_id,organization_id,payload,attempt_token,deadline), database)->JobResult`；registry 初始化时重复 kind 立即启动失败，`schedule(job_ids)` 按 DB 中 Job.kind 派发到确切 handler。payload 带 schemaVersion 且先过该 kind schema；handler 只有持有当前 attempt token 才能写 progress/result。未知 kind 转终态 FAILED、error_code=`JOB_KIND_UNSUPPORTED`、不重试并写 security_event/metric，绝不 silent no-op 或按 index handler 猜测。
 - 当前已注册 kind 仅 `knowledge.index`（backend/app/knowledge/indexing.py:42）；二期计划注册完整集合：`run.execute`（WS3）、`knowledge.index`（既有）、`knowledge.reparse`（WS5）、`memory.extract`/`memory.embed`/`memory.cleanup`（WS6）、`sandbox.exec`（WS7）、`media.generate`（WS4）、`governance.cost_alert.evaluate`/`governance.retention.cleanup`（WS8）。M1–M8 未列出的 kind 不是可接受输入，新增 kind 必须先有 payload schema、owner scope resolver、幂等键策略、失败分类和验收用例。
-- 现有 JobDispatcher 对每个 id 直接 asyncio.create_task，没有并发上限（jobs/dispatch.py:30-54），尽管模块注释写了 concurrency one。二期通过 `LANGCHAT_JOB_INLINE_CONCURRENCY` semaphore 限定轻量开发模式的 inline 并发；生产长任务推荐独立 worker profile，API 只提交任务。是否启用独立 worker 进入 owner 决策；未决时不把当前 inline dispatcher 用于 sandbox/media/reparse，只允许运行期短 Job，并将重任务保持 QUEUED/显式未启用。
+- 现有 JobDispatcher 对每个 id 直接 asyncio.create_task，没有并发上限（jobs/dispatch.py:30-54），尽管模块注释写了 concurrency one。二期通过 `LANGNEXA_JOB_INLINE_CONCURRENCY` semaphore 限定轻量开发模式的 inline 并发；生产长任务推荐独立 worker profile，API 只提交任务。是否启用独立 worker 进入 owner 决策；未决时不把当前 inline dispatcher 用于 sandbox/media/reparse，只允许运行期短 Job，并将重任务保持 QUEUED/显式未启用。
 - 长 Run 目前由请求进程创建 asyncio task，Graph 每次 build 使用 InMemorySaver，RunEventRow 在终结阶段写入；这些是进程内短运行模式，不满足重启后恢复（backend/app/runtime/service.py:319-369,467-480、backend/app/runtime/graph.py:14,210-218）。WS3 要在保留现有 SSE 接口的同时引入 durable job、持久化 checkpoint 与可回放事件。
 - Redis/Celery 包虽在依赖中，但线上 compose 默认服务是单 API worker，Celery 开关默认关闭（backend/pyproject.toml:5-23、compose.yaml:4,30-72,109-128、settings.py:46-47）。部署是否改成 worker 服务需在容量/成本决策中明确；不能靠同步阻塞或进程内回调掩盖长任务失败。
 
@@ -75,11 +75,11 @@
 - backend/app/agents/entities.py:10-34,65-81：单一 Agent 与只追加 revision 快照。
 - backend/app/agents/service.py:30-34,163-190,269-283：已有 DRAFT/ENABLED/PUBLISHED/DISABLED 和 PRIVATE/ORG 两轴。
 - backend/app/agents/market.py:25,77-86,132-136：专用市场 API 仅筛 PUBLISHED 并按资源谓词收窄。
-- frontend/apps/langchat/src/views/market/index.vue:45-84,183-218 与 src/api/aigc/agent.ts:8-29：目前取 Agent 管理列表、前端筛 PUBLISHED、没有三类 tab 或按类型创建入口。
+- frontend/apps/langnexa/src/views/market/index.vue:45-84,183-218 与 src/api/aigc/agent.ts:8-29：目前取 Agent 管理列表、前端筛 PUBLISHED、没有三类 tab 或按类型创建入口。
 
 ### 新增内容与目标目录
 - 修改 Agent API/DTO/entity/service，在 Agent 与每个 revision snapshot 中保存 appType 和 workflowRevisionId。
-- 新增 backend/app/prompts/（目标目录，待创建）：模板实体、schema、service、router。前端新建 frontend/apps/langchat/src/api/aigc/prompt.ts 与 views/prompts/index.vue（待新增）。
+- 新增 backend/app/prompts/（目标目录，待创建）：模板实体、schema、service、router。前端新建 frontend/apps/langnexa/src/api/aigc/prompt.ts 与 views/prompts/index.vue（待新增）。
 - 改造现有 views/market/index.vue：CHAT/WORKFLOW/AGENTIC tabs、类型筛选、创建按钮、上架卡片与空态；增加“从模板创建”入口。
 - 一期 M1 仅允许创建 CHAT；WORKFLOW/AGENTIC 类型在 schema 中可表达，但 POST 创建、模板实例化、发布和市场上架一律要求 WS3 的已发布 workflow revision，WS3 M2 完成前返回 `WORKFLOW_REVISION_REQUIRED`，不得创建空壳应用。
 
@@ -268,14 +268,14 @@ M1 仅依赖 WS10 权限底座；CHAT 与提示词模板在 M1 独立上线，WO
 图像/OCR 页源码已存在，但一期未暴露、未交付；二期复用这些页面并完成菜单/API 接线，新增视频页/API/异步 job。文本创作由现有标准聊天+Agent/提示词模板承载，不新增文本生成路由。
 
 ### 一期接入点
-- 图片 API 的相对路径、请求结果字段见 frontend/apps/langchat/src/api/aigc/image.ts:6-44；图片页面源码存在但一期未暴露/未交付：views/studio/image-generation/index.vue:15,100-118。
+- 图片 API 的相对路径、请求结果字段见 frontend/apps/langnexa/src/api/aigc/image.ts:6-44；图片页面源码存在但一期未暴露/未交付：views/studio/image-generation/index.vue:15,100-118。
 - OCR 页面源码存在但一期未暴露/未交付：views/studio/ocr/index.vue:17,38-51,60-80；OCR payload 为 data URL image、modelId、prompt，result.text。
-- 开发/生产 baseURL /api：frontend/apps/langchat/.env.development:7、.env.production:4；目前 backend/app/main.py:97-111 没有 media router；后端 media/ 与前端 video 页面目标均不存在。
+- 开发/生产 baseURL /api：frontend/apps/langnexa/.env.development:7、.env.production:4；目前 backend/app/main.py:97-111 没有 media router；后端 media/ 与前端 video 页面目标均不存在。
 - 文本标准入口 backend/app/runtime/router.py:101-121，前端 src/api/aigc/chat.ts:99-109,299-312。
 
 ### 新增内容与目标目录
 - 新增 backend/app/media/（目标目录，待创建）：media adapter、图像服务、OCR bridge、视频 task service/router。
-- 新增前端 frontend/apps/langchat/src/api/aigc/video.ts、views/studio/video/index.vue、media 事件类型（均待新增）；把现有 image-generation/、ocr/ 源码首次接入 menu/router/API，不重复生成页面。
+- 新增前端 frontend/apps/langnexa/src/api/aigc/video.ts、views/studio/video/index.vue、media 事件类型（均待新增）；把现有 image-generation/、ocr/ 源码首次接入 menu/router/API，不重复生成页面。
 - 图像生成维持前端相对路径 /v1/image/generate；后端实际注册 /api/v1/image/generate。OCR 同理 /v1/image/recognition → /api/v1/image/recognition。二者都不使用 /v1/images/generations。
 - POST /api/v1/image/generate 同步返回前端已有 base64Data/revisedPrompt/url 字段；优先把图片放入 OSS 并返回短期授权 URL，若返回 base64 则限长。
 - POST /api/v1/image/recognition 保持现有 image/modelId/prompt 请求和 text 响应；只接受受限 data URL/base64，禁服务端 fetch 任意 URL。
@@ -289,7 +289,7 @@ M1 仅依赖 WS10 权限底座；CHAT 与提示词模板在 M1 独立上线，WO
 
 MediaAdapter v1 为独立 Protocol：`generate_image(ImageRequest, MediaContext) -> ImageResult`、`recognize_image(OcrRequest, MediaContext) -> OcrResult`、`submit_video(VideoRequest, MediaContext) -> ProviderTaskRef`、`poll_video(ProviderTaskRef, MediaContext) -> VideoPollResult`。`VideoRequest` 必填 `modelId,prompt,idempotencyKey`，可选 `negativePrompt,aspectRatio,resolution,durationSeconds,inputImageFileIds[]`；URL/任意远端文件位置不接受。adapter 的 capabilities 必须逐项声明 `image.generate,image.recognition,video.generate,video.poll`；能力缺失不尝试相似模型。
 
-请求校验从模型能力 schema 读取允许的 aspectRatio/resolution/durationSeconds/file 数量与字节上限；Settings 提供 `LANGCHAT_MEDIA_MAX_IMAGE_BYTES`、`LANGCHAT_MEDIA_MAX_VIDEO_INPUT_BYTES` 和 `LANGCHAT_MEDIA_MAX_VIDEO_SECONDS`。未配置时使用代码安全默认值（单图 10 MiB、视频输入 25 MiB、生成时长 10 秒），任何 provider 更低限制优先；工程 spike 用真实 provider/部署实测后再调，不交给 owner 定阈值。`ImageResult` 是 `{base64Data?,revisedPrompt?,url?,fileId?}`；`OcrResult` 是 `{text,modelId,usage?}`；`VideoPollResult` 只允许 `QUEUED|RUNNING|SUCCEEDED|FAILED`，终态 SUCCEEDED 必须含可下载媒体，FAILED 必须含稳定 `errorCode`。
+请求校验从模型能力 schema 读取允许的 aspectRatio/resolution/durationSeconds/file 数量与字节上限；Settings 提供 `LANGNEXA_MEDIA_MAX_IMAGE_BYTES`、`LANGNEXA_MEDIA_MAX_VIDEO_INPUT_BYTES` 和 `LANGNEXA_MEDIA_MAX_VIDEO_SECONDS`。未配置时使用代码安全默认值（单图 10 MiB、视频输入 25 MiB、生成时长 10 秒），任何 provider 更低限制优先；工程 spike 用真实 provider/部署实测后再调，不交给 owner 定阈值。`ImageResult` 是 `{base64Data?,revisedPrompt?,url?,fileId?}`；`OcrResult` 是 `{text,modelId,usage?}`；`VideoPollResult` 只允许 `QUEUED|RUNNING|SUCCEEDED|FAILED`，终态 SUCCEEDED 必须含可下载媒体，FAILED 必须含稳定 `errorCode`。
 
 统一错误映射：输入/能力参数无效为 400/422；未认证/无资源权限为 401/403；provider 拒绝参数映射为 `MEDIA_PROVIDER_REJECTED`（502）；限流为 429；provider 超时/不可用为 503；未知 provider/能力 fail closed。`retryable` 只从 provider adapter 的明确错误分类产生；没有声明可重试的错误不得自动换模型/供应商。
 
@@ -433,8 +433,8 @@ WS5 向量 backend 是可选检索能力；WS10 owner/dept predicate 必需；WS
 ### 新增内容与目标目录
 - 新增 backend/app/workspace/、backend/app/sandbox/（目标目录，待创建）。
 - 沙箱仅允许运行受限 Python 脚本；以容器运行、rootless、非 privileged、只读根文件系统、临时工作区、drop capabilities、seccomp、CPU/memory/PID/time/disk/output 上限。不得挂载 Docker socket、宿主工作目录或持久 credential。
-- egress 默认关闭；唯一配置源为 Settings 字段 `sandbox_egress_allowlist: list[str]` / 环境变量 `LANGCHAT_SANDBOX_EGRESS_ALLOWLIST`，JSON array 元素格式 `fqdn:port`，默认 `[]`；拒绝 IP literal、通配符、CIDR、URL path、任意端口。运行容器前解析并校验 DNS/IP，每次连接仍需 egress proxy/enforcement 二次检查。容器创建失败则 503，生产不回退本机 subprocess。
-- bounded logs 先截断到 `LANGCHAT_SANDBOX_MAX_LOG_BYTES`（默认 1 MiB），写入 `aigc_oss` 私有对象；只把日志摘要、OSS file ID 和 hash 返回授权用户。
+- egress 默认关闭；唯一配置源为 Settings 字段 `sandbox_egress_allowlist: list[str]` / 环境变量 `LANGNEXA_SANDBOX_EGRESS_ALLOWLIST`，JSON array 元素格式 `fqdn:port`，默认 `[]`；拒绝 IP literal、通配符、CIDR、URL path、任意端口。运行容器前解析并校验 DNS/IP，每次连接仍需 egress proxy/enforcement 二次检查。容器创建失败则 503，生产不回退本机 subprocess。
+- bounded logs 先截断到 `LANGNEXA_SANDBOX_MAX_LOG_BYTES`（默认 1 MiB），写入 `aigc_oss` 私有对象；只把日志摘要、OSS file ID 和 hash 返回授权用户。
 - 工具生成文件先上传 OSS，再创建 workspace file/artifact 记录，Run 发 artifact.created；只给经过对象授权的签名 URL。
 - workspace 绑定 conversation，文件树只呈现逻辑文件，不暴露 object_key 或服务器路径。长期 Run 由 WS3 durable run 管理，非模型任务用 Job handler。
 
@@ -685,9 +685,9 @@ WS9 数据权限只依赖本 WS M1 scope resolver（不是反向依赖）；WS1/
 将 WS1–WS10 提供的能力接入现有 Vue/Vben/Naive 页面体系；每个页面使用真实 API 与菜单权限。WS11 是前端工作流，不重复实现后端领域规则。
 
 ### 一期接入点
-- RequestClient envelope/auth：frontend/apps/langchat/src/api/request.ts:21-54,110-157。
-- 动态路由从后端 menu 投影：backend/app/auth/menus.py:83-123、frontend/apps/langchat/src/router/access.ts:44-66。
-- Chat API 与 SSE 解析在 frontend/apps/langchat/src/api/aigc/chat.ts:18-36,254-312,443-451。
+- RequestClient envelope/auth：frontend/apps/langnexa/src/api/request.ts:21-54,110-157。
+- 动态路由从后端 menu 投影：backend/app/auth/menus.py:83-123、frontend/apps/langnexa/src/router/access.ts:44-66。
+- Chat API 与 SSE 解析在 frontend/apps/langnexa/src/api/aigc/chat.ts:18-36,254-312,443-451。
 - 当前 market 页见 WS1；image/OCR 页面源码存在但一期未暴露/未交付（docs/01-design-decisions.md:55、docs/02-extension-boundaries.md:24、docs/04-frontend-contracts.md:100）；views/studio/video/ 不存在。
 
 ### 新增页面/目录
@@ -736,12 +736,12 @@ WS9 数据权限只依赖本 WS M1 scope resolver（不是反向依赖）；WS1/
 ### 一期接入点
 - 项目文档基线：docs/01-design-decisions.md、02-extension-boundaries.md、04-frontend-contracts.md、frontend-changes.md、integration-matrix.md、restore-report.md、capacity-report.md。
 - 当前真实外部服务测试均带 external_service，缺变量则 skip 并解释原因（backend/tests/connectors/test_real_services.py:4-5,25-28,65-90）。
-- 前端页面已有 frontend/apps/langchat/src/styles/index.scss:1-59；没有独立 brand token JSON。部署用 compose/env example。
+- 前端页面已有 frontend/apps/langnexa/src/styles/index.scss:1-59；没有独立 brand token JSON。部署用 compose/env example。
 
 ### 新增内容与目标目录
 - 更新 docs/integration-matrix.md：驱动版本、环境变量、真实 passed/skipped/blocked 分列；跳过不等于通过。
 - 新增 docs/phase2-brand-tokens.json（目标文件，待新增）：color、typography、spacing、radius、darkMode、component aliases；映射为 CSS custom properties，组件只引用 token。
-- 新增 frontend/apps/langchat/src/styles/brand-theme.css（待新增）；覆盖登录、工作台、市场三页面，优先复用现有布局/Naive 组件，不复制一套品牌组件库。
+- 新增 frontend/apps/langnexa/src/styles/brand-theme.css（待新增）；覆盖登录、工作台、市场三页面，优先复用现有布局/Naive 组件，不复制一套品牌组件库。
 - 新增 docs/phase2-admin-guide.md、phase2-user-guide.md、phase2-developer-guide.md、phase2-upgrade-runbook.md（目标文件，待新增）。
 - 新增 docs/phase2-customization-package.md（目标文件，待新增）：包含签字版需求清单/优先级与验收、架构/模块图、实体字段/权限矩阵、API/SSE 契约、可配置项/扩展点、第三方依赖与环境、数据迁移/回滚策略、部署/联调计划、里程碑/估算假设与风险/未决项；不是只有标题的需求记录。
 - 培训交付：管理员（用户部门、权限、模型/成本/审核）、业务用户（市场应用、知识、记忆、工作区、产物）、开发者（workflow、connector、API/事件）；每角色一份步骤清单、演示脚本、验收检查表。
@@ -868,7 +868,7 @@ WS9 数据权限只依赖本 WS M1 scope resolver（不是反向依赖）；WS1/
 
 未配置 retentionDays 时 defaults 为：memory 180 天（自动抽取 off）；workspace/media/OSS artifact 90 天；terminal run_event 90 天；terminal checkpoint 7 天；model_call/security_event 365 天；backup 30 天。Setting 未配置即用默认值；`governance.retention.cleanup` 每日处理到期数据，安全审计在保留期内 append-only，过期删除同时写最小化清理摘要，不留正文/secret。workspace/media/记忆/向量/OSS 同时做逻辑删除和物理清理；backup 有界保留且到期淘汰。
 
-实现（A2）：上述矩阵由 `backend/app/retention/cleanup.py` 的 `RetentionCleanupService` 以**物理硬删除**执行，由 Celery beat 每日触发 `langchat.retention_cleanup`（`app.jobs.celery_app.beat_schedule`，`beat` compose 服务），分页短事务并按子表→父表顺序删除（checkpoint 同时清理 saver 表与 `aigc_checkpoint_thread` 映射）。总开关 `LANGCHAT_RETENTION_ENABLED`（代码默认 false，生产 compose 默认 true），`LANGCHAT_RETENTION_DRY_RUN` 默认 false（true 时只统计不删）。`ORG` 共享记忆按本节组织共享例外跳过；外部对象存储未配置时跳过 OSS 并告警；backup 无本地制品表，仍只由外部基础设施轮转，不承诺即时物理回删。
+实现（A2）：上述矩阵由 `backend/app/retention/cleanup.py` 的 `RetentionCleanupService` 以**物理硬删除**执行，由 Celery beat 每日触发 `langnexa.retention_cleanup`（`app.jobs.celery_app.beat_schedule`，`beat` compose 服务），分页短事务并按子表→父表顺序删除（checkpoint 同时清理 saver 表与 `aigc_checkpoint_thread` 映射）。总开关 `LANGNEXA_RETENTION_ENABLED`（代码默认 false，生产 compose 默认 true），`LANGNEXA_RETENTION_DRY_RUN` 默认 false（true 时只统计不删）。`ORG` 共享记忆按本节组织共享例外跳过；外部对象存储未配置时跳过 OSS 并告警；backup 无本地制品表，仍只由外部基础设施轮转，不承诺即时物理回删。
 
 ## 6. 自我拷问记录（Grill Log）
 

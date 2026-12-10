@@ -2,14 +2,14 @@
 
 ## 1. 定位
 
-面向 **ADMIN / OPS**：管理用户与部门、角色与数据范围、模型能力、成本告警、内容审核与安全事件。本文路径均为**当前已交付前端**的真实路由（来源：`backend/app/auth/seed.py` 菜单表、`frontend/apps/langchat/src/router/routes/static/index.ts`），不使用臆造页面。
+面向 **ADMIN / OPS**：管理用户与部门、角色与数据范围、模型能力、成本告警、内容审核与安全事件。本文路径均为**当前已交付前端**的真实路由（来源：`backend/app/auth/seed.py` 菜单表、`frontend/apps/langnexa/src/router/routes/static/index.ts`），不使用臆造页面。
 
 ## 2. 前置 / 权限
 
 - 已用管理员账号登录：`/login`（`POST /api/v1/auth/login`）。
 - 角色：`role_admin`（超级管理员，全部权限）或 `role_ops`（运维管理员：模型/向量/技能/MCP/数据源/监控/治理）。
 - 内置角色 `role_admin` **不可编辑/删除**；普通用户/运维/分析师角色可查看但受内置约束。
-- 浏览器打开 `http://<host>:<port>/`；默认 compose 经 Nginx 暴露（`LANGCHAT_HTTP_PORT`，默认 8080）。
+- 浏览器打开 `http://<host>:<port>/`；默认 compose 经 Nginx 暴露（`LANGNEXA_HTTP_PORT`，默认 8080）。
 
 ## 3. 分步操作清单
 
@@ -43,7 +43,7 @@
 ### 3.5 内容审核与安全事件
 
 1. **治理中心 → 内容审核**：`/governance/content-reviews`；查看待审 `GET /api/v1/aigc/content-reviews`，决策 `POST /api/v1/aigc/content-reviews/{check_id}/decision`。
-2. 外部审核 `LANGCHAT_CONTENT_MODERATION_URL` 为空时 **fail-closed**：需要外部审核的请求被拒绝；本地硬规则始终强制。
+2. 外部审核 `LANGNEXA_CONTENT_MODERATION_URL` 为空时 **fail-closed**：需要外部审核的请求被拒绝；本地硬规则始终强制。
 3. **治理中心 → 安全事件**：`/governance/security-events`（`GET /api/v1/aigc/security-events`），事件只增，保留 365 天。
 
 ## 4. 演示脚本（可复演）

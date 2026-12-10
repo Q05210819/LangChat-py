@@ -7,7 +7,7 @@ and so the same tests can drive a scripted provider today.
 The default deployment is *unconfigured*: every call raises
 ``BILLING_PROVIDER_UNCONFIGURED`` (503). That is a fail-closed choice, not a stub — no
 code path can accidentally treat a missing credential as a successful payment. The
-``fake`` provider is explicit (``LANGCHAT_BILLING_PROVIDER=fake`` plus a webhook secret)
+``fake`` provider is explicit (``LANGNEXA_BILLING_PROVIDER=fake`` plus a webhook secret)
 and is exactly what its name says: deterministic local HMAC, no network, no settlement.
 
 Fake webhook signature: lowercase hex HMAC-SHA256 over the raw request body, compared in

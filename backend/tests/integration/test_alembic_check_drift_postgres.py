@@ -30,8 +30,8 @@ pytestmark = pytest.mark.skipif(UV is None, reason='uv is required to run the Al
 
 
 def _alembic(database_url: str, cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    env = {key: value for key, value in os.environ.items() if not key.startswith('LANGCHAT_')}
-    env['LANGCHAT_DATABASE_URL'] = database_url
+    env = {key: value for key, value in os.environ.items() if not key.startswith('LANGNEXA_')}
+    env['LANGNEXA_DATABASE_URL'] = database_url
     return subprocess.run(
         [UV, 'run', '--project', str(BACKEND), 'alembic', '-c', str(BACKEND / 'alembic.ini'),
          *args],
@@ -53,7 +53,7 @@ def test_alembic_check_passes_at_head_and_flags_unknown_drift(tmp_path):
         admin.execute(f'CREATE DATABASE "{database}"')
     finally:
         admin.close()
-    url = f'postgresql+psycopg://langchat:langchat@127.0.0.1:{PORT}/{database}'
+    url = f'postgresql+psycopg://langnexa:langnexa@127.0.0.1:{PORT}/{database}'
 
     try:
         upgrade = _alembic(url, tmp_path, 'upgrade', 'head')

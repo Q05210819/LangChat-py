@@ -156,7 +156,7 @@ def _dto(row: Department) -> DepartmentDTO:
 
 @router.get('')
 async def list_departments(db: DB, current: Current):
-    require_permission(current.principal, 'langchat:user:list')
+    require_permission(current.principal, 'langnexa:user:list')
     rows = await db.scalars(select(Department).where(
         Department.organization_id == current.principal.organization_id,
     ).order_by(Department.create_time, Department.id))
@@ -165,7 +165,7 @@ async def list_departments(db: DB, current: Current):
 
 @router.get('/tree')
 async def department_tree(db: DB, current: Current):
-    require_permission(current.principal, 'langchat:user:list')
+    require_permission(current.principal, 'langnexa:user:list')
     rows = list(await db.scalars(select(Department).where(
         Department.organization_id == current.principal.organization_id,
     ).order_by(Department.create_time, Department.id)))
@@ -185,13 +185,13 @@ async def department_tree(db: DB, current: Current):
 
 @router.get('/{department_id}')
 async def get_department(department_id: str, db: DB, current: Current):
-    require_permission(current.principal, 'langchat:user:list')
+    require_permission(current.principal, 'langnexa:user:list')
     return ok(_dto(await _scoped(db, current, Department, department_id)))
 
 
 @router.post('')
 async def create_department(body: DepartmentInput, db: DB, current: Current):
-    require_permission(current.principal, 'langchat:user:list')
+    require_permission(current.principal, 'langnexa:user:list')
     if not body.name or not body.name.strip():
         _bad('name 不能为空')
     parent = await _parent(db, current, body.parent_id)
@@ -213,7 +213,7 @@ async def create_department(body: DepartmentInput, db: DB, current: Current):
 async def update_department(
     department_id: str, body: DepartmentInput, db: DB, current: Current,
 ):
-    require_permission(current.principal, 'langchat:user:list')
+    require_permission(current.principal, 'langnexa:user:list')
     row = await _scoped(db, current, Department, department_id)
     values = body.model_dump(exclude_unset=True, by_alias=False)
     if 'name' in values:
@@ -253,7 +253,7 @@ async def update_department(
 
 @router.delete('/{department_id}')
 async def delete_department(department_id: str, db: DB, current: Current):
-    require_permission(current.principal, 'langchat:user:list')
+    require_permission(current.principal, 'langnexa:user:list')
     row = await _scoped(db, current, Department, department_id)
     if await db.scalar(select(Department.id).where(Department.parent_id == row.id).limit(1)):
         _bad('请先删除子部门')
@@ -273,7 +273,7 @@ async def _sync_primary_projection(db: AsyncSession, user: User) -> None:
 
 @ext_router.get('/users/{user_id}/departments')
 async def get_user_departments(user_id: str, db: DB, current: Current):
-    require_permission(current.principal, 'langchat:user:list')
+    require_permission(current.principal, 'langnexa:user:list')
     await _scoped(db, current, User, user_id)
     rows = list(await db.scalars(select(UserDepartment).where(
         UserDepartment.user_id == user_id,
@@ -287,7 +287,7 @@ async def get_user_departments(user_id: str, db: DB, current: Current):
 
 @ext_router.put('/users/{user_id}/departments')
 async def set_user_departments(user_id: str, body: UserDepartmentsInput, db: DB, current: Current):
-    require_permission(current.principal, 'langchat:user:list')
+    require_permission(current.principal, 'langnexa:user:list')
     user = await _scoped(db, current, User, user_id)
     department_ids = list(dict.fromkeys(body.department_ids))
     for department_id in department_ids:
@@ -311,7 +311,7 @@ async def set_user_departments(user_id: str, body: UserDepartmentsInput, db: DB,
 
 @ext_router.get('/roles/{role_id}/data-scopes')
 async def get_role_data_scopes(role_id: str, db: DB, current: Current):
-    require_permission(current.principal, 'langchat:role:list')
+    require_permission(current.principal, 'langnexa:role:list')
     await _scoped(db, current, Role, role_id)
     rows = list(await db.scalars(select(DataScopeGrant).where(
         DataScopeGrant.organization_id == current.principal.organization_id,
@@ -358,7 +358,7 @@ async def _reject_foreign_ids(
 
 @ext_router.put('/roles/{role_id}/data-scopes')
 async def set_role_data_scopes(role_id: str, body: list[DataScopeInput], db: DB, current: Current):
-    require_permission(current.principal, 'langchat:role:list')
+    require_permission(current.principal, 'langnexa:role:list')
     role = await _scoped(db, current, Role, role_id)
     if role.id == 'role_admin':
         _bad('内置管理员的全部权限不可编辑')
@@ -404,7 +404,7 @@ async def set_role_data_scopes(role_id: str, body: list[DataScopeInput], db: DB,
 
 @ext_router.get('/business-permission-maps')
 async def get_business_permission_maps(db: DB, current: Current):
-    require_permission(current.principal, 'langchat:role:list')
+    require_permission(current.principal, 'langnexa:role:list')
     rows = list(await db.scalars(select(BusinessPermissionMap).where(
         BusinessPermissionMap.organization_id == current.principal.organization_id,
     ).order_by(BusinessPermissionMap.provider_key, BusinessPermissionMap.create_time)))
@@ -419,7 +419,7 @@ async def get_business_permission_maps(db: DB, current: Current):
 async def set_business_permission_maps(
     body: list[BusinessPermissionMapInput], db: DB, current: Current,
 ):
-    require_permission(current.principal, 'langchat:role:list')
+    require_permission(current.principal, 'langnexa:role:list')
     seen: set[tuple[str, str, str]] = set()
     for item in body:
         if item.resource_kind not in RESOURCE_KINDS:

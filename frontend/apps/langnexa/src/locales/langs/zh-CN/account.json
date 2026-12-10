@@ -1,0 +1,46 @@
+{
+  "title": "账户设置",
+  "subtitle": "管理您的个人数据导出与账户注销。",
+  "export": {
+    "title": "导出我的数据",
+    "description": "打包您在 LangNexa 中的个人数据：账户与组织成员关系、会话与消息、记忆、文件元数据、运行记录、用量、安全事件等。导出文件为 NDJSON，敏感凭据会脱敏。",
+    "action": "导出我的数据",
+    "hint": "生成后浏览器会自动下载；下载令牌一次性使用。",
+    "success": "账户数据已开始下载。",
+    "failed": "导出失败",
+    "tokenMissing": "导出令牌缺失，请重新发起导出。"
+  },
+  "request": {
+    "id": "请求编号",
+    "status": "状态",
+    "requestedAt": "发起时间",
+    "completedAt": "完成时间"
+  },
+  "status": {
+    "pending": "待处理",
+    "in_progress": "处理中",
+    "completed": "已完成",
+    "rejected": "已拒绝"
+  },
+  "delete": {
+    "title": "删除我的账户",
+    "description": "永久删除您的账户及您拥有的全部内容：会话、消息、记忆、文件、运行记录等。该操作不可撤销，仅保留不含内容的合规审计骨架。",
+    "action": "删除我的账户",
+    "confirmTitle": "确认删除账户",
+    "confirmBody": "删除后无法恢复。请确认您已导出需要保留的数据，并了解以下后果：",
+    "confirmPointContent": "您创建和拥有的会话、消息、记忆、文件与运行记录将被删除。",
+    "confirmPointOwner": "如果您是某个组织的所有者，需要先把所有权转让给其他成员，或删除该组织。",
+    "confirmPointAudit": "合规审计仅保留事件编号、动作与时间，不保留内容。",
+    "acknowledge": "我已知悉以上后果，并确认永久删除我的账户。",
+    "cancel": "取消",
+    "confirm": "确认删除",
+    "success": "账户已删除，您将被退出登录。",
+    "failed": "删除账户失败",
+    "blocked": {
+      "title": "暂时不能删除账户",
+      "OWNER_TRANSFER_REQUIRED": "您是当前组织的所有者且该组织还有其他成员。请先在「用户管理」中转让组织所有权，或删除该组织后再删除账户。",
+      "ORGANIZATION_DELETE_REQUIRED": "您是某个组织的唯一成员。请先删除该组织，再删除账户。",
+      "goMembers": "前往用户管理"
+    }
+  }
+}

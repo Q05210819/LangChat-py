@@ -53,7 +53,7 @@ def _manifest(created_at: int = 1_700_000_000_000) -> dict:
         code_head='0035_knowledge_hnsw_index',
         database_revision='0035_knowledge_hnsw_index',
         encryptor='aes-256-gcm',
-        database='langchat',
+        database='langnexa',
         database_host='127.0.0.1',
         encryption_active_version='v1',
         retention_days=30,
@@ -93,9 +93,9 @@ def test_manifest_roundtrip_and_info(tmp_path):
     info = manifest_info(directory)
     assert info.created_at == manifest['createdAt']
     assert info.revision == '0035_knowledge_hnsw_index'
-    assert info.database == 'langchat'
+    assert info.database == 'langnexa'
     assert manifest['kind'] == KIND
-    assert manifest['source'] == {'database': 'langchat', 'databaseHost': '127.0.0.1'}
+    assert manifest['source'] == {'database': 'langnexa', 'databaseHost': '127.0.0.1'}
 
 
 def test_manifest_rejects_unrelated_directories_and_bad_artifact_names(tmp_path):
@@ -336,7 +336,7 @@ def test_legacy_v1_manifest_still_reads(tmp_path):
         'createdAtIso': '2020-09-13T12:26:40Z',
         'alembicRevision': '0001_legacy_head',
         'encryptor': 'aes-256-gcm',
-        'source': {'database': 'langchat', 'databaseHost': '127.0.0.1'},
+        'source': {'database': 'langnexa', 'databaseHost': '127.0.0.1'},
         'settings': {'encryptionKeyVersion': 'v1', 'retentionDays': 7},
         'artifacts': [
             {

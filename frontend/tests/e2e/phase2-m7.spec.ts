@@ -33,7 +33,7 @@ test.describe('M7 市场（三类真实 Tab + 对应创建入口）', () => {
     page,
   }) => {
     await page.goto('/market');
-    await expect(page.getByRole('heading', { name: /LangChat 应用市场/ })).toBeVisible({
+    await expect(page.getByRole('heading', { name: /LangNexa 应用市场/ })).toBeVisible({
       timeout: 30_000,
     });
 

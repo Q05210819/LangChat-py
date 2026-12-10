@@ -120,7 +120,7 @@ def _validated_env(raw) -> dict[str, str]:
 
 
 def container_name(server: McpServer) -> str:
-    return f'langchat-mcp-{server.id[:12]}-{uuid4().hex[:8]}'
+    return f'langnexa-mcp-{server.id[:12]}-{uuid4().hex[:8]}'
 
 
 def build_launch(settings: Settings, server: McpServer) -> StdioLaunch:
@@ -140,7 +140,7 @@ def build_launch(settings: Settings, server: McpServer) -> StdioLaunch:
         '-H', settings.mcp_engine_docker_host,
         'run', '--rm', '-i',
         '--name', name,
-        '--label', 'langchat.mcp=1',
+        '--label', 'langnexa.mcp=1',
         '--memory', settings.mcp_engine_memory_limit,
         '--cpus', str(settings.mcp_engine_cpus),
         '--pids-limit', str(settings.mcp_engine_pids_limit),

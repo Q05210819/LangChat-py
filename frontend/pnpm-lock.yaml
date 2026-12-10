@@ -568,7 +568,7 @@ importers:
         specifier: 'catalog:'
         version: 3.2.6(typescript@5.9.3)
 
-  apps/langchat:
+  apps/langnexa:
     dependencies:
       '@codemirror/lang-css':
         specifier: ^6.3.1

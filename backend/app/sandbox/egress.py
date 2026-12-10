@@ -1,7 +1,7 @@
 """Egress allowlist parsing and validation for the sandbox.
 
 The only configuration source is ``Settings.sandbox_egress_allowlist`` (env
-``LANGCHAT_SANDBOX_EGRESS_ALLOWLIST`` as a JSON array), each element a ``fqdn:port`` string.
+``LANGNEXA_SANDBOX_EGRESS_ALLOWLIST`` as a JSON array), each element a ``fqdn:port`` string.
 Anything else is rejected before a container is ever started: IP literals, wildcards, CIDR
 blocks, URL schemes/paths and arbitrary ports. Even a valid entry is only honoured when an
 enforcement proxy is deployed; this module exposes the resolved IPs so a pre-run DNS check

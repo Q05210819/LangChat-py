@@ -34,10 +34,10 @@ ORG = 'org_default'
 TABLES = [Account.__table__, Organization.__table__, Job.__table__]
 
 HEAVY_TASK_NAMES = {
-    'langchat.index_document',
-    'langchat.reparse_document',
-    'langchat.generate_media',
-    'langchat.run_sandbox',
+    'langnexa.index_document',
+    'langnexa.reparse_document',
+    'langnexa.generate_media',
+    'langnexa.run_sandbox',
 }
 
 
@@ -183,5 +183,5 @@ def test_compose_defines_celery_worker_service():
     assert 'app.jobs.celery_app:celery_app' in joined
     assert 'worker' in command
     # The switch is documented in the compose template with the production default on.
-    assert 'LANGCHAT_CELERY_ENABLED' in text
-    assert '${LANGCHAT_CELERY_ENABLED:-true}' in text
+    assert 'LANGNEXA_CELERY_ENABLED' in text
+    assert '${LANGNEXA_CELERY_ENABLED:-true}' in text

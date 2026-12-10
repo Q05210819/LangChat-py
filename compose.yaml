@@ -5,34 +5,34 @@ name: langchat
 # and Nginx. Copy .env.example to .env first.
 # Limits follow docs/03-local-capacity.md (about 3GiB total for the base set).
 #
-# SaaS settings (LANGCHAT_APP_BASE_URL, SIGNUP_ENABLED, TURNSTILE_*, MAIL_BACKEND/SMTP_*,
+# SaaS settings (LANGNEXA_APP_BASE_URL, SIGNUP_ENABLED, TURNSTILE_*, MAIL_BACKEND/SMTP_*,
 # TRIAL_*, BILLING_PROVIDER/WEBHOOK_SECRET/...) are NOT hardcoded here: the api/migrate/init/
-# reconciler services read them from the .env file via `env_file` plus the LANGCHAT_ prefix.
+# reconciler services read them from the .env file via `env_file` plus the LANGNEXA_ prefix.
 # Only the core DB/Redis/file-root/HTTP values below are pinned in this file. See .env.example
 # for the full key list and placeholders. Never put real credentials or secrets in this file.
 
 x-backend-env: &backend-env
-  LANGCHAT_DATABASE_URL: postgresql+psycopg://langchat:${POSTGRES_PASSWORD:-}@postgres:5432/langchat
-  LANGCHAT_REDIS_URL: redis://redis:6379/0
-  LANGCHAT_FILE_ROOT: /data/files
+  LANGNEXA_DATABASE_URL: postgresql+psycopg://langchat:${POSTGRES_PASSWORD:-}@postgres:5432/langchat
+  LANGNEXA_REDIS_URL: redis://redis:6379/0
+  LANGNEXA_FILE_ROOT: /data/files
   # A5: production default on — the api only enqueues, the `worker` service executes the
-  # heavy jobs (index/reparse/media/sandbox). Set LANGCHAT_CELERY_ENABLED=false in .env to
+  # heavy jobs (index/reparse/media/sandbox). Set LANGNEXA_CELERY_ENABLED=false in .env to
   # run everything inline in the API process again (single-process dev box). Applies to
   # every backend service; only api (enqueue) and worker (consume) actually act on it.
-  LANGCHAT_CELERY_ENABLED: ${LANGCHAT_CELERY_ENABLED:-true}
+  LANGNEXA_CELERY_ENABLED: ${LANGNEXA_CELERY_ENABLED:-true}
   # A2: periodic retention cleanup. Production default on; the task itself is still a
   # no-op unless this switch is true. Dry-run only counts candidates.
-  LANGCHAT_RETENTION_ENABLED: ${LANGCHAT_RETENTION_ENABLED:-true}
-  LANGCHAT_RETENTION_DRY_RUN: ${LANGCHAT_RETENTION_DRY_RUN:-false}
-  LANGCHAT_RETENTION_BATCH_SIZE: ${LANGCHAT_RETENTION_BATCH_SIZE:-200}
-  LANGCHAT_RETENTION_MEMORY_DAYS: ${LANGCHAT_RETENTION_MEMORY_DAYS:-180}
-  LANGCHAT_RETENTION_CHECKPOINT_DAYS: ${LANGCHAT_RETENTION_CHECKPOINT_DAYS:-7}
-  LANGCHAT_RETENTION_RUN_EVENT_DAYS: ${LANGCHAT_RETENTION_RUN_EVENT_DAYS:-90}
-  LANGCHAT_RETENTION_MODEL_CALL_DAYS: ${LANGCHAT_RETENTION_MODEL_CALL_DAYS:-365}
-  LANGCHAT_RETENTION_SECURITY_EVENT_DAYS: ${LANGCHAT_RETENTION_SECURITY_EVENT_DAYS:-365}
-  LANGCHAT_RETENTION_WORKSPACE_MEDIA_DAYS: ${LANGCHAT_RETENTION_WORKSPACE_MEDIA_DAYS:-90}
-  LANGCHAT_RETENTION_BACKUP_DAYS: ${LANGCHAT_RETENTION_BACKUP_DAYS:-30}
-  LANGCHAT_RETENTION_CLEANUP_HOUR_UTC: ${LANGCHAT_RETENTION_CLEANUP_HOUR_UTC:-3}
+  LANGNEXA_RETENTION_ENABLED: ${LANGNEXA_RETENTION_ENABLED:-true}
+  LANGNEXA_RETENTION_DRY_RUN: ${LANGNEXA_RETENTION_DRY_RUN:-false}
+  LANGNEXA_RETENTION_BATCH_SIZE: ${LANGNEXA_RETENTION_BATCH_SIZE:-200}
+  LANGNEXA_RETENTION_MEMORY_DAYS: ${LANGNEXA_RETENTION_MEMORY_DAYS:-180}
+  LANGNEXA_RETENTION_CHECKPOINT_DAYS: ${LANGNEXA_RETENTION_CHECKPOINT_DAYS:-7}
+  LANGNEXA_RETENTION_RUN_EVENT_DAYS: ${LANGNEXA_RETENTION_RUN_EVENT_DAYS:-90}
+  LANGNEXA_RETENTION_MODEL_CALL_DAYS: ${LANGNEXA_RETENTION_MODEL_CALL_DAYS:-365}
+  LANGNEXA_RETENTION_SECURITY_EVENT_DAYS: ${LANGNEXA_RETENTION_SECURITY_EVENT_DAYS:-365}
+  LANGNEXA_RETENTION_WORKSPACE_MEDIA_DAYS: ${LANGNEXA_RETENTION_WORKSPACE_MEDIA_DAYS:-90}
+  LANGNEXA_RETENTION_BACKUP_DAYS: ${LANGNEXA_RETENTION_BACKUP_DAYS:-30}
+  LANGNEXA_RETENTION_CLEANUP_HOUR_UTC: ${LANGNEXA_RETENTION_CLEANUP_HOUR_UTC:-3}
 
 x-logging: &default-logging
   driver: json-file
@@ -41,7 +41,7 @@ x-logging: &default-logging
     max-file: "3"
 
 x-backend: &backend
-  image: langchat-backend:local
+  image: langnexa-backend:local
   build:
     context: ./backend
     dockerfile: Dockerfile
@@ -203,7 +203,7 @@ services:
       - --loglevel=INFO
       - --concurrency=2
       - -Q
-      - langchat
+      - langnexa
     volumes:
       - files:/data/files
     depends_on:
@@ -219,7 +219,7 @@ services:
         limits:
           memory: 768M
 
-  # A2: Celery beat emits the daily retention cleanup message to the same `langchat`
+  # A2: Celery beat emits the daily retention cleanup message to the same `langnexa`
   # queue the worker consumes. It reuses the backend image and Redis broker; no extra
   # dependency. The schedule lives in app.jobs.celery_app.beat_schedule.
   beat:
@@ -246,13 +246,13 @@ services:
   nginx:
     image: nginx:1.27.4-alpine
     ports:
-      - "${LANGCHAT_HTTP_PORT:-8080}:80"
+      - "${LANGNEXA_HTTP_PORT:-8080}:80"
     volumes:
       - ./deploy/nginx.conf:/etc/nginx/nginx.conf:ro
       # Prebuilt frontend (see README "前端静态资源"): build it on the host first, then this
       # read-only mount is served as the SPA root. Building inside Docker is intentionally
       # not done here. If the directory is missing/empty, nginx still starts and returns 404.
-      - ./frontend/apps/langchat/dist:/usr/share/nginx/html:ro
+      - ./frontend/apps/langnexa/dist:/usr/share/nginx/html:ro
     depends_on:
       api:
         condition: service_healthy

@@ -50,7 +50,7 @@ def _email_domain(email: str) -> str:
 async def _send_verification(request: Request, to: str, raw_token: str, *, resend: bool = False):
     settings = request.app.state.settings
     url = provisioning.verification_url(settings, raw_token)
-    subject = '请验证您的 LangChat 邮箱' if not resend else '重新发送：请验证您的 LangChat 邮箱'
+    subject = '请验证您的 LangNexa 邮箱' if not resend else '重新发送：请验证您的 LangNexa 邮箱'
     body = f'请点击以下链接完成邮箱验证：\n{url}\n\n如非本人操作请忽略此邮件。'
     await request.app.state.mailer.send(
         _mail_message(to, subject, body),
@@ -158,7 +158,7 @@ async def check_slug(slug: str, db: DB):
 
 @router.post('/invitations')
 async def create_invitation(body: InvitationCreateInput, request: Request, db: DB, current: Current):
-    require_permission(current.principal, 'langchat:user:list')
+    require_permission(current.principal, 'langnexa:user:list')
     settings = request.app.state.settings
     organization_id = current.principal.organization_id
     email = body.email.strip().lower()
@@ -195,7 +195,7 @@ async def create_invitation(body: InvitationCreateInput, request: Request, db: D
 
     url = provisioning.invitation_url(settings, raw_token)
     await request.app.state.mailer.send(_mail_message(
-        email, '邀请您加入 LangChat 组织',
+        email, '邀请您加入 LangNexa 组织',
         f'您被邀请加入组织，请点击链接接受邀请：\n{url}\n',
     ))
     return ok({'email': email, 'roleCode': body.role_code, 'status': 'PENDING'})

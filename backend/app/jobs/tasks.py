@@ -81,28 +81,28 @@ async def _index_document(job_id: str, worker_id: str, settings: Settings) -> di
         await database.close()
 
 
-@celery_app.task(name='langchat.index_document', bind=True)
+@celery_app.task(name='langnexa.index_document', bind=True)
 def index_document(self, job_id: str) -> dict:
     settings = Settings()
     worker_id = (self.request.hostname or 'celery')[:100]
     return run_async(_index_document(job_id, worker_id, settings))
 
 
-@celery_app.task(name='langchat.reparse_document', bind=True)
+@celery_app.task(name='langnexa.reparse_document', bind=True)
 def reparse_document(self, job_id: str) -> dict:
     settings = Settings()
     worker_id = (self.request.hostname or 'celery')[:100]
     return run_async(_run_registered_job(job_id, worker_id, settings))
 
 
-@celery_app.task(name='langchat.generate_media', bind=True)
+@celery_app.task(name='langnexa.generate_media', bind=True)
 def generate_media(self, job_id: str) -> dict:
     settings = Settings()
     worker_id = (self.request.hostname or 'celery')[:100]
     return run_async(_run_registered_job(job_id, worker_id, settings))
 
 
-@celery_app.task(name='langchat.run_sandbox', bind=True)
+@celery_app.task(name='langnexa.run_sandbox', bind=True)
 def run_sandbox(self, job_id: str) -> dict:
     settings = Settings()
     worker_id = (self.request.hostname or 'celery')[:100]
@@ -120,7 +120,7 @@ async def _retention_cleanup(settings: Settings) -> dict:
         await database.close()
 
 
-@celery_app.task(name='langchat.retention_cleanup', bind=True)
+@celery_app.task(name='langnexa.retention_cleanup', bind=True)
 def retention_cleanup(self) -> dict:
     settings = Settings()
     return run_async(_retention_cleanup(settings))

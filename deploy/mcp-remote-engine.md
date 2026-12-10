@@ -1,40 +1,40 @@
 # 远端 MCP STDIO Engine 部署说明
 
-本文档说明 LangChat Python 后端如何运行 `STDIO` / `DOCKER` 类型的 MCP 服务，以及为什么
+本文档说明 LangNexa Python 后端如何运行 `STDIO` / `DOCKER` 类型的 MCP 服务，以及为什么
 它默认关闭、必须显式配置后才可用。网络型（`HTTP` / `SSE`）MCP 不依赖本文档。
 
 ## 1. 结论先行
 
-- **默认不可用。** `LANGCHAT_MCP_ENGINE_ENABLED` 默认为 `false`。未启用时任何 STDIO/DOCKER
+- **默认不可用。** `LANGNEXA_MCP_ENGINE_ENABLED` 默认为 `false`。未启用时任何 STDIO/DOCKER
   服务都会在连接阶段返回 `MCP_STDIO_NOT_CONFIGURED`（HTTP 400），不会尝试启动容器。
-- **不连本机 Docker socket。** `LANGCHAT_MCP_ENGINE_DOCKER_HOST` 只接受 `tcp://` 或
+- **不连本机 Docker socket。** `LANGNEXA_MCP_ENGINE_DOCKER_HOST` 只接受 `tcp://` 或
   `ssh://`，`unix:///var/run/docker.sock` 之类的本地 socket 会被拒绝并返回
   `MCP_STDIO_NOT_CONFIGURED`。API 进程与 Docker daemon 必须跨主机或经 SSH 访问。
-- **镜像白名单。** 只有 `LANGCHAT_MCP_ENGINE_ALLOWED_IMAGES` 中列出的镜像可以运行，否则
+- **镜像白名单。** 只有 `LANGNEXA_MCP_ENGINE_ALLOWED_IMAGES` 中列出的镜像可以运行，否则
   返回 `MCP_ENGINE_IMAGE_DENIED`（HTTP 400）。白名单为空时一律拒绝。
 - **不引入独立 runner 服务。** 引擎就在 API 进程内，用 Docker CLI 拉起一次性容器；没有额外
   的调度服务或常驻容器。
-- **并发固定为 1。** `LANGCHAT_MCP_ENGINE_CONCURRENCY` 默认 1（上限 4），超出时返回
+- **并发固定为 1。** `LANGNEXA_MCP_ENGINE_CONCURRENCY` 默认 1（上限 4），超出时返回
   `MCP_ENGINE_BUSY`（HTTP 429）。本机预算约束下请保持 1。
 
 ## 2. 配置项
 
-所有变量使用 `LANGCHAT_` 前缀（见 `backend/app/settings.py`）。
+所有变量使用 `LANGNEXA_` 前缀（见 `backend/app/settings.py`）。
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `LANGCHAT_MCP_ENGINE_ENABLED` | `false` | 总开关；关闭时 STDIO/DOCKER 一律不可用 |
-| `LANGCHAT_MCP_ENGINE_DOCKER_HOST` | 空 | Docker daemon 地址，仅 `tcp://` / `ssh://` |
-| `LANGCHAT_MCP_ENGINE_CERT_PATH` | 空 | 远端 TLS 证书目录（含 `ca.pem` / `cert.pem` / `key.pem`） |
-| `LANGCHAT_MCP_ENGINE_TLS_VERIFY` | `true` | `tcp://` 时强制校验；无有效证书目录则拒绝启动 |
-| `LANGCHAT_MCP_ENGINE_ALLOWED_IMAGES` | 空 | 镜像白名单（逗号分隔或 JSON 列表） |
-| `LANGCHAT_MCP_ENGINE_MEMORY_LIMIT` | `512m` | 容器内存上限 |
-| `LANGCHAT_MCP_ENGINE_CPUS` | `1.0` | 容器 CPU 上限 |
-| `LANGCHAT_MCP_ENGINE_PIDS_LIMIT` | `256` | 容器进程数上限 |
-| `LANGCHAT_MCP_ENGINE_CONCURRENCY` | `1` | 同时运行的 STDIO 容器数上限 |
-| `LANGCHAT_MCP_CONNECT_TIMEOUT_SECONDS` | `15` | 建连 / 初始化 / 工具发现超时 |
-| `LANGCHAT_MCP_TOOL_TIMEOUT_SECONDS` | `30` | 单次 MCP 工具调用超时 |
-| `LANGCHAT_MCP_MAX_TOOLS_PER_SERVER` | `100` | 单个服务最多注册的工具数 |
+| `LANGNEXA_MCP_ENGINE_ENABLED` | `false` | 总开关；关闭时 STDIO/DOCKER 一律不可用 |
+| `LANGNEXA_MCP_ENGINE_DOCKER_HOST` | 空 | Docker daemon 地址，仅 `tcp://` / `ssh://` |
+| `LANGNEXA_MCP_ENGINE_CERT_PATH` | 空 | 远端 TLS 证书目录（含 `ca.pem` / `cert.pem` / `key.pem`） |
+| `LANGNEXA_MCP_ENGINE_TLS_VERIFY` | `true` | `tcp://` 时强制校验；无有效证书目录则拒绝启动 |
+| `LANGNEXA_MCP_ENGINE_ALLOWED_IMAGES` | 空 | 镜像白名单（逗号分隔或 JSON 列表） |
+| `LANGNEXA_MCP_ENGINE_MEMORY_LIMIT` | `512m` | 容器内存上限 |
+| `LANGNEXA_MCP_ENGINE_CPUS` | `1.0` | 容器 CPU 上限 |
+| `LANGNEXA_MCP_ENGINE_PIDS_LIMIT` | `256` | 容器进程数上限 |
+| `LANGNEXA_MCP_ENGINE_CONCURRENCY` | `1` | 同时运行的 STDIO 容器数上限 |
+| `LANGNEXA_MCP_CONNECT_TIMEOUT_SECONDS` | `15` | 建连 / 初始化 / 工具发现超时 |
+| `LANGNEXA_MCP_TOOL_TIMEOUT_SECONDS` | `30` | 单次 MCP 工具调用超时 |
+| `LANGNEXA_MCP_MAX_TOOLS_PER_SERVER` | `100` | 单个服务最多注册的工具数 |
 
 `tcp://` + `TLS_VERIFY=true` 时，`CERT_PATH` 必须存在且目录非空，否则
 `MCP_STDIO_NOT_CONFIGURED`。`ssh://` 方式由 Docker CLI 自行使用 SSH 密钥，不需要证书目录。
@@ -45,8 +45,8 @@
 
 ```text
 docker -H <host> run --rm -i \
-  --name langchat-mcp-<server>-<random> \
-  --label langchat.mcp=1 \
+  --name langnexa-mcp-<server>-<random> \
+  --label langnexa.mcp=1 \
   --memory <limit> --cpus <cpus> --pids-limit <pids> \
   --security-opt no-new-privileges \
   [-e KEY=VALUE ...] \

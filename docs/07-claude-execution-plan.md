@@ -1,4 +1,4 @@
-# LangChat Python 一期 Implementation Plan
+# LangNexa Python 一期 Implementation Plan
 
 > **For agentic workers / Claude Code：** 用户已指定 Claude Code 实施。按下列复选框逐项执行；若运行环境具备 superpowers，可使用 executing-plans 或 subagent-driven-development，否则采用相同的逐任务实施、验证和记录流程，不需要为此安装插件。本次方案会话不执行产品开发。
 
@@ -8,7 +8,7 @@
 
 **Tech Stack：** Python 3.12、uv、FastAPI/Pydantic 2、SQLAlchemy 2/Alembic、LangGraph、Celery/Redis；原 Vue 3/TypeScript/pnpm。
 
-**Spec：** [正式设计](./langchat-python-design.md)、[决策](./01-design-decisions.md)、[契约](./04-frontend-contracts.md)、[容量](./03-local-capacity.md)。里程碑关系见 [06](./06-implementation-tasks.md)。
+**Spec：** [正式设计](./langnexa-python-design.md)、[决策](./01-design-decisions.md)、[契约](./04-frontend-contracts.md)、[容量](./03-local-capacity.md)。里程碑关系见 [06](./06-implementation-tasks.md)。
 
 ## 全局约束
 
@@ -44,7 +44,7 @@
 | `backend/app/knowledge/`, `jobs/` | 文档/分段/检索、索引任务、领取与恢复 |
 | `backend/app/files/`, `tools/`, `analysis/`, `observability/` | 文件授权、Skill/MCP/工具、问数、调用与聚合 |
 | `backend/migrations/`, `backend/tests/` | 持续迁移与契约/集成测试 |
-| `frontend/` | 原 `langchat-ui` 完整副本，不能只复制 `apps/langchat` |
+| `frontend/` | 原 `langchat-ui` 完整副本，不能只复制 `apps/langnexa` |
 | `compose.yaml`, `deploy/`, `.env.example` | 本机与 Linux 一致的部署、代理与恢复说明 |
 | `docs/implementation-progress.md` | 每任务实现/验证/待外部配置与最后验证时间 |
 
@@ -95,7 +95,7 @@
 
 **创建：** `backend/app/models/{entities,schemas,types,adapters,service,router}.py`、`backend/app/agents/{entities,schemas,service,router}.py`、`backend/tests/integration/test_agent_scope.py`、`backend/tests/models/test_model_stream.py`。
 
-**修改副本：** `frontend/apps/langchat/src/api/aigc/{agent,knowledge}.ts`（knowledge 的落地在 T6）、`views/agents/components/agent-config-panel.vue`、`views/agents/builder-utils.ts`；可按原组件实际字段绑定位置作最小调整并列入变更清单。
+**修改副本：** `frontend/apps/langnexa/src/api/aigc/{agent,knowledge}.ts`（knowledge 的落地在 T6）、`views/agents/components/agent-config-panel.vue`、`views/agents/builder-utils.ts`；可按原组件实际字段绑定位置作最小调整并列入变更清单。
 
 **产出接口：**
 
@@ -129,7 +129,7 @@
 
 **创建：** `backend/app/knowledge/{entities,schemas,parsers,segments,service,router}.py`、`backend/tests/knowledge/test_parse_formats.py`、`backend/tests/integration/test_knowledge_scope.py`、合法及损坏的小型文件样例。
 
-**修改：** `frontend/apps/langchat/src/views/knowledges/edit.vue`、`src/api/aigc/knowledge.ts` 的可见性字段。
+**修改：** `frontend/apps/langnexa/src/views/knowledges/edit.vue`、`src/api/aigc/knowledge.ts` 的可见性字段。
 
 **产出接口：** `ParsedDocument` 含标准文本块、来源位置、parser_name/parser_version、warnings；`parse_document(source: Path, options: ParseOptions) -> ParsedDocument` 为同步函数，只在 worker/受限线程执行。`SegmentSnapshot` 含 id、document_id、content_revision、text、来源、enabled。
 
@@ -194,7 +194,7 @@
 
 **创建：** `backend/app/agents/api_keys.py`、`backend/app/api/openai.py`、`backend/tests/contracts/test_openai_api.py`、`backend/tests/integration/test_api_key_isolation.py`。
 
-**修改：** `frontend/apps/langchat/src/api/aigc/agent-api-key.ts`、`views/agents/components/agent-api-key-panel.vue`。
+**修改：** `frontend/apps/langnexa/src/api/aigc/agent-api-key.ts`、`views/agents/components/agent-api-key-panel.vue`。
 
 **产出接口：** `authenticate_agent_key(raw_key: str) -> Principal`；`to_run_input(request: ChatCompletionRequest) -> RunInput`。ChatCompletionRequest 按已支持核心字段定义；密钥 secret 接口返回平台 envelope，data.apiKey 为真实值。外部错误用 OpenAI error 对象，不能包平台 envelope。
 

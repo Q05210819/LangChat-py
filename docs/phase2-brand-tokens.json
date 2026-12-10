@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "name": "phase2-brand-tokens",
   "version": "1.0.0",
-  "description": "LangChat 二期品牌 token 唯一映射源。默认值全部取自现有设计系统（frontend/packages/@core/base/design/src/design-tokens/default.css、frontend/apps/langchat/src/styles/index.scss、frontend/apps/langchat/src/theme/naive-overrides.ts 的 NaiveCommonTokens 与 frontend/apps/langchat/src/preferences.ts），不引入定制 logo/资产。brand-theme.css 只消费本文件声明的 CSS 变量；不得硬编码零散色值。颜色以 HSL 分量（如 \"212 100% 45%\"）存储，消费端统一写作 hsl(var(--x))，与 vben 设计系统一致。",
+  "description": "LangNexa 二期品牌 token 唯一映射源。默认值全部取自现有设计系统（frontend/packages/@core/base/design/src/design-tokens/default.css、frontend/apps/langnexa/src/styles/index.scss、frontend/apps/langnexa/src/theme/naive-overrides.ts 的 NaiveCommonTokens 与 frontend/apps/langnexa/src/preferences.ts），不引入定制 logo/资产。brand-theme.css 只消费本文件声明的 CSS 变量；不得硬编码零散色值。颜色以 HSL 分量（如 \"212 100% 45%\"）存储，消费端统一写作 hsl(var(--x))，与 vben 设计系统一致。",
   "color": {
     "primary": {
       "value": "hsl(212 100% 45%)",
@@ -189,6 +189,6 @@
       "errorColor": "$color.error",
       "borderRadius": "$radius.base"
     },
-    "componentLevel": "Button.borderRadiusMedium / Card.borderRadius / Input.borderRadius 等均由 commonTokens.borderRadius（=--radius）派生，见 frontend/apps/langchat/src/theme/naive-overrides.ts。"
+    "componentLevel": "Button.borderRadiusMedium / Card.borderRadius / Input.borderRadius 等均由 commonTokens.borderRadius（=--radius）派生，见 frontend/apps/langnexa/src/theme/naive-overrides.ts。"
   }
 }

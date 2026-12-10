@@ -1,4 +1,4 @@
-# LangChat Python 实施进度
+# LangNexa Python 实施进度
 
 更新时间：2026-12-02
 
@@ -45,7 +45,7 @@
 - `uv run pytest tests/integration/test_auth_policy.py tests/integration/test_credentials.py tests/integration/test_migrations.py -q`：11 passed
 - `uv run pytest -q`：20 passed
 - `uv run ruff check .`：All checks passed
-- `LANGCHAT_DATABASE_URL=sqlite+aiosqlite:///./.tmp-t2/t.db uv run alembic upgrade head`：成功
+- `LANGNEXA_DATABASE_URL=sqlite+aiosqlite:///./.tmp-t2/t.db uv run alembic upgrade head`：成功
 - 连续两次 `uv run python -m app.auth.seed`：users=1, roles=4, menus=19, user_roles=1，无重复
 - 覆盖断言：raw token 原样放入 Authorization；`Bearer ` 前缀被拒绝；退出后 401；禁用账号后既有会话 401；角色授予/撤销即时影响服务端；伪造 owner/organization 字段不提权；管理员不能读取他人私有会话；跨组织角色绑定 404；菜单循环与危险外链被拒绝；凭据往返/错误主密钥/留空保留/显式清除。
 
@@ -280,7 +280,7 @@
 - `app/tools/mcp.py`：`McpManager.list_tools(server)` 与 `open_run(servers)`；用官方 SDK 的 `streamable_http_client` + `create_mcp_http_client` 建立 Streamable HTTP 会话，`ClientSession.initialize()` / `list_tools()` / `call_tool()` 全部受 `mcp_connect_timeout_seconds` / `mcp_tool_timeout_seconds` 约束。SDK 会把非 2xx 握手包装成通用错误并丢失状态码，因此 HTTP 客户端挂响应钩子记录 401/403，映射为 `MCP_AUTH_FAILED`；其余建连失败 `MCP_CONNECT_FAILED`，超时 `MCP_CONNECT_TIMEOUT`。工具名规范为 `<server>__<tool>`，冲突加数字后缀，按 `mcp_max_tools_per_server` 截断；工具超时/报错作为失败 `ToolResult` 回给模型，不自动重试。
 - `app/tools/registry.py`：新增 `definitions()` 与 `merge_registries(...)`，把技能工具与 MCP 工具合并，重名工具加数字后缀，保持 `max_result_chars`。
 - `app/runtime/context.py` / `app/runtime/service.py`：`RunContext` 增加 `mcp_servers` 与 `mcp_manager`；`start` 解析 Agent 的 `mcpIds` 并解析为本次运行的服务器；`execute` 在准入槽内打开 MCP 会话、合并注册表、替换 `context.tools`/`tool_specs`，`finally` 关闭会话与 HTTP 客户端。每个 run 独立建连，没有跨 run 缓存，因此配置轮换后下一次运行必然生效，不同授权上下文不会串用凭据。
-- `app/tools/mcp_stdio.py`：可选远端 STDIO Engine。默认关闭；要求 `mcp_engine_enabled`、`tcp://` 或 `ssh://` 的远端 Docker host、非空镜像白名单，`tcp://` 还需有效证书目录，否则 `MCP_STDIO_NOT_CONFIGURED`；本地 socket 一律拒绝。启动命令固定为 `docker -H <host> run --rm -i --name ... --label langchat.mcp=1 --memory ... --cpus ... --pids-limit ... --security-opt no-new-privileges [-e ...] <image> [args...]`，不挂载卷；镜像不在白名单 → `MCP_ENGINE_IMAGE_DENIED`；并发信号量默认 1，超时 → `MCP_ENGINE_BUSY`；结束/异常/取消时先关会话再 `docker rm -f` 兜底清理。
+- `app/tools/mcp_stdio.py`：可选远端 STDIO Engine。默认关闭；要求 `mcp_engine_enabled`、`tcp://` 或 `ssh://` 的远端 Docker host、非空镜像白名单，`tcp://` 还需有效证书目录，否则 `MCP_STDIO_NOT_CONFIGURED`；本地 socket 一律拒绝。启动命令固定为 `docker -H <host> run --rm -i --name ... --label langnexa.mcp=1 --memory ... --cpus ... --pids-limit ... --security-opt no-new-privileges [-e ...] <image> [args...]`，不挂载卷；镜像不在白名单 → `MCP_ENGINE_IMAGE_DENIED`；并发信号量默认 1，超时 → `MCP_ENGINE_BUSY`；结束/异常/取消时先关会话再 `docker rm -f` 兜底清理。
 - `app/agents/service.py`：创建/更新智能体时校验 `mcpIds`，缺失 → `AGENT_MCP_NOT_FOUND`。
 - `app/settings.py`：新增 `mcp_connect_timeout_seconds=15`、`mcp_tool_timeout_seconds=30`、`mcp_max_tools_per_server=100`、`mcp_engine_enabled=False`、`mcp_engine_docker_host`、`mcp_engine_cert_path`、`mcp_engine_tls_verify`、`mcp_engine_allowed_images`、`mcp_engine_memory_limit`、`mcp_engine_cpus`、`mcp_engine_pids_limit`、`mcp_engine_concurrency=1`。
 - `deploy/mcp-remote-engine.md`：远端 Engine 的配置、mTLS、白名单、资源上限、并发 1、清理、错误码，以及 `HTTP`/`SSE` 均映射 Streamable HTTP、未实现旧 SSE 双端点的诚实说明。
@@ -317,7 +317,7 @@
 - `app/analysis/service.py`：`/api/v1/core/data-analysis/chat/stream` 的自然语言链路。先做请求校验（数据源/问题/表名非空、数据源存在且启用、所选表全部已导入且启用），再解析模型（指定 `modelId` 或最早 `CHAT|REASONING`）并构建数据源连接；SSE 先发 `message.start` 与 `log.delta(analysis.schema.loaded)`，随后是受控工具循环：`query_data`（只读 SQL）、`inspect_selected_tables`、`get_current_time`。每次 SQL 都先过 AST 策略再进只读事务；成功查询发出 `analysis.table` 与服务端生成的 `analysis.echart`（模型不编写图表配置，不 eval JS/formatter），工具失败作为结果回填模型而非中断。工具总数受 `max_tool_calls` 约束；结尾发 `message.completed`（会话/消息 ID、usage、小写 finish_reason）与 `message.stop`，异常统一发 `error` 事件。
 - `app/analysis/router.py`：数据源路由与问数路由；流式入口使用短会话完成准备，SSE 期间不持有数据库事务，响应头禁用缓冲。
 - `app/settings.py`：新增 `analysis_query_timeout_seconds=30`、`analysis_connect_timeout_seconds=5`、`analysis_max_rows=1000`。
-- `deploy/analysis-demo.sql`：PostgreSQL 演示 schema/数据与 `langchat_reader` 只读账号（`USAGE`+`SELECT`、`default_transaction_read_only=on`），附三条应以权限错误失败的写入验收命令；本机无 PostgreSQL，未执行。
+- `deploy/analysis-demo.sql`：PostgreSQL 演示 schema/数据与 `langnexa_reader` 只读账号（`USAGE`+`SELECT`、`default_transaction_read_only=on`），附三条应以权限错误失败的写入验收命令；本机无 PostgreSQL，未执行。
 - 前端：本轮未修改。现有数据源/问数页面消费的 envelope、camelCase 字段与 SSE 事件名沿用既有契约。
 
 ### 自动验证
@@ -405,8 +405,8 @@
 ### 代码实现
 
 - `app/models/adapters.py`：显式 `ProviderProfile` 矩阵（OpenAI/OPENAI_COMPATIBLE/DeepSeek/DashScope/智谱/火山/MiniMax/Ollama/Gemini），各自声明默认端点、协议、embedding 能力、是否支持流式 usage 与是否需要 API Key。未知供应商 `MODEL_PROVIDER_UNSUPPORTED`（400），`OPENAI_COMPATIBLE` 缺 `base_url` 为 `MODEL_CONFIG_INVALID`（400），绝不回退到其他供应商。DeepSeek/MiniMax 在发请求前拒绝 embedding；Ollama 不要求 Key 且不自动拉模型；Gemini 实现原生 `v1beta`（`contents/parts`、`x-goog-api-key`、SSE、`batchEmbedContents`、内容拦截 `MODEL_CONTENT_BLOCKED`）。
-- `app/knowledge/milvus.py` + `app/knowledge/vectorstore.py`：Milvus REST v2 向量存储（无 SDK），按索引代际建集合（维度 + COSINE + AUTOINDEX），检索按 `knowledge_id` 过滤后回 SQL 校验启用状态与 `content_revision`；`LANGCHAT_VECTOR_BACKEND=PGVECTOR|MILVUS`，未知值失败。
-- `app/files/s3.py` + `app/files/factory.py`：标准库 SigV4 签名、路径/虚拟主机风格、写入/分块读取/存在/删除与错误映射；`LANGCHAT_FILE_STORAGE=LOCAL|S3`，S3 配置不完整时 `FILE_STORAGE_NOT_CONFIGURED`（503），不回退本地卷。`LocalStorage` 增加 `platform='LOCAL'`，文件记录按实际后端写入平台字段。
+- `app/knowledge/milvus.py` + `app/knowledge/vectorstore.py`：Milvus REST v2 向量存储（无 SDK），按索引代际建集合（维度 + COSINE + AUTOINDEX），检索按 `knowledge_id` 过滤后回 SQL 校验启用状态与 `content_revision`；`LANGNEXA_VECTOR_BACKEND=PGVECTOR|MILVUS`，未知值失败。
+- `app/files/s3.py` + `app/files/factory.py`：标准库 SigV4 签名、路径/虚拟主机风格、写入/分块读取/存在/删除与错误映射；`LANGNEXA_FILE_STORAGE=LOCAL|S3`，S3 配置不完整时 `FILE_STORAGE_NOT_CONFIGURED`（503），不回退本地卷。`LocalStorage` 增加 `platform='LOCAL'`，文件记录按实际后端写入平台字段。
 - `app/knowledge/docling.py`：`BUILTIN|DOCLING|AUTO` 解析；Docling HTTP `/v1/convert/file`、`X-Api-Key`、`md_content` 分块；`AUTO` 仅在未配置/不可达/超时时回退并写 `DOCLING_FALLBACK:` warning，认证/限流/格式/空文档不回退；远程对象按原文件名落地临时目录；旧版 `.doc/.xls/.ppt` 经 LibreOffice 命令转换，未配置为 `DOC_CONVERTER_UNAVAILABLE`（503）。
 - `app/analysis/{drivers,executor,datasources}.py`：`POSTGRESQL/MYSQL/ORACLE/SQLSERVER/SQLITE` 的 URL 构建与方言只读守卫；MySQL/Oracle/SQL Server 驱动按需安装，缺失时 `ANALYSIS_DRIVER_UNAVAILABLE`（503），未知类型 `ANALYSIS_DRIVER_UNSUPPORTED`（400）。
 - `app/settings.py`、`backend/pyproject.toml`（新增 `external_service` 标记）、根与 backend `.env.example`（新增全部可选连接配置，默认全部注释/本地）。
@@ -451,7 +451,7 @@
 - `uv run ruff check app tests migrations`：**All checks passed**
 - `uv run pytest tests/load -q`：6 passed
 - `pnpm --filter @vben/web-naive typecheck`：通过
-- `pnpm --filter @vben/web-naive build`：通过（10.72s，产物 `apps/langchat/dist` 未入库）
+- `pnpm --filter @vben/web-naive build`：通过（10.72s，产物 `apps/langnexa/dist` 未入库）
 - Playwright：`frontend/tests/e2e/phase1.spec.ts` **11 passed（43.9 s）**，Chromium，真实 Vite 5888 + Docker PG/Redis/API/Nginx + 受控上游
 
 ### 真实验收证据
@@ -460,7 +460,7 @@
 - **20,000 分段**：0 失败，服务端 embedding 12.75 s，向量表 4,920 kB；并行索引期间聊天 0 失败但吞吐降至 9.34 rps。
 - **取消**：10/10 断开成功，后续请求 200，名额可复用。
 - **监控 10 万行**：冷 8.52 s / 热中位数 2.32 s，记录为性能缺口。
-- **恢复演练**：dump 114,765 B → `langchat_restore` 约 1 s，32 表、`0011_observability`、登录/对话/文档/凭据/API Key/知识检索校验通过；详见 `docs/restore-report.md`。
+- **恢复演练**：dump 114,765 B → `langnexa_restore` 约 1 s，32 表、`0011_observability`、登录/对话/文档/凭据/API Key/知识检索校验通过；详见 `docs/restore-report.md`。
 - **外部服务**：5 passed（MinIO/Milvus/Docling/MySQL/Oracle），1 skipped（SQL Server）；LibreOffice 跳过。
 - **前端**：typecheck/build 通过；E2E 11 passed。
 

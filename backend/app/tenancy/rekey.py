@@ -1,7 +1,7 @@
 """Batch re-encryption of stored secrets onto another key-ring version.
 
-After adding a new key to ``LANGCHAT_ENCRYPTION_KEYS`` and pointing
-``LANGCHAT_ENCRYPTION_ACTIVE_VERSION`` at it, new writes use the new key but old rows still
+After adding a new key to ``LANGNEXA_ENCRYPTION_KEYS`` and pointing
+``LANGNEXA_ENCRYPTION_ACTIVE_VERSION`` at it, new writes use the new key but old rows still
 carry the previous version. This command walks every secret-bearing column and re-encrypts
 rows whose version matches ``--from`` onto ``--to``::
 

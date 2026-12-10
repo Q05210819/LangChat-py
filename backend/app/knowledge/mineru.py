@@ -1,4 +1,4 @@
-"""Optional MinerU adapter (``LANGCHAT_MINERU_URL``).
+"""Optional MinerU adapter (``LANGNEXA_MINERU_URL``).
 
 Posts the original bytes to ``POST {base}/v1/parse`` and accepts ``{"markdown": ...}`` or
 ``{"content": ...}`` (optionally nested under ``data``). MinerU deployments vary in their

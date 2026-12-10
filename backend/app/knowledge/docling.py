@@ -69,7 +69,7 @@ async def materialize_stored_object(storage, object_key: str, filename: str):
         yield path
         return
 
-    directory = Path(tempfile.mkdtemp(prefix='langchat-doc-'))
+    directory = Path(tempfile.mkdtemp(prefix='langnexa-doc-'))
     target = directory / safe_filename(filename)
 
     def download() -> None:
@@ -234,7 +234,7 @@ async def convert_legacy_office(
     suffix = (
         target_suffix or _LEGACY_TARGETS.get(source.suffix.lower(), 'docx')
     ).lstrip('.').lower()
-    outdir = Path(tempfile.mkdtemp(prefix='langchat-office-'))
+    outdir = Path(tempfile.mkdtemp(prefix='langnexa-office-'))
     argv = [
         *argv_prefix, '--headless', '--convert-to', suffix,
         '--outdir', str(outdir), str(source),

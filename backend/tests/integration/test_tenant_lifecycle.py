@@ -789,7 +789,7 @@ async def test_account_export_streams_own_content_redacted(lifecycle_app):
     # Own content is present: a DSAR bundle is useless if it omits messages.
     assert [row['message'] for row in by_table['aigc_message']] == ['hello-dsar']
     assert by_table['aigc_conversation'][0]['title'] == 'dsar-title'
-    assert by_table['accounts'][0]['email'] == 'admin@langchat.local'
+    assert by_table['accounts'][0]['email'] == 'admin@langnexa.local'
     # Secret columns are always redacted, including the live session token hash.
     assert all(row['password_hash'] == EXPORT_SECRET for row in by_table['accounts'])
     assert all(row['token_hash'] == EXPORT_SECRET for row in by_table['sessions'])

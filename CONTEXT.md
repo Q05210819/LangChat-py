@@ -1,6 +1,6 @@
-# LangChat Python 复刻
+# LangNexa Python 复刻
 
-面向团队内部的 AI 应用平台，使用 Python 后端与原 LangChat 前端。以下术语用于对齐当前阶段与后续扩展讨论。
+面向团队内部的 AI 应用平台，使用 Python 后端与原 LangNexa 前端。以下术语用于对齐当前阶段与后续扩展讨论。
 
 ## Language
 

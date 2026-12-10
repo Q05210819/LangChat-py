@@ -10,7 +10,7 @@
 
 - **代码实现**：生产代码路径存在，且接入既有的权限/状态流程（不绕过知识库可见性、文件权限或只读 SQL 策略）。
 - **自动验证**：在 `backend/` 运行 `uv run pytest tests/connectors -q`，以 `httpx.MockTransport` 或注入 runner 模拟受控上游，断言请求形状、认证、错误映射与失败语义。当前 **80 passed，6 skipped**；6 个跳过项均为显式 `external_service` 标记，未设置环境变量时以中文原因跳过。
-- **真实联调**：需要真实服务/凭据。2026-12-02 本机 Docker 启动了 MinIO、Milvus standalone、MySQL 8.4、Docling serve、Oracle XE 21c，并运行 `backend/tests/connectors/test_real_services.py -m external_service`：历史结果 5 passed、1 skipped（SQL Server 缺驱动）。**该项为历史证据，M8 本轮（2026-12-04）未复跑**；本轮该套件因未设置任何 `LANGCHAT_TEST_*`，结果为 **6 skipped**。
+- **真实联调**：需要真实服务/凭据。2026-12-02 本机 Docker 启动了 MinIO、Milvus standalone、MySQL 8.4、Docling serve、Oracle XE 21c，并运行 `backend/tests/connectors/test_real_services.py -m external_service`：历史结果 5 passed、1 skipped（SQL Server 缺驱动）。**该项为历史证据，M8 本轮（2026-12-04）未复跑**；本轮该套件因未设置任何 `LANGNEXA_TEST_*`，结果为 **6 skipped**。
 
 ## 2. 本轮回归结果（2026-12-04，M8 / WS12）
 
@@ -18,7 +18,7 @@
 | --- | --- | --- | --- |
 | 后端全量 | `cd backend && uv run pytest -q` | **346 passed, 10 skipped, 0 failed（263.50s，2026-12-04 修复后复跑）**；同轮首跑 345 passed, 10 skipped, 1 failed（257.71s，已修复） | **PASS**（首跑失败项已修正，见下） |
 | 连接器自动验证 | `uv run pytest tests/connectors -q -rs` | 80 passed, 6 skipped | **PASS**（skip 为未配置真实服务） |
-| 真实外部服务 | `uv run pytest tests/connectors/test_real_services.py -q -m external_service -rs` | 6 skipped（全部缺 `LANGCHAT_TEST_*`） | **SKIP** |
+| 真实外部服务 | `uv run pytest tests/connectors/test_real_services.py -q -m external_service -rs` | 6 skipped（全部缺 `LANGNEXA_TEST_*`） | **SKIP** |
 | 前端类型检查 | `pnpm --filter @vben/web-naive typecheck` | 退出 0 | **PASS** |
 | 前端构建 | `pnpm --filter @vben/web-naive build` | 通过，6.97s，产出 dist.zip | **PASS** |
 | 隔离库升级/恢复演练 | 见 `docs/phase2-upgrade-runbook.md` §4.1 | 0011(29 表)→0021(72 表)，dump/restore 回环通过；0034/0035 另经真实 PG upgrade/downgrade 验证 | **PASS**（schema 级空库） |
@@ -48,7 +48,7 @@
 
 ## 向量存储（Milvus）
 
-实现 `app/knowledge/milvus.py`，选择器 `app/knowledge/vectorstore.py`（`LANGCHAT_VECTOR_BACKEND=PGVECTOR|MILVUS`，未知值 `KNOWLEDGE_VECTOR_BACKEND_UNSUPPORTED`）。使用 Milvus REST v2（`/v2/vectordb/...`），不依赖 Milvus SDK；集合按索引代际（generation）命名，检索先按 `knowledge_id` 过滤，再回 SQL 校验启用状态与 `content_revision`，与 pgvector 路径语义一致。
+实现 `app/knowledge/milvus.py`，选择器 `app/knowledge/vectorstore.py`（`LANGNEXA_VECTOR_BACKEND=PGVECTOR|MILVUS`，未知值 `KNOWLEDGE_VECTOR_BACKEND_UNSUPPORTED`）。使用 Milvus REST v2（`/v2/vectordb/...`），不依赖 Milvus SDK；集合按索引代际（generation）命名，检索先按 `knowledge_id` 过滤，再回 SQL 校验启用状态与 `content_revision`，与 pgvector 路径语义一致。
 
 | 项 | 代码实现 | 自动验证（`tests/connectors/test_milvus_store.py`，10 项） | 真实联调 |
 | --- | --- | --- | --- |
@@ -59,18 +59,18 @@
 
 ## 文件存储（S3）
 
-实现 `app/files/s3.py`（标准库 SigV4，无 AWS SDK），选择器 `app/files/factory.py`（`LANGCHAT_FILE_STORAGE=LOCAL|S3`）。S3 配置不完整时以 `FILE_STORAGE_NOT_CONFIGURED`（503）失败，不回退本地卷。上传因 SigV4 需签名负载哈希而缓冲至上限，下载保持流式；对象键由服务端生成，客户端不可指定。
+实现 `app/files/s3.py`（标准库 SigV4，无 AWS SDK），选择器 `app/files/factory.py`（`LANGNEXA_FILE_STORAGE=LOCAL|S3`）。S3 配置不完整时以 `FILE_STORAGE_NOT_CONFIGURED`（503）失败，不回退本地卷。上传因 SigV4 需签名负载哈希而缓冲至上限，下载保持流式；对象键由服务端生成，客户端不可指定。
 
 | 项 | 代码实现 | 自动验证（`tests/connectors/test_s3_storage.py`，13 项） | 真实联调 |
 | --- | --- | --- | --- |
-| 签名 | SigV4 头签名；路径/虚拟主机风格；自定义 endpoint | 已知答案向量校验签名 | **通过**（2026-12-02，MinIO `langchat-files` 桶）：签名请求被真实服务接受 |
+| 签名 | SigV4 头签名；路径/虚拟主机风格；自定义 endpoint | 已知答案向量校验签名 | **通过**（2026-12-02，MinIO `langnexa-files` 桶）：签名请求被真实服务接受 |
 | 写入/读取/存在/删除 | 大小与空文件校验；404 语义；删除幂等 | 请求方法/URL/头、空文件与超限、缺失对象 | **通过**：真实写入 4 B、`exists=true`、读回一致、删除成功 |
 | 认证/错误 | `FILE_STORAGE_AUTH_FAILED`（502）、`RATE_LIMITED`（429）、`ERROR`（502）、`TIMEOUT`（504）、`UNAVAILABLE`（502） | 状态映射；错误消息不含上游正文/密钥 | 真实服务正常路径通过；错误分支由自动测试覆盖 |
 | 工厂 | `LOCAL` 默认；`S3` 需 endpoint/bucket/access/secret 齐全 | 默认本地、缺项失败 | 自动验证通过；真实 MinIO 使用 S3 配置构造 `S3Storage` |
 
 ## 文档解析（Docling / 旧 Office）
 
-实现 `app/knowledge/docling.py`，由 `LANGCHAT_DOCUMENT_PARSER=BUILTIN|DOCLING|AUTO` 选择。`BUILTIN` 完全本地；`DOCLING` 将存储对象 POST 到 `/v1/convert/file` 并映射 `document.md_content`；`AUTO` 仅在 `DOCLING_NOT_CONFIGURED`/`DOCLING_UNAVAILABLE`/`DOCLING_TIMEOUT` 时回退内置解析，并写入显式 `DOCLING_FALLBACK:` warning。认证失败、限流、响应格式错误与空文档绝不回退，避免把坏配置伪装成“已索引空文档”。远程（S3）对象先按原文件名落地临时目录再解析，标题始终取自原始文件名。旧版 `.doc/.xls/.ppt` 通过配置的 LibreOffice 命令转换到临时目录，未配置时 `DOC_CONVERTER_UNAVAILABLE`（503），转换无输出同样失败。
+实现 `app/knowledge/docling.py`，由 `LANGNEXA_DOCUMENT_PARSER=BUILTIN|DOCLING|AUTO` 选择。`BUILTIN` 完全本地；`DOCLING` 将存储对象 POST 到 `/v1/convert/file` 并映射 `document.md_content`；`AUTO` 仅在 `DOCLING_NOT_CONFIGURED`/`DOCLING_UNAVAILABLE`/`DOCLING_TIMEOUT` 时回退内置解析，并写入显式 `DOCLING_FALLBACK:` warning。认证失败、限流、响应格式错误与空文档绝不回退，避免把坏配置伪装成“已索引空文档”。远程（S3）对象先按原文件名落地临时目录再解析，标题始终取自原始文件名。旧版 `.doc/.xls/.ppt` 通过配置的 LibreOffice 命令转换到临时目录，未配置时 `DOC_CONVERTER_UNAVAILABLE`（503），转换无输出同样失败。
 
 | 项 | 代码实现 | 自动验证（`tests/connectors/test_docling_parser.py`，18 项） | 真实联调 |
 | --- | --- | --- | --- |
@@ -105,26 +105,26 @@ uv run pytest tests/connectors/test_real_services.py -q -m external_service
 
 | 测试 | 环境变量 | 还需要 |
 | --- | --- | --- |
-| Milvus | `LANGCHAT_TEST_MILVUS_URI`、可选 `LANGCHAT_TEST_MILVUS_TOKEN` | 可写的 Milvus 实例 |
-| S3 | `LANGCHAT_TEST_S3_ENDPOINT`、`LANGCHAT_TEST_S3_BUCKET`、`LANGCHAT_TEST_S3_ACCESS_KEY`、`LANGCHAT_TEST_S3_SECRET_KEY`、可选 `LANGCHAT_TEST_S3_REGION` | 测试桶与最小权限凭据 |
-| Docling | `LANGCHAT_TEST_DOCLING_URL`、可选 `LANGCHAT_TEST_DOCLING_API_KEY` | 运行中的 Docling HTTP 服务 |
-| MySQL | `LANGCHAT_TEST_MYSQL_URL` | 只读测试账号 |
-| Oracle | `LANGCHAT_TEST_ORACLE_URL` | 只读测试账号 |
-| SQL Server | `LANGCHAT_TEST_SQLSERVER_URL` | 只读测试账号与 ODBC Driver 18 |
+| Milvus | `LANGNEXA_TEST_MILVUS_URI`、可选 `LANGNEXA_TEST_MILVUS_TOKEN` | 可写的 Milvus 实例 |
+| S3 | `LANGNEXA_TEST_S3_ENDPOINT`、`LANGNEXA_TEST_S3_BUCKET`、`LANGNEXA_TEST_S3_ACCESS_KEY`、`LANGNEXA_TEST_S3_SECRET_KEY`、可选 `LANGNEXA_TEST_S3_REGION` | 测试桶与最小权限凭据 |
+| Docling | `LANGNEXA_TEST_DOCLING_URL`、可选 `LANGNEXA_TEST_DOCLING_API_KEY` | 运行中的 Docling HTTP 服务 |
+| MySQL | `LANGNEXA_TEST_MYSQL_URL` | 只读测试账号 |
+| Oracle | `LANGNEXA_TEST_ORACLE_URL` | 只读测试账号 |
+| SQL Server | `LANGNEXA_TEST_SQLSERVER_URL` | 只读测试账号与 ODBC Driver 18 |
 
 ## 5. 历史证据：2026-12-02 真实联调记录（本轮未复验）
 
 > 以下为 2026-12-02 的历史结果，**仅作历史证据**；M8 本轮（2026-12-04）未重新启动这些外部服务，未复验。
 
-环境：Docker Desktop（`desktop-linux`），仅操作本项目的 `langchat` 资源；其他项目容器未停止、未删除。
+环境：Docker Desktop（`desktop-linux`），仅操作本项目的 `langnexa` 资源；其他项目容器未停止、未删除。
 
 | 服务 | 启动方式 | 结果 |
 | --- | --- | --- |
-| MinIO（S3） | `langchat-minio`，宿主 19000/19001，桶 `langchat-files` | `test_live_s3_round_trip` **passed** |
-| Milvus | `langchat-milvus` compose（standalone v2.5.4 + etcd + MinIO），宿主 19530/9091 | `test_live_milvus_rest_endpoint_answers` **passed**；另用应用 `MilvusVectorStore` 写入 2 段并 REST 查询回 2 行 |
-| Docling | `langchat-docling`（docling-serve），宿主 5001 | `test_live_docling_health` **passed**；另用应用解析路径得到 3 个块 |
-| MySQL | `langchat-mysql` 8.4，宿主 13306，库 `testdb`，只读账号 | `test_live_mysql_read_only_select` **passed** |
-| Oracle | `langchat-oracle`（XE 21c slim），宿主 11521，服务 `XEPDB1` | `test_live_oracle_read_only_select` **passed**（需 `SELECT 1 FROM dual`） |
+| MinIO（S3） | `langnexa-minio`，宿主 19000/19001，桶 `langnexa-files` | `test_live_s3_round_trip` **passed** |
+| Milvus | `langnexa-milvus` compose（standalone v2.5.4 + etcd + MinIO），宿主 19530/9091 | `test_live_milvus_rest_endpoint_answers` **passed**；另用应用 `MilvusVectorStore` 写入 2 段并 REST 查询回 2 行 |
+| Docling | `langnexa-docling`（docling-serve），宿主 5001 | `test_live_docling_health` **passed**；另用应用解析路径得到 3 个块 |
+| MySQL | `langnexa-mysql` 8.4，宿主 13306，库 `testdb`，只读账号 | `test_live_mysql_read_only_select` **passed** |
+| Oracle | `langnexa-oracle`（XE 21c slim），宿主 11521，服务 `XEPDB1` | `test_live_oracle_read_only_select` **passed**（需 `SELECT 1 FROM dual`） |
 | SQL Server | 镜像已拉取，未启动连接 | **skipped**：`aioodbc` 与 ODBC Driver 18 缺失 |
 | LibreOffice | 未安装 | **skipped**：本机无 `soffice` |
 
@@ -155,7 +155,7 @@ uv run pytest tests/connectors/test_real_services.py -q -m external_service -rs
 | 能力域 | API 前缀（OpenAPI） | 自动验证 | 真实外部服务 | 判定 | 说明 |
 | --- | --- | --- | --- | --- | --- |
 | 工作区 workspace | `/api/v1/aigc/workspace` | `tests/integration/test_phase2_m6_*` 覆盖 | LOCAL 文件卷；无 S3 | **PASS**（自动）/ **SKIP**（S3 一致性） | 文件树 + 沙箱记录；S3 未启用 |
-| 沙箱 sandbox | `/api/v1/aigc/sandbox` | 拒绝路径/资源上限测试 | `LANGCHAT_SANDBOX_ENABLED=False` | **SKIP** | 无真实 Docker 执行环境与 seccomp/镜像白名单，测试用例显式跳过 |
+| 沙箱 sandbox | `/api/v1/aigc/sandbox` | 拒绝路径/资源上限测试 | `LANGNEXA_SANDBOX_ENABLED=False` | **SKIP** | 无真实 Docker 执行环境与 seccomp/镜像白名单，测试用例显式跳过 |
 | 长期记忆 memory | `/api/v1/aigc/memory` | 记忆抽取/摘要/预算测试 | 无真实 embedding 服务 | **PASS**（自动）/ **SKIP**（真实向量） | `memory_embedding_model_id`/维度未配真实模型 |
 | 治理 governance | `/api/v1/aigc/governance`、`/api/v1/monitor` | 路由/配额/审核/成本测试 | 外部审核 URL 空；无 PG 并发环境 | **PASS**（自动）/ **SKIP**（并发） | `test_phase2_m5_governance.py:359` 跳过真实并发 |
 | 连接器 connectors | `/api/v1/aigc/connectors` | `tests/connectors` 80 passed | 见第 7 节 | **PASS**（自动）/ **SKIP**（真实服务） | OpenAPI/A2A/MCP |
@@ -171,16 +171,16 @@ uv run pytest tests/connectors/test_real_services.py -q -m external_service -rs
 
 | 用例（文件:行） | 状态 | 实际数据源 | 服务版本 | 执行时间 | SKIP 原因 | 所需环境变量/前置 | owner |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `test_real_services.py:28` Milvus | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGCHAT_TEST_MILVUS_URI` | 可写 Milvus 实例 + URI/可选 token | 后端/运维 |
-| `test_real_services.py:39` S3/MinIO | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGCHAT_TEST_S3_*` | endpoint/bucket/access/secret | 后端/运维 |
-| `test_real_services.py:65` Docling | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGCHAT_TEST_DOCLING_URL` | docling-serve 地址/可选 key | 后端/运维 |
-| `test_real_services.py:72` MySQL | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGCHAT_TEST_MYSQL_URL` | 只读账号连接串 | 后端/DBA |
-| `test_real_services.py:79` Oracle | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGCHAT_TEST_ORACLE_URL` | 只读账号连接串 | 后端/DBA |
-| `test_real_services.py:86` SQL Server | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGCHAT_TEST_SQLSERVER_URL` | 只读账号 + ODBC Driver 18 | 后端/DBA |
+| `test_real_services.py:28` Milvus | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGNEXA_TEST_MILVUS_URI` | 可写 Milvus 实例 + URI/可选 token | 后端/运维 |
+| `test_real_services.py:39` S3/MinIO | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGNEXA_TEST_S3_*` | endpoint/bucket/access/secret | 后端/运维 |
+| `test_real_services.py:65` Docling | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGNEXA_TEST_DOCLING_URL` | docling-serve 地址/可选 key | 后端/运维 |
+| `test_real_services.py:72` MySQL | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGNEXA_TEST_MYSQL_URL` | 只读账号连接串 | 后端/DBA |
+| `test_real_services.py:79` Oracle | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGNEXA_TEST_ORACLE_URL` | 只读账号连接串 | 后端/DBA |
+| `test_real_services.py:86` SQL Server | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGNEXA_TEST_SQLSERVER_URL` | 只读账号 + ODBC Driver 18 | 后端/DBA |
 | `test_phase2_m5_analysis.py:649` MySQL 真实连接 | SKIP | 无 | — | 2026-12-04 | 无独立服务器且未配 `M5_MYSQL_DSN`；信创数据库 owner 未指定，驱动未启用 | MySQL 实例或信创库 + 驱动 | 业务 owner/ DBA |
-| `test_phase2_m5_governance.py:359` 并发 | SKIP | SQLite（单写锁） | — | 2026-12-04 | 未设置 `LANGCHAT_TEST_POSTGRES_URL`，SQLite 无法复现并发 | 真实 PostgreSQL | 后端 |
-| `test_phase2_m6_media.py:347` 媒体适配器 | SKIP | 无 | — | 2026-12-04 | 未配置真实媒体供应商 `LANGCHAT_MEDIA_TEST_PROVIDER` | 媒体 provider + 凭据 | 业务 owner |
-| `test_phase2_m6_sandbox.py:242` 容器执行 | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGCHAT_SANDBOX_TEST_IMAGE` / 有效 `LANGCHAT_SANDBOX_TEST_SECCOMP` | Docker + 镜像 + seccomp | 运维/安全 |
+| `test_phase2_m5_governance.py:359` 并发 | SKIP | SQLite（单写锁） | — | 2026-12-04 | 未设置 `LANGNEXA_TEST_POSTGRES_URL`，SQLite 无法复现并发 | 真实 PostgreSQL | 后端 |
+| `test_phase2_m6_media.py:347` 媒体适配器 | SKIP | 无 | — | 2026-12-04 | 未配置真实媒体供应商 `LANGNEXA_MEDIA_TEST_PROVIDER` | 媒体 provider + 凭据 | 业务 owner |
+| `test_phase2_m6_sandbox.py:242` 容器执行 | SKIP | 无 | — | 2026-12-04 | 未设置 `LANGNEXA_SANDBOX_TEST_IMAGE` / 有效 `LANGNEXA_SANDBOX_TEST_SECCOMP` | Docker + 镜像 + seccomp | 运维/安全 |
 
 历史 2026-12-02 的 5 passed（MinIO/Milvus/Docling/MySQL/Oracle）见第 5 节，**本轮未复验**。
 
@@ -188,10 +188,10 @@ uv run pytest tests/connectors/test_real_services.py -q -m external_service -rs
 
 | 能力 | 代码/接口 | 本轮状态 | SKIP 原因 | 所需前置 | owner |
 | --- | --- | --- | --- | --- | --- |
-| 媒体 图片生成 | `/api/v1/aigc/media`，`media.entities`，`0021_media_tasks` | **SKIP** | `LANGCHAT_MEDIA_ENABLED=False`，无 provider/模型；`test_phase2_m6_media.py:347` 跳过 | 注册 `MediaAdapter` + provider 凭据 | 业务 owner |
+| 媒体 图片生成 | `/api/v1/aigc/media`，`media.entities`，`0021_media_tasks` | **SKIP** | `LANGNEXA_MEDIA_ENABLED=False`，无 provider/模型；`test_phase2_m6_media.py:347` 跳过 | 注册 `MediaAdapter` + provider 凭据 | 业务 owner |
 | 媒体 视频生成 | 同上（video task） | **SKIP** | 同上；无真实视频供应商 | provider + 存储 | 业务 owner |
-| OCR | `LANGCHAT_OCR_URL` / `REMOTE_OCR_URL` | **SKIP** | 两个 URL 均未配置；无 OCR 服务 | OCR 服务地址 + key | 运维 |
-| MinerU | `LANGCHAT_MINERU_URL` | **SKIP** | 未部署 MinerU；`local_docling`/`mineru` 选择会显式失败 | MinerU 服务 + key | 运维 |
+| OCR | `LANGNEXA_OCR_URL` / `REMOTE_OCR_URL` | **SKIP** | 两个 URL 均未配置；无 OCR 服务 | OCR 服务地址 + key | 运维 |
+| MinerU | `LANGNEXA_MINERU_URL` | **SKIP** | 未部署 MinerU；`local_docling`/`mineru` 选择会显式失败 | MinerU 服务 + key | 运维 |
 | 信创库 达梦 DM | `app/analysis/drivers.py`（未启用） | **SKIP** | 驱动未安装、owner 未指定 | DM 实例 + 驱动 + 只读账号 | 业务 owner / DBA |
 | 信创库 人大金仓 Kingbase | 同上 | **SKIP** | 同上 | Kingbase 实例 + 驱动 | 业务 owner / DBA |
 | 信创库 OceanBase | 同上 | **SKIP** | 同上 | OceanBase 实例 + 驱动 | 业务 owner / DBA |

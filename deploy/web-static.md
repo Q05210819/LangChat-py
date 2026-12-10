@@ -12,14 +12,14 @@
 ## 构建与启动
 
 ```bash
-# 1) 在宿主机构建前端 dist（产物位于 frontend/apps/langchat/dist）
+# 1) 在宿主机构建前端 dist（产物位于 frontend/apps/langnexa/dist）
 cd frontend && pnpm install --frozen-lockfile && pnpm --filter @vben/web-naive build
 
 # 2) 回到仓库根目录，构建并启动整套服务
 cd .. && docker compose up -d --build
 ```
 
-- UI：`http://localhost:<LANGCHAT_HTTP_PORT>`（默认 `8080`）。
+- UI：`http://localhost:<LANGNEXA_HTTP_PORT>`（默认 `8080`）。
 - `/api/`、`/health/` 路由保持不变，仍反代到 `api:8000`。
 - 前端为 hash 路由、`VITE_BASE=/`、API base `/api`，与后端同源。
 
@@ -27,7 +27,7 @@ cd .. && docker compose up -d --build
 
 - `compose.yaml`（`nginx` 服务）：
   - `./deploy/nginx.conf:/etc/nginx/nginx.conf:ro`
-  - `./frontend/apps/langchat/dist:/usr/share/nginx/html:ro`
+  - `./frontend/apps/langnexa/dist:/usr/share/nginx/html:ro`
 - `deploy/nginx.conf`：`root /usr/share/nginx/html; index index.html;`，
   `location / { try_files $uri /index.html =404; }`（文件存在则直出，否则回退
   `index.html`，两者都不存在时返回普通 404）。
@@ -38,5 +38,5 @@ cd .. && docker compose up -d --build
 
 ```bash
 docker compose config -q        # 配置合法则无输出
-curl -sS -o /dev/null -w '%{http_code}\n' http://localhost:<LANGCHAT_HTTP_PORT>/   # 200
+curl -sS -o /dev/null -w '%{http_code}\n' http://localhost:<LANGNEXA_HTTP_PORT>/   # 200
 ```
