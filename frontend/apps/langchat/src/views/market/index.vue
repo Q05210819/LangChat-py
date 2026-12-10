@@ -6,24 +6,13 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { Page } from '@vben/common-ui';
-import {
-  ArrowRight,
-  Bot,
-  Plus,
-  Search,
-  SvgGithubIcon,
-} from '@vben/icons';
+import { ArrowRight, Bot, Plus, Search } from '@vben/icons';
 import { $t } from '@vben/locales';
-import { preferences, usePreferences } from '@vben/preferences';
 
 import { NInput, NSpin } from 'naive-ui';
 
 import { message } from '#/adapter/naive';
 import { listMarketAgents } from '#/api/aigc/market';
-import {
-  LANGCHAT_PRODUCT_LINKS,
-  LANGCHAT_PRODUCT_TEAM,
-} from '#/constants/product';
 import { useAigcLookups } from '#/views/shared/aigc/lookups';
 
 import MarketCard from './card.vue';
@@ -35,13 +24,6 @@ const { loadLookups, lookups } = useAigcLookups({
 });
 
 const router = useRouter();
-const { isDark } = usePreferences();
-const appName = computed(() => preferences.app.name);
-const logoSrc = computed(() =>
-  isDark.value && preferences.logo.sourceDark
-    ? preferences.logo.sourceDark
-    : preferences.logo.source,
-);
 const loading = ref(false);
 const keyword = ref('');
 const items = ref<AigcAgent[]>([]);
@@ -115,83 +97,6 @@ onMounted(() => {
 <template>
   <Page>
     <div class="market-page flex flex-col gap-4">
-      <section
-        class="market-hero relative overflow-hidden rounded-lg border border-border bg-card"
-      >
-        <div class="market-grid pointer-events-none absolute inset-0"></div>
-        <div
-          class="market-glow pointer-events-none absolute -right-20 -top-28 size-80 rounded-full"
-        ></div>
-
-        <div
-          class="relative flex flex-col gap-5 px-5 py-5 sm:px-6 lg:flex-row lg:items-center lg:justify-between"
-        >
-          <div class="flex min-w-0 items-start gap-3.5">
-            <div
-              class="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-primary/20 bg-primary/10"
-            >
-              <img
-                v-if="logoSrc"
-                :alt="appName"
-                :src="logoSrc"
-                class="size-8 object-contain"
-              />
-              <Bot v-else class="size-5 text-primary" />
-            </div>
-            <div class="min-w-0">
-              <div class="flex flex-wrap items-center gap-2">
-                <h1
-                  class="text-xl font-semibold tracking-tight text-foreground sm:text-2xl"
-                >
-                  {{ $t('market.title') }}
-                </h1>
-                <span
-                  class="rounded-md border border-primary/20 bg-primary/5 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-primary"
-                >
-                  {{ $t('market.openSourceLabel') }}
-                </span>
-              </div>
-              <p class="mt-1.5 max-w-3xl text-sm leading-6 text-muted-foreground">
-                {{ $t('market.description') }}
-              </p>
-              <div
-                class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground"
-              >
-                <span class="inline-flex items-center gap-1.5">
-                  <span class="size-1.5 rounded-full bg-emerald-500"></span>
-                  {{ $t('market.maintainer', { team: LANGCHAT_PRODUCT_TEAM }) }}
-                </span>
-                <span>{{
-                  $t('market.publishedCount', {
-                    count: items.length,
-                  })
-                }}</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="flex shrink-0 flex-wrap items-center gap-2">
-            <a
-              class="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-background/70 px-3 text-xs font-medium text-foreground transition-colors hover:border-primary/30 hover:bg-primary/5 hover:text-primary"
-              :href="LANGCHAT_PRODUCT_LINKS.github"
-              rel="noopener"
-              target="_blank"
-            >
-              <SvgGithubIcon class="size-3.5" />
-              {{ $t('market.openSourceRepo') }}
-            </a>
-            <button
-              class="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
-              type="button"
-              @click="openRoute(createTarget.path)"
-            >
-              <Plus class="size-3.5" />
-              {{ $t(createTarget.labelKey) }}
-            </button>
-          </div>
-        </div>
-      </section>
-
       <section class="rounded-xl border border-border bg-card px-4 py-4 sm:px-5">
         <div
           class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between"
@@ -218,16 +123,28 @@ onMounted(() => {
             </span>
           </div>
 
-          <NInput
-            v-model:value="keyword"
-            class="market-search w-full lg:w-[420px]"
-            clearable
-            :placeholder="$t('market.searchPlaceholder')"
+          <div
+            class="flex w-full flex-col gap-2 sm:flex-row sm:items-center lg:w-auto"
           >
-            <template #prefix>
-              <Search class="size-4 text-muted-foreground" />
-            </template>
-          </NInput>
+            <NInput
+              v-model:value="keyword"
+              class="market-search w-full lg:w-[380px]"
+              clearable
+              :placeholder="$t('market.searchPlaceholder')"
+            >
+              <template #prefix>
+                <Search class="size-4 text-muted-foreground" />
+              </template>
+            </NInput>
+            <button
+              class="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
+              type="button"
+              @click="openRoute(createTarget.path)"
+            >
+              <Plus class="size-3.5" />
+              {{ $t(createTarget.labelKey) }}
+            </button>
+          </div>
         </div>
       </section>
 
@@ -298,11 +215,6 @@ onMounted(() => {
               {{ $t(createTarget.labelKey) }}
               <ArrowRight class="size-3.5" />
             </button>
-            <div class="mt-5 text-[11px] text-muted-foreground">
-              {{
-                $t('market.openSourceFooter', { team: LANGCHAT_PRODUCT_TEAM })
-              }}
-            </div>
           </div>
         </section>
       </NSpin>
@@ -311,42 +223,17 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.market-hero {
-  isolation: isolate;
-}
-
-.market-grid,
 .market-empty-grid {
   background-image:
     linear-gradient(hsl(var(--border) / 35%) 1px, transparent 1px),
     linear-gradient(90deg, hsl(var(--border) / 35%) 1px, transparent 1px);
   background-size: 32px 32px;
-  mask-image: linear-gradient(to bottom right, black, transparent 75%);
-  opacity: 0.45;
-}
-
-.market-glow {
-  background:
-    radial-gradient(
-      circle at 35% 35%,
-      hsl(var(--primary) / 22%),
-      transparent 48%
-    ),
-    radial-gradient(
-      circle at 70% 70%,
-      hsl(199 89% 48% / 16%),
-      transparent 54%
-    );
-  filter: blur(4px);
+  mask-image: radial-gradient(circle at 82% 45%, black, transparent 68%);
+  opacity: 0.5;
 }
 
 .market-search {
   height: 2.5rem;
   border-radius: 0.625rem;
-}
-
-.market-empty-grid {
-  mask-image: radial-gradient(circle at 82% 45%, black, transparent 68%);
-  opacity: 0.5;
 }
 </style>

@@ -13,7 +13,6 @@ export const overridesPreferences = defineOverridesPreferences({
     dynamicTitle: true,
     enableCheckUpdates: true,
     defaultHomePath: '/explore',
-    watermark: true,
   },
   logo: {
     enable: true,
@@ -40,10 +39,7 @@ export const overridesPreferences = defineOverridesPreferences({
     timezone: false,
   },
   copyright: {
-    companyName: 'LangChat Team',
-    companySiteLink: 'https://langchat.cn',
-    date: '2026',
-    enable: true,
+    enable: false,
   },
   navigation: {
     flatGroupMode: true,
