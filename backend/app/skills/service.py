@@ -40,7 +40,6 @@ from app.skills.package import (
 from app.skills.schemas import SkillActionDTO, SkillDTO, SkillVersionDTO
 
 VISIBILITIES = frozenset({'PRIVATE', 'ORG'})
-TEXT_CHARS = 200_000
 MAX_ACTIONS = 64
 
 
@@ -136,13 +135,19 @@ class SkillService:
             Skill.organization_id == principal.organization_id,
         ))
 
-    async def load_visible(
+    async def _require(
         self, db: AsyncSession, principal: Principal, skill_id: str,
-    ) -> Skill:
+    ) -> tuple[str, Skill]:
         user_id = _user(principal)
         row = await self._scoped(db, principal, skill_id)
         if row is None:
             raise PlatformError('COMMON_404', '技能不存在', 404)
+        return user_id, row
+
+    async def load_visible(
+        self, db: AsyncSession, principal: Principal, skill_id: str,
+    ) -> Skill:
+        user_id, row = await self._require(db, principal, skill_id)
         if row.owner_id != user_id and row.visibility != 'ORG':
             raise PlatformError('AUTH_403', '无权限访问', 403)
         return row
@@ -150,10 +155,7 @@ class SkillService:
     async def load_owned(
         self, db: AsyncSession, principal: Principal, skill_id: str,
     ) -> Skill:
-        user_id = _user(principal)
-        row = await self._scoped(db, principal, skill_id)
-        if row is None:
-            raise PlatformError('COMMON_404', '技能不存在', 404)
+        user_id, row = await self._require(db, principal, skill_id)
         if row.owner_id != user_id:
             raise PlatformError('AUTH_403', '无权限访问', 403)
         return row
