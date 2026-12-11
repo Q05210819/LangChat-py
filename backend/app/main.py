@@ -147,7 +147,7 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.skill_service = app.state.run_service.skills
         app.state.connector_service = app.state.run_service.connectors
         app.state.datasource_service = DatasourceService(settings)
-        app.state.semantic_service = SemanticModelService(settings)
+        app.state.semantic_service = SemanticModelService()
         app.state.query_review_service = QueryReviewService(settings)
         app.state.business_connector_service = BusinessConnectorService(settings)
         app.state.analysis_service = AnalysisService(

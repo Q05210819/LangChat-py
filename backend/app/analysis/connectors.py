@@ -21,6 +21,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.analysis.datasources import DatasourceService
 from app.analysis.entities import BusinessConnector
 from app.api.errors import PlatformError
 from app.auth.credentials import CredentialService, EncryptedSecret
@@ -136,8 +137,6 @@ class BusinessConnectorService:
         return row
 
     async def _require_datasource(self, db, principal, datasource_id):
-        from app.analysis.datasources import DatasourceService
-
         return await DatasourceService(self.settings).load(db, principal, datasource_id)
 
     async def create(

@@ -33,12 +33,6 @@ from app.auth.entities import Credential, UserDepartment
 from app.auth.principal import Principal
 from app.settings import Settings
 
-# Fields a client may set directly on the row; credentials are handled separately.
-_ROW_FIELDS = (
-    'name', 'db_type', 'host', 'port', 'database_name', 'url', 'username',
-    'schema_name', 'remark', 'enabled',
-)
-
 
 def _normalize_db_type(value: str | None) -> str:
     db_type = (value or '').strip().upper()

@@ -26,7 +26,7 @@ from app.analysis.entities import Datasource
 from app.analysis.executor import QueryResult, SqlExecutor
 from app.analysis.reviews import QueryReviewService, assess_query_risk
 from app.analysis.schemas import AnalysisRequest
-from app.analysis.semantic import SemanticModelService, build_field_map
+from app.analysis.semantic import SemanticModelService
 from app.analysis.structure import ConfiguredTable, parse_structure, schema_prompt
 from app.api.errors import PlatformError
 from app.auth.principal import Principal
@@ -152,7 +152,7 @@ class AnalysisService:
         self.executor = executor or self.datasources.executor
         self.database = database
         self.reviews = reviews or QueryReviewService(settings)
-        self.semantics = semantics or SemanticModelService(settings)
+        self.semantics = semantics or SemanticModelService()
         self.client_factory = lambda: httpx.AsyncClient()  # noqa: E731
 
     async def prepare(
@@ -179,26 +179,9 @@ class AnalysisService:
         if not selected or len(selected) != len(requested):
             raise PlatformError('COMMON_400', '选择中包含未导入或未启用的表', 400)
 
-        semantic_revision_id: str | None = None
-        sensitive_columns: frozenset[str] = frozenset()
-        if body.semantic_model_id:
-            model = await self.semantics.load(
-                db, principal, body.semantic_model_id.strip(),
-            )
-            if model.datasource_id != datasource.id or model.status != 'ACTIVE':
-                raise PlatformError(
-                    'ANALYSIS_SEMANTIC_INVALID', '语义模型不属于该数据源或已停用', 400,
-                )
-            definition, revision = await self.semantics.current_definition(db, model)
-            if revision is None:
-                raise PlatformError('ANALYSIS_SEMANTIC_INVALID', '语义模型没有可用版本', 400)
-            field_map = build_field_map(
-                definition, parse_structure(datasource.structure_json),
-            )
-            sensitive_columns = frozenset(
-                ref.column for ref in field_map.values() if ref.sensitive
-            )
-            semantic_revision_id = revision.id
+        semantic_revision_id, sensitive_columns = await self.semantics.context(
+            db, principal, datasource, body.semantic_model_id,
+        )
 
         model_row = await self._resolve_model(db, principal, body.model_id)
         spec = await self.datasources.connection_spec(db, datasource)

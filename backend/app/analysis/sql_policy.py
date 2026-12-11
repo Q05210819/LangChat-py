@@ -75,7 +75,7 @@ def _reject(message: str) -> PlatformError:
     return PlatformError('ANALYSIS_SQL_REJECTED', message, 400)
 
 
-def _dialect(db_type: str) -> str:
+def dialect_for(db_type: str) -> str:
     value = (db_type or '').strip().upper()
     return DIALECTS.get(value, value.lower() or 'postgres')
 
@@ -106,7 +106,7 @@ def validate_readonly_sql(
         raise _reject('SQL 不能为空')
 
     try:
-        statements = [item for item in sqlglot.parse(text, read=_dialect(db_type)) if item]
+        statements = [item for item in sqlglot.parse(text, read=dialect_for(db_type)) if item]
     except ParseError as exc:
         raise _reject('SQL 无法解析') from exc
     if len(statements) != 1:

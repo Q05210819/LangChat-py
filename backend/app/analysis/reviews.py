@@ -23,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlglot import exp
 
+from app.analysis.datasources import DatasourceService
 from app.analysis.entities import (
     Datasource,
     DatasourceScopeRule,
@@ -37,7 +38,7 @@ from app.analysis.semantic import (
     compile_predicate,
     validate_semantic_columns,
 )
-from app.analysis.sql_policy import DIALECTS, validate_readonly_sql
+from app.analysis.sql_policy import dialect_for, validate_readonly_sql
 from app.analysis.structure import parse_structure
 from app.api.errors import PlatformError
 from app.auth.credentials import CredentialService, EncryptedSecret
@@ -61,13 +62,9 @@ def sql_hash(sql: str) -> str:
     return hashlib.sha256(normalize_sql(sql).encode('utf-8')).hexdigest()
 
 
-def _dialect(db_type: str) -> str:
-    return DIALECTS.get((db_type or '').upper(), (db_type or 'postgres').lower())
-
-
 def _parse(sql: str, db_type: str) -> list[exp.Expression]:
     try:
-        return [item for item in sqlglot.parse(sql, read=_dialect(db_type)) if item]
+        return [item for item in sqlglot.parse(sql, read=dialect_for(db_type)) if item]
     except sqlglot.errors.ParseError:
         return []
 
@@ -472,7 +469,7 @@ class QueryReviewService:
             final_sql, scope_params = self._apply_scope_rules(row, field_map, rules, datasource)
             params = {**params, **scope_params}
 
-        spec = await _connection_spec(self.settings, db, datasource)
+        spec = await DatasourceService(self.settings).connection_spec(db, datasource)
         try:
             result = await self.executor.execute(
                 spec, final_sql, allowed_tables=allowed_tables, params=params or None,
@@ -544,9 +541,3 @@ class QueryReviewService:
         inner = review.sql_template_with_bind_names.strip().rstrip(';')
         combined = ' AND '.join(fragments)
         return f'SELECT * FROM ({inner}) AS lc_scope WHERE {combined}', params
-
-
-async def _connection_spec(settings, db: AsyncSession, datasource: Datasource):
-    from app.analysis.datasources import DatasourceService
-
-    return await DatasourceService(settings).connection_spec(db, datasource)

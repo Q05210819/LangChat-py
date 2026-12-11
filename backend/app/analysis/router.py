@@ -26,9 +26,7 @@ from app.analysis.schemas import (
     SemanticValidateInput,
     StructureInput,
 )
-from app.analysis.semantic import build_field_map
 from app.analysis.service import AnalysisService
-from app.analysis.structure import parse_structure
 from app.api.errors import PlatformError, ok
 from app.api.sse import platform_sse
 from app.auth import service as auth_service
@@ -140,25 +138,6 @@ async def save_structure(
 # --------------------------------------------------------------------------- #
 # WS9 semantic models
 # --------------------------------------------------------------------------- #
-async def _semantic_context(
-    db, principal, datasource, semantic_model_id: str | None, semantics,
-) -> tuple[str | None, frozenset[str]]:
-    """Resolve an authorised semantic revision and the columns it marks sensitive."""
-    if not semantic_model_id or not semantic_model_id.strip():
-        return None, frozenset()
-    model = await semantics.load(db, principal, semantic_model_id.strip())
-    if model.datasource_id != datasource.id or model.status != 'ACTIVE':
-        raise PlatformError(
-            'ANALYSIS_SEMANTIC_INVALID', '语义模型不属于该数据源或已停用', 400,
-        )
-    definition, revision = await semantics.current_definition(db, model)
-    if revision is None:
-        raise PlatformError('ANALYSIS_SEMANTIC_INVALID', '语义模型没有可用版本', 400)
-    field_map = build_field_map(definition, parse_structure(datasource.structure_json))
-    sensitive = frozenset(ref.column for ref in field_map.values() if ref.sensitive)
-    return revision.id, sensitive
-
-
 async def _semantic_dto(db, semantics, model) -> dict:
     definition, revision = await semantics.current_definition(db, model)
     return {
@@ -243,8 +222,8 @@ async def prepare_query(
 ):
     datasource = await service(request).load(db, current.principal, datasource_id)
     semantics = semantic_service(request)
-    revision_id, sensitive = await _semantic_context(
-        db, current.principal, datasource, body.semantic_model_id, semantics,
+    revision_id, sensitive = await semantics.context(
+        db, current.principal, datasource, body.semantic_model_id,
     )
     sql = (body.sql or '').strip()
     if not sql:
