@@ -37,6 +37,7 @@ async def image_generate(
 @router.post('/image/recognition')
 async def image_recognition(
     body: ImageRecognitionInput, request: Request, db: DB, current: Current,
+    _feature: None = Depends(require_feature('media')),
 ):
     svc = service(request)
     dto = await svc.recognize_image(db, current.principal, body)
@@ -47,6 +48,7 @@ async def image_recognition(
 @router.post('/video/generate')
 async def video_generate(
     body: VideoGenerateInput, request: Request, db: DB, current: Current,
+    _feature: None = Depends(require_feature('media')),
 ):
     svc = service(request)
     task = await svc.submit_video(db, current.principal, body)
@@ -59,7 +61,10 @@ async def video_generate(
 
 
 @router.get('/media/tasks/{task_id}')
-async def media_task(task_id: str, request: Request, db: DB, current: Current):
+async def media_task(
+    task_id: str, request: Request, db: DB, current: Current,
+    _feature: None = Depends(require_feature('media')),
+):
     svc = service(request)
     row = await svc.get_task(db, current.principal, task_id)
     return ok(await svc.task_dto(row))

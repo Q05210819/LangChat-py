@@ -28,6 +28,7 @@ from app.auth.entities import User
 from app.auth.seed import seed
 from app.auth.service import hash_password
 from app.db import Base
+from app.features.resolver import set_feature_override
 from app.governance.entities import ContentPolicy
 from app.jobs.entities import Job
 from app.main import create_app
@@ -157,6 +158,26 @@ async def test_media_disabled_fails_closed_for_every_route(tmp_path):
             tasks = await db.scalar(select(func.count()).select_from(MediaTask))
         assert jobs == 0 and tasks == 0
         assert MEDIA_JOB_KIND not in app.state.job_dispatcher.registry.kinds
+
+
+async def test_media_feature_gate_covers_every_media_route(tmp_path):
+    async with _app(
+        tmp_path, adapter=FakeMediaAdapter(), **_enabled(),
+    ) as (client, app, database):
+        async with database.sessions.begin() as db:
+            await set_feature_override(db, 'org_default', 'media', enabled=False)
+        alice = await _login(client, 'alice')
+        for path, body in (
+            ('/api/v1/image/generate', {'prompt': 'cat'}),
+            ('/api/v1/image/recognition', {'image': base64.b64encode(PNG_BYTES).decode()}),
+            ('/api/v1/video/generate', {'prompt': 'waves'}),
+        ):
+            response = await client.post(path, headers=alice, json=body)
+            assert response.status_code == 403, response.text
+            assert response.json()['code'] == 'FEATURE_DISABLED'
+        polled = await client.get('/api/v1/media/tasks/missing', headers=alice)
+        assert polled.status_code == 403, polled.text
+        assert polled.json()['code'] == 'FEATURE_DISABLED'
 
 
 # --------------------------------------------------------------------------- image
