@@ -76,7 +76,6 @@ const route = useRoute();
 const router = useRouter();
 const { loadLookups, lookups } = useAigcLookups({
   models: true,
-  vectorStores: true,
 });
 
 const initialized = ref(false);

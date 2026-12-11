@@ -16,7 +16,6 @@ interface Props {
   modelValue?: Partial<AigcKnowledge> | null;
   saving?: boolean;
   show: boolean;
-  vectorStoreOptions: LabelOption[];
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -54,16 +53,6 @@ const formSchema = computed<VbenFormSchema[]>(() => [
     fieldName: 'coverUrl',
     label: $t('knowledge.form.icon'),
     modelPropName: 'modelValue',
-  },
-  {
-    component: 'Select',
-    componentProps: {
-      clearable: true,
-      options: props.vectorStoreOptions,
-    },
-    fieldName: 'vectorStoreId',
-    label: $t('knowledge.form.vectorStore'),
-    rules: 'selectRequired',
   },
   {
     component: 'Select',
