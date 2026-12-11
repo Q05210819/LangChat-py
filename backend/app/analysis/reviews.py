@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -52,6 +53,24 @@ STATUS_REJECTED = 'REJECTED'
 RISK_LOW = 'LOW'
 RISK_HIGH = 'HIGH'
 REVIEW_PERMISSION = 'aigc:data-analysis:review'
+
+_BIND_PLACEHOLDER = re.compile(r':([A-Za-z_]\w*)')
+
+
+def _rename_bind_params(fragment: str, renamed: dict[str, str]) -> str:
+    """Rename ``:name`` placeholders in a single pass.
+
+    Replacing one placeholder at a time corrupts overlapping names: renaming ``p1``
+    would also turn the already-rewritten ``p10`` into ``p00``. Matching the whole
+    identifier and resolving it through ``renamed`` avoids both prefix collisions
+    (``p1``/``p10``) and cascading rewrites (``p0 -> p1 -> p2``).
+    """
+    if not renamed:
+        return fragment
+    return _BIND_PLACEHOLDER.sub(
+        lambda match: f':{renamed.get(match.group(1), match.group(1))}',
+        fragment,
+    )
 
 
 def normalize_sql(sql: str) -> str:
@@ -533,8 +552,7 @@ class QueryReviewService:
                 counter += 1
                 renamed[name] = new_name
                 params[new_name] = value
-            for old, new in renamed.items():
-                fragment = fragment.replace(f':{old}', f':{new}')
+            fragment = _rename_bind_params(fragment, renamed)
             fragments.append(fragment)
         if not fragments:
             return review.sql_template_with_bind_names, params
