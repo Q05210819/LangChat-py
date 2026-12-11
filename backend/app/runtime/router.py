@@ -103,6 +103,10 @@ async def conversation_messages(
 
 @router.post('/api/v1/chat/completions')
 async def completions(body: ChatCompletionInput, request: Request, current: Current):
+    if body.model is not None:
+        # The agent revision is the only source of the model; accepting a per-request
+        # override would bypass the tenant's model allowlist and cost snapshot.
+        raise PlatformError('MODEL_OVERRIDE_UNSUPPORTED', '暂不支持覆盖模型', 400)
     service = request.app.state.run_service
     run_input = RunInput(
         agent_id=body.agent_id,
@@ -112,6 +116,7 @@ async def completions(body: ChatCompletionInput, request: Request, current: Curr
             ModelMessage(role=message.role, content=message.content)
             for message in body.messages
         ],
+        attachments=tuple(body.attachments or ()),
         temperature=body.temperature,
         top_p=body.top_p,
         max_output_tokens=body.max_output_tokens,

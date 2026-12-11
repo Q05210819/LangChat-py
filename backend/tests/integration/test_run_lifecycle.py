@@ -396,6 +396,38 @@ async def test_admission_limits_global_and_per_principal_and_releases(stack: Sta
         pass
 
 
+async def test_admission_evicts_idle_principals_and_keeps_limits(stack: Stack):
+    admission = Admission(global_limit=2, principal_limit=1)
+
+    async def enter(key: str):
+        async with admission.slot(key):
+            return True
+
+    # Many one-shot principals must not accumulate one semaphore each.
+    for index in range(100):
+        assert await enter(f'principal-{index}')
+    assert admission._principals == {}
+    assert admission._active == {}
+
+    async with admission.slot('p1'):
+        same_principal = asyncio.create_task(enter('p1'))
+        other_principal = asyncio.create_task(enter('p2'))
+        await asyncio.sleep(0.05)
+        assert not same_principal.done(), 'per-principal limit must still block'
+        assert other_principal.done()
+        # The waiter on p1 keeps its entry (and counter) alive while it is blocked.
+        assert admission._active['p1'] == 2
+        async with admission.slot('p2'):
+            third = asyncio.create_task(enter('p3'))
+            await asyncio.sleep(0.05)
+            assert not third.done(), 'global limit must still block'
+        assert await third
+    assert await same_principal
+
+    assert admission._principals == {}
+    assert admission._active == {}
+
+
 async def test_model_failure_cancel_and_disconnect_release_admission(stack: Stack):
     service = stack.app.state.run_service
     alice = await principal(stack, stack.alice_token)
@@ -513,3 +545,48 @@ async def test_non_stream_completion_returns_platform_result(stack: Stack):
         headers=stack.alice,
     )).json()['data']
     assert [item['role'] for item in messages] == ['user', 'assistant']
+
+
+async def test_completion_attachments_round_trip_on_the_user_turn(stack: Stack):
+    use_upstream(stack, Upstream())
+    attachments = [
+        {'type': 'image', 'name': '图.png', 'url': 'https://files.test/图.png'},
+        {'type': 'file', 'id': 'file-1', 'size': 1024},
+    ]
+    response = await stack.client.post('/api/v1/chat/completions', headers=stack.alice, json={
+        'agentId': stack.agent_id, 'stream': False,
+        'messages': [{'role': 'user', 'content': '看附件'}],
+        'attachments': attachments,
+    })
+    assert response.status_code == 200, response.text
+    conversation_id = response.json()['data']['conversationId']
+
+    messages = (await stack.client.get(
+        f'/api/v1/chat/conversations/{conversation_id}/messages', headers=stack.alice,
+    )).json()['data']
+    assert [item['role'] for item in messages] == ['user', 'assistant']
+    assert isinstance(messages[0]['attachments'], str)
+    assert json.loads(messages[0]['attachments']) == attachments
+    assert messages[1]['attachments'] is None
+
+    # A completion without attachments persists NULL rather than an empty payload.
+    plain = await stack.client.post('/api/v1/chat/completions', headers=stack.alice, json={
+        'agentId': stack.agent_id, 'stream': False,
+        'messages': [{'role': 'user', 'content': '没有附件'}],
+    })
+    assert plain.status_code == 200, plain.text
+    plain_messages = (await stack.client.get(
+        f"/api/v1/chat/conversations/{plain.json()['data']['conversationId']}/messages",
+        headers=stack.alice,
+    )).json()['data']
+    assert plain_messages[0]['attachments'] is None
+
+
+async def test_completion_rejects_model_override(stack: Stack):
+    response = await stack.client.post('/api/v1/chat/completions', headers=stack.alice, json={
+        'agentId': stack.agent_id, 'stream': False, 'model': 'other-model',
+        'messages': [{'role': 'user', 'content': '你好'}],
+    })
+
+    assert response.status_code == 400
+    assert response.json()['code'] == 'MODEL_OVERRIDE_UNSUPPORTED'
