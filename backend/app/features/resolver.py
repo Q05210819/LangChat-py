@@ -84,10 +84,6 @@ class FeatureResolver:
             result[key] = False
         return result
 
-    def is_enabled(self, feature_key: str) -> bool:
-        return self.effective().get(feature_key, False)
-
-
 _UNSET = object()
 
 
@@ -142,7 +138,6 @@ async def set_feature_override(
     feature_key: str,
     *,
     enabled: bool,
-    limit_value: int | None = None,
 ) -> OrganizationFeatureFlag:
     """Upsert one organization override and invalidate its cached map."""
     flag = await db.scalar(select(OrganizationFeatureFlag).where(
@@ -152,12 +147,10 @@ async def set_feature_override(
     if flag is None:
         flag = OrganizationFeatureFlag(
             organization_id=organization_id, feature_key=feature_key, enabled=enabled,
-            limit_value=limit_value,
         )
         db.add(flag)
     else:
         flag.enabled = enabled
-        flag.limit_value = limit_value
     await db.flush()
     invalidate_feature_cache(organization_id)
     return flag
