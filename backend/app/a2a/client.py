@@ -24,7 +24,6 @@ from app.settings import Settings
 from app.tools.outbound import OutboundClient
 
 A2A_VERSION = '1.0'
-TERMINAL_STATES = frozenset({'completed', 'failed', 'canceled', 'cancelled', 'rejected'})
 NON_TERMINAL_STATES = frozenset({'submitted', 'working'})
 
 _TRANSLATE = {

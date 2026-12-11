@@ -112,8 +112,6 @@ async def completions(body: ChatCompletionInput, request: Request, current: Curr
             ModelMessage(role=message.role, content=message.content)
             for message in body.messages
         ],
-        attachments=tuple(body.attachments),
-        model=body.model,
         temperature=body.temperature,
         top_p=body.top_p,
         max_output_tokens=body.max_output_tokens,

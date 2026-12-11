@@ -21,7 +21,6 @@ from app.auth.principal import Principal
 from app.knowledge.entities import KnowledgeBase
 from app.mcp.entities import McpServer
 from app.models.entities import Model
-from app.models.service import ModelService
 from app.prompts.entities import PromptTemplate, PromptTemplateRevision
 from app.settings import Settings
 from app.skills.entities import Skill
@@ -117,7 +116,6 @@ async def _scoped(db: AsyncSession, principal: Principal, agent_id: str) -> Agen
 class AgentService:
     def __init__(self, settings: Settings):
         self.settings = settings
-        self.models = ModelService(settings)
 
     def dto(self, row: Agent) -> AgentDTO:
         return AgentDTO(
