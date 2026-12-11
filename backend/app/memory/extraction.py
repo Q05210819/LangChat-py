@@ -16,19 +16,16 @@ import json
 from dataclasses import dataclass
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.entities import now_ms
 from app.jobs import leases
 from app.jobs.entities import Job
 from app.jobs.registry import JobContext, JobResult
-from app.memory.access import primary_department
+from app.memory.access import primary_department, setting_row
 from app.memory.entities import (
     MEMORY_ORG,
     MEMORY_PENDING,
     MEMORY_PRIVATE,
     Memory,
-    MemorySetting,
 )
 from app.runtime.entities import Conversation, Message
 from app.settings import Settings
@@ -107,34 +104,6 @@ def extract_candidates(
 
 
 
-async def enqueue_extraction(
-    db: AsyncSession, *, organization_id: str, conversation_id: str, owner_id: str,
-    message_ids: list[str] | None = None, actor: str | None = None,
-) -> str:
-    """Queue one extraction job. The caller commits before scheduling."""
-    payload: dict = {
-        'conversationId': conversation_id,
-        'ownerId': owner_id,
-    }
-    if message_ids:
-        payload['messageIds'] = list(message_ids)
-    job = Job(
-        organization_id=organization_id,
-        kind=EXTRACT_JOB_KIND,
-        status='queued',
-        payload=json.dumps(payload, ensure_ascii=False),
-        attempt=0,
-        max_attempts=3,
-        available_at=now_ms(),
-        progress=0,
-        creator=actor or owner_id,
-        updater=actor or owner_id,
-    )
-    db.add(job)
-    await db.flush()
-    return job.id
-
-
 class MemoryExtractionService:
     def __init__(self, settings: Settings, database):
         self.settings = settings
@@ -159,10 +128,7 @@ class MemoryExtractionService:
                 await leases.fail_job(db, lease, '会话不存在', permanent=True)
                 return ExtractionOutcome('failed', error='会话不存在')
 
-            setting = await db.scalar(select(MemorySetting).where(
-                MemorySetting.user_id == owner_id,
-                MemorySetting.organization_id == context.organization_id,
-            ))
+            setting = await setting_row(db, context.organization_id, owner_id)
             if setting is None or not setting.enabled or not setting.extraction_enabled:
                 # No opt-in means no candidates — not an error, just nothing to do.
                 await leases.complete_job(db, lease)

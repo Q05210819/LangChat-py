@@ -10,8 +10,6 @@ the next query.
 from __future__ import annotations
 
 import json
-import math
-from dataclasses import dataclass
 
 import httpx
 from sqlalchemy import select
@@ -19,13 +17,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import PlatformError
 from app.auth.entities import now_ms
-from app.auth.principal import Principal
 from app.billing import metering
 from app.billing.entities import SOURCE_MEMORY_EMBED
 from app.jobs import leases
 from app.jobs.entities import Job
 from app.jobs.registry import JobContext, JobResult
-from app.memory.access import memory_predicate
 from app.memory.entities import (
     MEMORY_ACTIVE,
     Memory,
@@ -36,26 +32,6 @@ from app.models.service import ModelService
 from app.settings import Settings
 
 EMBED_JOB_KIND = 'memory.embed'
-
-
-@dataclass(frozen=True)
-class MemoryHit:
-    memory_id: str
-    content: str
-    kind: str
-    scope: str
-    score: float
-
-
-def _cosine(a: list[float], b: list[float]) -> float:
-    if len(a) != len(b) or not a:
-        return 0.0
-    dot = sum(x * y for x, y in zip(a, b))
-    norm_a = math.sqrt(sum(x * x for x in a))
-    norm_b = math.sqrt(sum(y * y for y in b))
-    if norm_a == 0.0 or norm_b == 0.0:
-        return 0.0
-    return dot / (norm_a * norm_b)
 
 
 async def enqueue_embed(
@@ -89,7 +65,7 @@ class MemoryEmbeddingService:
         self.client_factory = client_factory or httpx.AsyncClient
 
     async def embed_memory(
-        self, db: AsyncSession, memory: Memory, *, adapter=None,
+        self, db: AsyncSession, memory: Memory,
     ) -> MemoryEmbedding:
         """Embed one memory through the configured memory model and upsert its vector."""
         model_id = self.settings.memory_embedding_model_id
@@ -106,17 +82,8 @@ class MemoryEmbeddingService:
             raise PlatformError(
                 'MEMORY_EMBED_UNAVAILABLE', '记忆向量模型不存在', 503,
             )
-        if adapter is None:
-            async with self.client_factory() as client:
-                adapter = await self.adapter_factory(db, model, client)
-                with metering.metering_context(
-                    organization_id=memory.organization_id,
-                    source=SOURCE_MEMORY_EMBED,
-                    scene='MEMORY_EMBED',
-                    db=db,
-                ):
-                    batch = await adapter.embed([memory.content])
-        else:
+        async with self.client_factory() as client:
+            adapter = await self.adapter_factory(db, model, client)
             with metering.metering_context(
                 organization_id=memory.organization_id,
                 source=SOURCE_MEMORY_EMBED,
@@ -151,51 +118,6 @@ class MemoryEmbeddingService:
             row.index_status = 'ready'
         await db.flush()
         return row
-
-    async def search(
-        self, db: AsyncSession, principal: Principal, query_vector: list[float], *,
-        model_fingerprint: str | None = None, top_k: int = 5,
-    ) -> list[MemoryHit]:
-        """Cosine search over visible, confirmed and unexpired memory only."""
-        if not query_vector:
-            return []
-        clauses = [
-            memory_predicate(
-                principal, 'read',
-                org_sharing_enabled=self.settings.memory_org_sharing_enabled,
-            ),
-            Memory.status == MEMORY_ACTIVE,
-            MemoryEmbedding.index_status == 'ready',
-        ]
-        now = now_ms()
-        query = (
-            select(Memory, MemoryEmbedding)
-            .join(MemoryEmbedding, MemoryEmbedding.memory_id == Memory.id)
-            .where(*clauses)
-        )
-        if model_fingerprint:
-            query = query.where(MemoryEmbedding.model_fingerprint == model_fingerprint)
-        hits: list[MemoryHit] = []
-        for memory, embedding in await db.execute(query):
-            if memory.expires_at is not None and memory.expires_at <= now:
-                continue
-            try:
-                vector = json.loads(embedding.embedding or '[]')
-                vector = [float(value) for value in vector]
-            except (TypeError, ValueError):
-                continue
-            score = _cosine(query_vector, vector)
-            if score <= 0.0:
-                continue
-            hits.append(MemoryHit(
-                memory_id=memory.id,
-                content=memory.content,
-                kind=memory.kind,
-                scope=memory.scope,
-                score=score,
-            ))
-        hits.sort(key=lambda hit: (-hit.score, hit.memory_id))
-        return hits[:max(1, top_k)]
 
     async def run_claimed(
         self, context: JobContext, lease: leases.JobLease,

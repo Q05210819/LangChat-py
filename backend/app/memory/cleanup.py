@@ -13,7 +13,7 @@ therefore records that a memory existed and was removed without retaining the er
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from sqlalchemy import delete, select
 
@@ -21,6 +21,7 @@ from app.auth.entities import now_ms
 from app.jobs import leases
 from app.jobs.entities import Job
 from app.jobs.registry import JobContext, JobResult
+from app.memory.access import setting_row
 from app.memory.entities import (
     MEMORY_ACTIVE,
     MEMORY_PURGED,
@@ -28,7 +29,6 @@ from app.memory.entities import (
     ConversationSummary,
     Memory,
     MemoryEmbedding,
-    MemorySetting,
 )
 from app.runtime.entities import Conversation
 from app.settings import Settings
@@ -44,7 +44,6 @@ class CleanupOutcome:
     vectors: int = 0
     summaries: int = 0
     error: str | None = None
-    skipped_ids: list[str] = field(default_factory=list)
 
 
 def _operation_metadata(raw: str | None, *, purged_at: int) -> str:
@@ -147,10 +146,7 @@ class MemoryCleanupService:
         Summaries are derived data; the original messages are never touched. Deleting the
         stale summary only drops a redundant context fragment.
         """
-        setting = await db.scalar(select(MemorySetting).where(
-            MemorySetting.user_id == owner_id,
-            MemorySetting.organization_id == organization_id,
-        ))
+        setting = await setting_row(db, organization_id, owner_id)
         days = (
             setting.retention_days
             if setting is not None and setting.retention_days

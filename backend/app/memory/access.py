@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.errors import PlatformError
 from app.auth.entities import UserDepartment
 from app.auth.principal import Principal
-from app.memory.entities import MEMORY_ORG, Memory
+from app.memory.entities import MEMORY_ORG, Memory, MemorySetting
 
 READ_ACTIONS = frozenset({'read', 'use'})
 WRITE_ACTIONS = frozenset({'update', 'delete', 'confirm'})
@@ -76,6 +76,16 @@ def require_memory(
     ):
         raise PlatformError('MEMORY_NOT_FOUND', '记忆不存在', 404)
     return memory
+
+
+async def setting_row(
+    db: AsyncSession, organization_id: str, user_id: str,
+) -> MemorySetting | None:
+    """The user's opt-in row; absence means every memory feature is off."""
+    return await db.scalar(select(MemorySetting).where(
+        MemorySetting.user_id == user_id,
+        MemorySetting.organization_id == organization_id,
+    ))
 
 
 async def primary_department(db: AsyncSession, user_id: str | None) -> str | None:
