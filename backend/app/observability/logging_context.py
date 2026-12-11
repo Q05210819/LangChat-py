@@ -38,16 +38,6 @@ class ContextLogFilter(logging.Filter):
         return True
 
 
-def set_job_context(job_id: str) -> None:
-    """Set the current job id contextvar."""
-    job_id_context.set(job_id or '')
-
-
-def reset_job_context(token: Any) -> None:
-    """Reset the job id contextvar to a previous token."""
-    job_id_context.reset(token)
-
-
 class _ContextFormatter(logging.Formatter):
     """Append ``[org=… account=… request=… job=…]`` to the wrapped format."""
 
@@ -170,6 +160,4 @@ __all__ = [
     'ContextLogFilter',
     'install_logging_context',
     'job_id_context',
-    'reset_job_context',
-    'set_job_context',
 ]

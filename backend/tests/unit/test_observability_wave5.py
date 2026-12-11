@@ -24,7 +24,6 @@ from app.observability.logging_context import (
     job_id_context,
 )
 from app.observability.metrics import (
-    DEFAULT_BUCKETS,
     inc_counter,
     observe_histogram,
     reset_metrics,
@@ -83,7 +82,7 @@ def test_error_code_label_is_truncated():
 
 
 def test_histogram_buckets_and_sum():
-    observe_histogram('lat', 0.3, buckets=DEFAULT_BUCKETS)
+    observe_histogram('lat', 0.3)
     bucket = next(iter(snapshot()['histograms']['lat'].values()))
     assert bucket['count'] == 1
     assert abs(bucket['sum'] - 0.3) < 1e-9
