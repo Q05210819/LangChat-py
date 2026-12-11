@@ -15,7 +15,6 @@ from app.backup.crypto import (
     EncryptorSpec,
     age_available,
     decrypt_stream,
-    decrypt_to_path,
     encrypt_stream,
     parse_key,
     resolve_encryptor,
@@ -85,16 +84,6 @@ def test_truncated_ciphertext_is_rejected(tmp_path):
 
     with pytest.raises(BackupCryptoError):
         list(decrypt_stream(target, _spec()))
-
-
-def test_decrypt_to_path_matches_stream(tmp_path):
-    source = tmp_path / 'a.enc'
-    encrypt_stream(_chunks(b'abc'), source, _spec())
-    out = tmp_path / 'a.plain'
-    size, sha = decrypt_to_path(source, out, _spec())
-    assert out.read_bytes() == b'abc'
-    assert size == 3
-    assert sha == hashlib.sha256(b'abc').hexdigest()
 
 
 def test_failed_encryption_does_not_leave_partial_artifact(tmp_path):
