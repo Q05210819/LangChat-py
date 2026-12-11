@@ -26,7 +26,6 @@ import KnowledgeEdit from './edit.vue';
 const router = useRouter();
 const { loadLookups, lookups } = useAigcLookups({
   models: true,
-  vectorStores: true,
 });
 
 const loading = ref(false);

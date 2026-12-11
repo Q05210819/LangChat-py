@@ -25,7 +25,10 @@
     "approval": "Approval"
   },
   "canvas": {
-    "pickTarget": "Output port selected. Click an input port on a target node to connect."
+    "pickTarget": "Output port selected. Click an input port on a target node to connect.",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "zoomReset": "Reset zoom"
   },
   "fields": {
     "nodeId": "Node ID",

@@ -8,7 +8,7 @@ import type {
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 
 import { Page } from '@vben/common-ui';
-import { Check, Plus, RefreshCcw, Save, Trash2 } from '@vben/icons';
+import { Check, Minus, Plus, RefreshCcw, Save, Trash2 } from '@vben/icons';
 import { $t } from '@vben/locales';
 
 import {
@@ -69,6 +69,10 @@ const NODE_WIDTH = 190;
 const NODE_HEIGHT = 88;
 const CANVAS_MIN_WIDTH = 1400;
 const CANVAS_MIN_HEIGHT = 860;
+const ZOOM_MIN = 0.4;
+const ZOOM_MAX = 1.6;
+const ZOOM_STEP = 0.1;
+const NODE_DRAG_MIME = 'application/x-langnexa-node';
 
 const NODE_TYPES: { labelKey: string; value: NodeType }[] = [
   { labelKey: 'workflows.nodeType.model', value: 'model' },
@@ -148,6 +152,7 @@ const dragState = reactive<{
 }>({ nodeId: null, grabX: 0, grabY: 0 });
 
 const pendingPort = ref<null | { nodeId: string; port: string }>(null);
+const zoom = ref(1);
 
 const nodes = computed<CanvasNode[]>(
   () => (definition.value?.nodes ?? []) as CanvasNode[],
@@ -184,6 +189,82 @@ const canvasSize = computed(() => {
   }
   return { height: maxY, width: maxX };
 });
+
+const canvasScaledSize = computed(() => ({
+  height: canvasSize.value.height * zoom.value,
+  width: canvasSize.value.width * zoom.value,
+}));
+
+function clampZoom(value: number) {
+  const rounded = Math.round(value * 100) / 100;
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, rounded));
+}
+
+function zoomIn() {
+  zoom.value = clampZoom(zoom.value + ZOOM_STEP);
+}
+
+function zoomOut() {
+  zoom.value = clampZoom(zoom.value - ZOOM_STEP);
+}
+
+function resetZoom() {
+  zoom.value = 1;
+}
+
+function onCanvasWheel(event: WheelEvent) {
+  if (!event.ctrlKey && !event.metaKey) {
+    return;
+  }
+  event.preventDefault();
+  zoom.value = clampZoom(
+    zoom.value + (event.deltaY > 0 ? -ZOOM_STEP : ZOOM_STEP),
+  );
+}
+
+function canvasPoint(event: MouseEvent) {
+  const el = canvasRef.value;
+  if (!el) {
+    return { x: 0, y: 0 };
+  }
+  const rect = el.getBoundingClientRect();
+  return {
+    x: (event.clientX - rect.left + el.scrollLeft) / zoom.value,
+    y: (event.clientY - rect.top + el.scrollTop) / zoom.value,
+  };
+}
+
+function onToolbarDragStart(event: DragEvent, type: NodeType) {
+  if (!event.dataTransfer) {
+    return;
+  }
+  event.dataTransfer.effectAllowed = 'copy';
+  event.dataTransfer.setData(NODE_DRAG_MIME, type);
+  event.dataTransfer.setData('text/plain', type);
+}
+
+function onCanvasDragOver(event: DragEvent) {
+  if (
+    event.dataTransfer &&
+    Array.from(event.dataTransfer.types).includes(NODE_DRAG_MIME)
+  ) {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  }
+}
+
+function onCanvasDrop(event: DragEvent) {
+  const type = event.dataTransfer?.getData(NODE_DRAG_MIME) as NodeType;
+  if (!NODE_TYPES.some((item) => item.value === type)) {
+    return;
+  }
+  event.preventDefault();
+  const point = canvasPoint(event);
+  addNode(type, {
+    x: Math.max(0, point.x - NODE_WIDTH / 2),
+    y: Math.max(0, point.y - NODE_HEIGHT / 2),
+  });
+}
 
 function emptyDefinition(): WorkflowDefinition {
   return {
@@ -313,7 +394,7 @@ function createNodeId(type: NodeType) {
   return id;
 }
 
-function addNode(type: NodeType) {
+function addNode(type: NodeType, at?: Position) {
   const id = createNodeId(type);
   const index = nodes.value.length;
   const node: CanvasNode = {
@@ -323,7 +404,7 @@ function addNode(type: NodeType) {
     config: defaultConfig(type),
   };
   (definition.value.nodes as CanvasNode[]).push(node);
-  positions.value[id] = {
+  positions.value[id] = at ?? {
     x: 320 + (index % 4) * 60,
     y: 120 + (index % 6) * 70,
   };
@@ -414,36 +495,31 @@ function onNodePointerDown(event: PointerEvent, nodeId: string) {
   if (event.button !== 0 || !canvasRef.value) {
     return;
   }
+  if ((event.target as HTMLElement).closest('button')) {
+    return;
+  }
   const pos = positions.value[nodeId];
   if (!pos) {
     return;
   }
   selectedNodeId.value = nodeId;
-  const rect = canvasRef.value.getBoundingClientRect();
+  const point = canvasPoint(event);
   dragState.nodeId = nodeId;
-  dragState.grabX =
-    event.clientX - rect.left + canvasRef.value.scrollLeft - pos.x;
-  dragState.grabY =
-    event.clientY - rect.top + canvasRef.value.scrollTop - pos.y;
+  dragState.grabX = point.x - pos.x;
+  dragState.grabY = point.y - pos.y;
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
   event.preventDefault();
 }
 
 function onPointerMove(event: PointerEvent) {
-  if (!dragState.nodeId || !canvasRef.value) {
+  if (!dragState.nodeId) {
     return;
   }
-  const rect = canvasRef.value.getBoundingClientRect();
+  const point = canvasPoint(event);
   positions.value[dragState.nodeId] = {
-    x: Math.max(
-      0,
-      event.clientX - rect.left + canvasRef.value.scrollLeft - dragState.grabX,
-    ),
-    y: Math.max(
-      0,
-      event.clientY - rect.top + canvasRef.value.scrollTop - dragState.grabY,
-    ),
+    x: Math.max(0, point.x - dragState.grabX),
+    y: Math.max(0, point.y - dragState.grabY),
   };
 }
 
@@ -746,17 +822,45 @@ onMounted(async () => {
             <div
               class="absolute inset-x-0 top-0 z-10 flex flex-wrap items-center gap-1.5 border-b border-border bg-card/95 px-2 py-2 backdrop-blur"
             >
-              <NButton
+              <span
                 v-for="nodeType in NODE_TYPES"
                 :key="nodeType.value"
-                size="tiny"
-                secondary
-                @click="addNode(nodeType.value)"
+                class="inline-flex cursor-grab"
+                draggable="true"
+                @dragstart="onToolbarDragStart($event, nodeType.value)"
               >
-                <template #icon><Plus class="size-3" /></template>
-                {{ $t(nodeType.labelKey) }}
-              </NButton>
+                <NButton size="tiny" secondary @click="addNode(nodeType.value)">
+                  <template #icon><Plus class="size-3" /></template>
+                  {{ $t(nodeType.labelKey) }}
+                </NButton>
+              </span>
               <div class="ml-auto flex items-center gap-1.5">
+                <NButton
+                  size="tiny"
+                  quaternary
+                  :disabled="zoom <= ZOOM_MIN"
+                  :title="$t('workflows.canvas.zoomOut')"
+                  @click="zoomOut"
+                >
+                  <template #icon><Minus class="size-3.5" /></template>
+                </NButton>
+                <NButton
+                  size="tiny"
+                  quaternary
+                  :title="$t('workflows.canvas.zoomReset')"
+                  @click="resetZoom"
+                >
+                  {{ Math.round(zoom * 100) }}%
+                </NButton>
+                <NButton
+                  size="tiny"
+                  quaternary
+                  :disabled="zoom >= ZOOM_MAX"
+                  :title="$t('workflows.canvas.zoomIn')"
+                  @click="zoomIn"
+                >
+                  <template #icon><Plus class="size-3.5" /></template>
+                </NButton>
                 <NButton size="tiny" @click="validate">
                   <template #icon><Check class="size-3.5" /></template>
                   {{ $t('workflows.validate') }}
@@ -789,15 +893,26 @@ onMounted(async () => {
               ref="canvasRef"
               class="absolute bottom-0 left-0 right-0 top-[52px] overflow-auto"
               @click.self="cancelConnect"
+              @dragover="onCanvasDragOver"
+              @drop="onCanvasDrop"
+              @wheel="onCanvasWheel"
             >
               <div
                 class="relative"
                 :style="{
-                  height: `${canvasSize.height}px`,
-                  width: `${canvasSize.width}px`,
+                  height: `${canvasScaledSize.height}px`,
+                  width: `${canvasScaledSize.width}px`,
                 }"
-                @click.self="cancelConnect"
               >
+                <div
+                  class="relative origin-top-left"
+                  :style="{
+                    height: `${canvasSize.height}px`,
+                    width: `${canvasSize.width}px`,
+                    transform: `scale(${zoom})`,
+                  }"
+                  @click.self="cancelConnect"
+                >
                 <svg
                   class="pointer-events-none absolute inset-0 text-primary/50"
                   :height="canvasSize.height"
@@ -828,10 +943,10 @@ onMounted(async () => {
                     top: `${positions[node.id]?.y ?? 0}px`,
                     width: `${NODE_WIDTH}px`,
                   }"
+                  @pointerdown="onNodePointerDown($event, node.id)"
                 >
                   <div
                     class="flex cursor-move items-center justify-between gap-1 rounded-t-lg border-b border-border bg-muted/30 px-2 py-1.5"
-                    @pointerdown="onNodePointerDown($event, node.id)"
                   >
                     <span
                       class="truncate text-xs font-semibold text-foreground"
@@ -874,6 +989,7 @@ onMounted(async () => {
                     @click.stop="beginConnect(node.id, port)"
                   ></button>
                 </div>
+              </div>
               </div>
             </div>
           </template>
