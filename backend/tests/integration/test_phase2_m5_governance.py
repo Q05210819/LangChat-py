@@ -612,7 +612,7 @@ async def test_alert_dedupes_per_window_and_notifies_recipients_in_org(database)
     await _seed_call(db)
 
     async with db.sessions.begin() as session:
-        first = await alerts.evaluate_after_settlement(session, ORG, 'run-0')
+        first = await alerts.evaluate(session, ORG)
     assert first.triggered == 1 and first.notifications == 1
     # Settlement hook and periodic reconciliation both fire: still one event per window.
     async with db.sessions.begin() as session:

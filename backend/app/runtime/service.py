@@ -632,8 +632,8 @@ class RunService:
                     )
                     await CostAlertService(
                         self.settings, self.database,
-                    ).evaluate_after_settlement(
-                        governance_db, context.principal.organization_id, handle.run_id,
+                    ).evaluate(
+                        governance_db, context.principal.organization_id,
                     )
                 else:
                     await quotas.release(governance_db, run_id=handle.run_id)

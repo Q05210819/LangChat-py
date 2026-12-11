@@ -209,11 +209,6 @@ class CostAlertService:
             notifications=notifications,
         )
 
-    async def evaluate_after_settlement(
-        self, db, organization_id: str, run_id: str | None = None,
-    ) -> AlertOutcome:
-        return await self.evaluate(db, organization_id)
-
     async def _record_event(
         self, db, alert: CostAlert, window: str, observed: Decimal, key: str, now: int,
     ) -> CostAlertEvent | None:
