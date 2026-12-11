@@ -10,7 +10,6 @@ URL; the OSS object key / server path is never exposed. Uploaded artifact bytes 
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -23,7 +22,7 @@ from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize, register_resource
 from app.auth.principal import Principal, require_user
 from app.files.entities import StoredFile
-from app.files.service import FileService, UploadMetadata
+from app.files.service import FileService, UploadMetadata, _iter_bytes
 from app.governance.content import ContentSafetyService
 from app.runtime.entities import Conversation, Run, RunEventRow
 from app.settings import Settings
@@ -38,13 +37,6 @@ register_resource('workspace', Workspace)
 
 # Bytes captured from a text-ish upload that are fed to the content-safety check.
 _SCAN_BYTES = 8192
-
-
-def _iter_bytes(data: bytes) -> AsyncIterator[bytes]:
-    async def generator():
-        for start in range(0, len(data), 64 * 1024):
-            yield data[start:start + 64 * 1024]
-    return generator()
 
 
 def sanitize_path(raw: str | None, default_name: str) -> str:

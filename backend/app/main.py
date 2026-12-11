@@ -55,8 +55,7 @@ from app.mailer import create_mailer
 from app.mcp.router import router as mcp_router
 from app.mcp.service import McpService
 from app.media.router import router as media_router
-from app.media.service import MEDIA_JOB_KIND, MediaService
-from app.media.video_job import MediaGenerateJobHandler
+from app.media.service import MEDIA_JOB_KIND, MediaGenerateJobHandler, MediaService
 from app.memory.cleanup import CLEANUP_JOB_KIND, MemoryCleanupJobHandler
 from app.memory.embedding import EMBED_JOB_KIND, MemoryEmbedJobHandler
 from app.memory.extraction import EXTRACT_JOB_KIND, MemoryExtractJobHandler

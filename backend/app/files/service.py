@@ -29,6 +29,11 @@ from app.tenancy.context import tenant_bypass
 register_resource('file', StoredFile)
 
 
+async def _iter_bytes(data: bytes) -> AsyncIterator[bytes]:
+    for start in range(0, len(data), 64 * 1024):
+        yield data[start:start + 64 * 1024]
+
+
 @dataclass(frozen=True)
 class UploadMetadata:
     purpose: str

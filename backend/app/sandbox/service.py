@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import AsyncIterator
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,7 +22,7 @@ from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize, register_resource
 from app.auth.principal import Principal, require_user
 from app.files.entities import StoredFile
-from app.files.service import FileService, UploadMetadata
+from app.files.service import FileService, UploadMetadata, _iter_bytes
 from app.jobs import leases
 from app.jobs.entities import Job
 from app.jobs.registry import JobContext, JobResult
@@ -38,13 +37,6 @@ from app.workspace.service import WorkspaceService
 SANDBOX_JOB_KIND = 'sandbox.exec'
 
 register_resource('sandbox_execution', SandboxExecution)
-
-
-def _iter_bytes(data: bytes) -> AsyncIterator[bytes]:
-    async def generator():
-        for start in range(0, len(data), 64 * 1024):
-            yield data[start:start + 64 * 1024]
-    return generator()
 
 
 class SandboxService:

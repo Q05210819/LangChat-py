@@ -17,7 +17,6 @@ import binascii
 import hashlib
 import json
 import time
-from collections.abc import AsyncIterator
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,7 +29,7 @@ from app.auth.principal import Principal, require_user
 from app.billing import metering
 from app.billing.adapters import instrument_media_adapter
 from app.files.entities import StoredFile
-from app.files.service import FileService, UploadMetadata
+from app.files.service import FileService, UploadMetadata, _iter_bytes
 from app.governance.content import ContentSafetyService
 from app.jobs import leases
 from app.jobs.entities import Job
@@ -63,13 +62,6 @@ MEDIA_TERMINAL_STATUSES = frozenset({'SUCCEEDED', 'FAILED'})
 _IMAGE_MEDIA_TYPES = frozenset({'image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif'})
 
 register_resource('media_task', MediaTask)
-
-
-def _iter_bytes(data: bytes) -> AsyncIterator[bytes]:
-    async def generator():
-        for start in range(0, len(data), 64 * 1024):
-            yield data[start:start + 64 * 1024]
-    return generator()
 
 
 class MediaService:
@@ -429,3 +421,13 @@ class MediaService:
             await leases.fail_job(
                 db, lease=lease, error=error_code or '媒体生成失败', permanent=True,
             )
+
+
+class MediaGenerateJobHandler:
+    """Dispatch ``media.generate`` jobs to :meth:`MediaService.run_video_job`."""
+
+    def __init__(self, service: MediaService):
+        self.service = service
+
+    async def __call__(self, context: JobContext, database) -> JobResult:
+        return await self.service.run_video_job(context)

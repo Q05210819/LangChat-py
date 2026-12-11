@@ -21,8 +21,7 @@ from app.jobs.dispatch import JobDispatcher
 from app.knowledge.indexing import JOB_KIND as INDEX_JOB_KIND
 from app.knowledge.indexing import IndexJobHandler
 from app.knowledge.reparse import REPARSE_JOB_KIND, ReparseJobHandler
-from app.media.service import MEDIA_JOB_KIND, MediaService
-from app.media.video_job import MediaGenerateJobHandler
+from app.media.service import MEDIA_JOB_KIND, MediaGenerateJobHandler, MediaService
 from app.sandbox.service import (
     SANDBOX_JOB_KIND,
     SandboxExecJobHandler,
