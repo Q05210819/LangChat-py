@@ -22,6 +22,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 
+import httpx
 from sqlalchemy import select
 
 from app.api.errors import PlatformError
@@ -300,10 +301,11 @@ class ContentPolicyService:
 
 
 class ContentSafetyService:
-    def __init__(self, settings: Settings, database=None):
+    def __init__(self, settings: Settings, database=None, client_factory=None):
         self.settings = settings
         self.database = database
         self.audit = SecurityEventService(settings, database)
+        self.client_factory = client_factory
 
     async def _policies(self, db, principal: Principal, scope: str) -> list[ContentPolicy]:
         department_id = await principal_department(db, principal)
@@ -346,7 +348,7 @@ class ContentSafetyService:
         status = 'PASS'
 
         if use_external:
-            external = self._check_external(text, scope, digest, redacted)
+            external = await self._check_external(text, scope, digest, redacted)
             if external is not None:
                 decision = _strictest(decision, external.decision)
                 categories.extend(external.categories)
@@ -360,7 +362,9 @@ class ContentSafetyService:
                     policy_id=None,
                     policy_version=None,
                     direction=scope,
-                    category=external.categories[0],
+                    category=(
+                        external.categories[0] if external.categories else 'EXTERNAL'
+                    ),
                     provider='external',
                     raw_score=None,
                     calibrated_score=None,
@@ -464,29 +468,83 @@ class ContentSafetyService:
             status=status,
         )
 
-    def _check_external(
-        self, text: str, scope: str, digest: str, redacted: str,
-    ) -> ContentDecision | None:
-        """External moderation is not configured in this deployment → fail closed."""
-        url = getattr(self.settings, 'content_moderation_url', '') or ''
-        if not url:
-            # BLOCK, never fail-open.
-            return ContentDecision(
-                decision='BLOCK',
-                categories=['EXTERNAL_UNAVAILABLE'],
-                scores={},
-                policy_version='external:unconfigured',
-                redacted_text=redacted,
-                status='ERROR',
-            )
-        # A configured provider would be called here; unconfigured in this slice.
+    @staticmethod
+    def _external_failure(redacted: str, policy_version: str) -> ContentDecision:
         return ContentDecision(
             decision='BLOCK',
             categories=['EXTERNAL_UNAVAILABLE'],
             scores={},
-            policy_version='external:unconfigured',
+            policy_version=policy_version,
             redacted_text=redacted,
             status='ERROR',
+        )
+
+    async def _check_external(
+        self, text: str, scope: str, digest: str, redacted: str,
+    ) -> ContentDecision:
+        """Call the configured moderation provider, failing closed on every error.
+
+        The provider contract is a JSON POST to ``content_moderation_url``::
+
+            {"text": "<raw text>", "direction": "INPUT"}
+
+        answered with a 2xx and::
+
+            {"decision": "ALLOW" | "BLOCK", "categories": ["..."],
+             "scores": {"TOXIC": 0.97}}
+
+        Anything else is a failure: a timeout, transport error, non-2xx status,
+        unparsable JSON, or an unrecognised decision yields BLOCK / status ERROR /
+        ``EXTERNAL_UNAVAILABLE``. An empty URL means no provider is configured and is
+        likewise BLOCK, never fail-open.
+        """
+        url = (self.settings.content_moderation_url or '').strip()
+        if not url:
+            return self._external_failure(redacted, 'external:unconfigured')
+
+        timeout = self.settings.content_moderation_timeout_seconds
+        factory = self.client_factory or (lambda: httpx.AsyncClient(timeout=timeout))
+        try:
+            async with factory() as client:
+                response = await client.post(
+                    url,
+                    json={'text': text, 'direction': scope},
+                    timeout=timeout,
+                )
+        except (httpx.HTTPError, httpx.InvalidURL):
+            return self._external_failure(redacted, 'external:error')
+
+        if not 200 <= response.status_code < 300:
+            return self._external_failure(redacted, 'external:error')
+        try:
+            payload = response.json()
+        except ValueError:
+            return self._external_failure(redacted, 'external:error')
+        if not isinstance(payload, dict):
+            return self._external_failure(redacted, 'external:error')
+        decision = payload.get('decision')
+        if decision not in ('ALLOW', 'BLOCK'):
+            return self._external_failure(redacted, 'external:error')
+        categories = payload.get('categories', [])
+        if not isinstance(categories, list) or not all(
+            isinstance(category, str) for category in categories
+        ):
+            return self._external_failure(redacted, 'external:error')
+        raw_scores = payload.get('scores', {})
+        if not isinstance(raw_scores, dict):
+            return self._external_failure(redacted, 'external:error')
+        try:
+            scores = {str(key): float(value) for key, value in raw_scores.items()}
+        except (TypeError, ValueError):
+            return self._external_failure(redacted, 'external:error')
+
+        return ContentDecision(
+            decision=decision,
+            categories=categories,
+            scores=scores,
+            policy_version='external:configured',
+            redacted_text=redacted,
+            status='PASS' if decision == 'ALLOW' else 'BLOCKED',
         )
 
     # -- review -------------------------------------------------------------------

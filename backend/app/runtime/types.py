@@ -1,7 +1,7 @@
 """Internal runtime types. They are never serialized to clients directly; the SSE
 adapter in :mod:`app.api.sse` owns the wire conversion."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -28,6 +28,9 @@ class RunInput:
     temperature: float | None = None
     top_p: float | None = None
     max_output_tokens: int | None = None
+    # Opaque client attachments for the current turn. They are persisted with the user
+    # message so the messages API can return them unchanged; the model never sees them.
+    attachments: tuple[Mapping[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)

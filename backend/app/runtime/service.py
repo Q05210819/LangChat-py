@@ -342,7 +342,18 @@ class RunService:
             )
 
             seq = await self.conversations.last_seq(db, conversation.id)
-            for message in new_messages:
+            attachments_json = (
+                json.dumps(list(run_input.attachments), ensure_ascii=False)
+                if run_input.attachments else None
+            )
+            last_user_index = next(
+                (
+                    index for index in range(len(new_messages) - 1, -1, -1)
+                    if new_messages[index].role == 'user'
+                ),
+                None,
+            )
+            for index, message in enumerate(new_messages):
                 seq += 1
                 db.add(Message(
                     organization_id=principal.organization_id,
@@ -354,6 +365,9 @@ class RunService:
                     role=message.role,
                     message=message.content,
                     type='text',
+                    attachments=(
+                        attachments_json if index == last_user_index else None
+                    ),
                     create_time=now,
                 ))
             assistant_seq = seq + 1
