@@ -64,8 +64,6 @@ PROVIDER_PROFILES: dict[str, ProviderProfile] = {
     ),
 }
 
-SUPPORTED_PROVIDERS = frozenset(PROVIDER_PROFILES)
-
 
 class ModelAdapter(Protocol):
     provider: str
@@ -162,6 +160,18 @@ class _BaseAdapter:
             )
         return dimension
 
+    def _resolve_sampling(self, request: ModelRequest) -> tuple[Any, Any, Any]:
+        sampling = request.sampling
+        return (
+            sampling.temperature if sampling.temperature is not None else self.config.temperature,
+            sampling.top_p if sampling.top_p is not None else self.config.top_p,
+            (
+                sampling.max_output_tokens
+                if sampling.max_output_tokens is not None
+                else self.config.max_tokens
+            ),
+        )
+
 
 class OpenAICompatibleAdapter(_BaseAdapter):
     def _chat_url(self) -> str:
@@ -194,17 +204,7 @@ class OpenAICompatibleAdapter(_BaseAdapter):
         }
         if self.profile.stream_usage:
             payload['stream_options'] = {'include_usage': True}
-        sampling = request.sampling
-        temperature = (
-            sampling.temperature if sampling.temperature is not None
-            else self.config.temperature
-        )
-        top_p = sampling.top_p if sampling.top_p is not None else self.config.top_p
-        max_tokens = (
-            sampling.max_output_tokens
-            if sampling.max_output_tokens is not None
-            else self.config.max_tokens
-        )
+        temperature, top_p, max_tokens = self._resolve_sampling(request)
         if temperature is not None:
             payload['temperature'] = temperature
         if top_p is not None:
@@ -417,17 +417,7 @@ class GeminiAdapter(_BaseAdapter):
         if system_parts:
             payload['systemInstruction'] = {'parts': [{'text': '\n'.join(system_parts)}]}
         generation: dict[str, Any] = {}
-        sampling = request.sampling
-        temperature = (
-            sampling.temperature if sampling.temperature is not None
-            else self.config.temperature
-        )
-        top_p = sampling.top_p if sampling.top_p is not None else self.config.top_p
-        max_tokens = (
-            sampling.max_output_tokens
-            if sampling.max_output_tokens is not None
-            else self.config.max_tokens
-        )
+        temperature, top_p, max_tokens = self._resolve_sampling(request)
         if temperature is not None:
             generation['temperature'] = temperature
         if top_p is not None:
