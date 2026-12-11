@@ -53,9 +53,8 @@ from app.auth.principal import Principal
 from app.connectors.entities import CustomTool, OpenApiConnector
 from app.connectors.openapi import canonical_json, validate_url
 from app.connectors.service import (
-    _SECRET_NAME_RE,
-    _SECRET_VALUE_RE,
     _SPEC_SECRET_FIELDS,
+    _iter_secret_defaults,
     _schema_has_secret_default,
     _spec_has_secret,
     credential_purpose,
@@ -394,29 +393,6 @@ async def _fix_connector(
                 scheme[name] = {CREDENTIAL_REF_KEY: credential_id}
     row.spec_json = canonical_json(spec)
     return 'migrated'
-
-
-def _iter_secret_defaults(node, property_name: str | None = None):
-    """Yield schema nodes whose ``default`` is a plaintext secret (same rules as audit)."""
-    if isinstance(node, dict):
-        default = node.get('default')
-        if default not in (None, '', {}, []) and not is_credential_ref(default):
-            text = default if isinstance(default, str) else json.dumps(
-                default, ensure_ascii=False,
-            )
-            if _SECRET_VALUE_RE.search(text) or (
-                property_name is not None and _SECRET_NAME_RE.search(property_name)
-            ):
-                yield node
-        properties = node.get('properties')
-        if isinstance(properties, dict):
-            for name, child in properties.items():
-                yield from _iter_secret_defaults(child, str(name))
-        for key in ('items', 'additionalProperties', 'allOf', 'anyOf', 'oneOf', 'not'):
-            yield from _iter_secret_defaults(node.get(key), property_name)
-    elif isinstance(node, list):
-        for item in node:
-            yield from _iter_secret_defaults(item, property_name)
 
 
 async def _fix_custom_tool(

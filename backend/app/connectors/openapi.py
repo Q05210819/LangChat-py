@@ -339,7 +339,6 @@ def spec_hash(document: dict) -> str:
 
 def validate_url(
     value: str, *, schemes: tuple[str, ...] = ('http', 'https'), label: str = 'URL',
-    scheme_label: str | None = None,
 ) -> str:
     """Only absolute URLs with an allowed scheme and no embedded secrets are accepted.
 
@@ -347,7 +346,7 @@ def validate_url(
     credentials belong in the credential store, never in a stored endpoint.
     """
     parsed = urlsplit((value or '').strip())
-    allowed = scheme_label or '/'.join(schemes)
+    allowed = '/'.join(schemes)
     if parsed.scheme not in schemes or not parsed.hostname:
         raise PlatformError(
             'CONNECTOR_URL_INVALID', f'{label} 必须是 {allowed} 绝对地址', 400,
@@ -359,9 +358,3 @@ def validate_url(
             'CONNECTOR_URL_INVALID', f'{label} 不能包含 query/fragment', 400,
         )
     return value.strip().rstrip('/')
-
-
-def validate_base_url(value: str) -> str:
-    """Only absolute http(s) URLs without embedded credentials are accepted."""
-    return validate_url(value, schemes=('http', 'https'), label='baseUrl',
-                        scheme_label='http(s)')

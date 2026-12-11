@@ -32,13 +32,15 @@ from app.auth.policy import ResourceRef, authorize
 from app.auth.principal import Principal
 from app.connectors.entities import CustomTool, OpenApiConnector, OpenApiOperation
 from app.connectors.openapi import (
+    _INVALID,
+    _REPEATED,
+    READ_METHODS,
     TOOL_NAME_RE,
     ParsedOperation,
     canonical_json,
     parse_operations,
     request_layout,
     spec_hash,
-    validate_base_url,
     validate_url,
 )
 from app.connectors.schemas import (
@@ -56,6 +58,7 @@ from app.connectors.schemas import (
     OperationDiff,
 )
 from app.db import Database
+from app.mcp.service import is_credential_ref
 from app.models.types import ToolSpec
 from app.settings import Settings
 from app.tools.context import NOT_REQUIRED, ToolExecutionContext
@@ -63,10 +66,7 @@ from app.tools.outbound import ALLOWED_CREDENTIAL_HEADERS, OutboundClient
 from app.tools.types import ToolDefinition
 
 TOOL_REF_RE = re.compile(r'^(openapi|custom|a2a):([0-9a-f]{8,50})(?::([A-Za-z0-9_.-]{1,120}))?$')
-_NAME_RE = re.compile(r'[^A-Za-z0-9_]+')
-_SLUG_RE = re.compile(r'_+')
 CREDENTIAL_PURPOSE_PREFIX = 'connector:'
-READ_HTTP_METHODS = frozenset({'GET', 'HEAD', 'OPTIONS'})
 
 
 def credential_purpose(resource_id: str) -> str:
@@ -84,7 +84,7 @@ def _bad(message: str):
 
 
 def _slug(value: str) -> str:
-    slug = _SLUG_RE.sub('_', _NAME_RE.sub('_', (value or '').strip())).strip('_')
+    slug = _REPEATED.sub('_', _INVALID.sub('_', (value or '').strip())).strip('_')
     if not slug:
         slug = 'op'
     if not (slug[0].isalpha() or slug[0] == '_'):
@@ -157,34 +157,31 @@ def _spec_has_secret(spec: dict) -> bool:
     return False
 
 
-def _is_credential_ref(value: Any) -> bool:
-    """Mirror of ``app.mcp.service.is_credential_ref`` (shared ``$credential`` wire format)."""
-    return isinstance(value, dict) and set(value) == {'$credential'}
-
-
-def _schema_has_secret_default(schema: Any, *, property_name: str | None = None) -> bool:
-    if isinstance(schema, dict):
-        default = schema.get('default')
+def _iter_secret_defaults(node: Any, property_name: str | None = None):
+    """Yield schema nodes whose ``default`` is a plaintext secret."""
+    if isinstance(node, dict):
+        default = node.get('default')
         # A credential reference is the safe replacement for a plaintext default; a second
         # cleanup run must not report it again (or reject an otherwise valid update).
-        if default not in (None, '', {}, []) and not _is_credential_ref(default):
+        if default not in (None, '', {}, []) and not is_credential_ref(default):
             text = default if isinstance(default, str) else json.dumps(default, ensure_ascii=False)
-            if _SECRET_VALUE_RE.search(text):
-                return True
-            if property_name is not None and _SECRET_NAME_RE.search(property_name):
-                return True
-        properties = schema.get('properties')
+            if _SECRET_VALUE_RE.search(text) or (
+                property_name is not None and _SECRET_NAME_RE.search(property_name)
+            ):
+                yield node
+        properties = node.get('properties')
         if isinstance(properties, dict):
             for name, child in properties.items():
-                if _schema_has_secret_default(child, property_name=str(name)):
-                    return True
+                yield from _iter_secret_defaults(child, str(name))
         for key in ('items', 'additionalProperties', 'allOf', 'anyOf', 'oneOf', 'not'):
-            if _schema_has_secret_default(schema.get(key), property_name=property_name):
-                return True
-    elif isinstance(schema, list):
-        return any(_schema_has_secret_default(item, property_name=property_name)
-                   for item in schema)
-    return False
+            yield from _iter_secret_defaults(node.get(key), property_name)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _iter_secret_defaults(item, property_name)
+
+
+def _schema_has_secret_default(schema: Any) -> bool:
+    return any(_iter_secret_defaults(schema))
 
 
 def _reject_plaintext_secret(spec: dict | None = None, schema: dict | None = None) -> None:
@@ -369,7 +366,7 @@ class ConnectorService:
         owner_id = _user(principal)
         if body.credential and body.credential_id:
             _bad('credential 与 credentialId 不能同时提供')
-        base_url = validate_base_url(body.base_url)
+        base_url = validate_url(body.base_url, label='baseUrl')
         _reject_plaintext_secret(spec=body.spec)
         explicit = body.operation_names or {}
         parsed = parse_operations(body.spec, explicit)
@@ -931,7 +928,7 @@ class ConnectorService:
             await authorize(db, principal, 'use', ResourceRef('custom_tool', resource_id))
             if not row.enabled:
                 raise PlatformError('CONNECTOR_DISABLED', '自定义工具未启用', 403)
-            read = row.http_method in READ_HTTP_METHODS
+            read = row.http_method in READ_METHODS
             return {
                 'kind': 'custom', 'tool': row, 'tool_name': custom_tool_name(row.name),
                 'side_effect_class': 'READ' if read else 'WRITE',
@@ -1105,7 +1102,7 @@ class ConnectorService:
         path_part, separator, rest = template.partition('?')
         url = path_part + (f'?{rest}' if separator else '')
         remaining = {name: value for name, value in arguments.items() if name not in consumed}
-        if row.http_method in READ_HTTP_METHODS:
+        if row.http_method in READ_METHODS:
             response = await self.outbound.request(
                 row.http_method, url, headers=headers,
                 params={name: _query_value(value) for name, value in remaining.items()} or None,
