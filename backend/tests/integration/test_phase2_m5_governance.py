@@ -16,6 +16,7 @@ import json
 import os
 from decimal import Decimal
 
+import httpx
 import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import select
@@ -558,6 +559,48 @@ async def test_approval_requires_matching_original_hash_and_reject_clears_payloa
     async with db.sessions() as session:
         row = await session.get(ContentCheck, rejected.check_ids[0])
         assert row.payload_ciphertext is None
+
+
+async def test_configured_external_moderation_allow_is_recorded(database, monkeypatch):
+    db, settings = database
+    monkeypatch.setattr(
+        settings, 'content_moderation_url', 'https://moderation.test/check',
+    )
+    safety = ContentSafetyService(settings, db)
+
+    def handler(request):
+        assert json.loads(request.content) == {
+            'text': 'harmless text', 'direction': 'INPUT',
+        }
+        return httpx.Response(
+            200, json={'decision': 'ALLOW', 'categories': [], 'scores': {}},
+        )
+
+    transport = httpx.MockTransport(handler)
+
+    def factory():
+        return httpx.AsyncClient(transport=transport)
+
+    safety.client_factory = factory
+
+    async with db.sessions.begin() as session:
+        result = await safety.check(
+            session, text='harmless text', direction='INPUT', principal=ALICE,
+            use_external=True,
+        )
+    assert result.decision == 'ALLOW'
+    assert result.status == 'PASS'
+    assert result.allows_side_effect() is True
+
+    async with db.sessions() as session:
+        row = await session.scalar(select(ContentCheck).where(
+            ContentCheck.provider == 'external',
+        ))
+    assert row is not None
+    # An ALLOW answer may carry no category; the check row still needs a non-null one.
+    assert row.category == 'EXTERNAL'
+    assert row.action == 'ALLOW'
+    assert row.status == 'PASS'
 
 
 async def test_calibration_guard_and_external_moderation_fail_closed(database):
