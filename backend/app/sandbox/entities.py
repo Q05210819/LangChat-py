@@ -12,9 +12,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.auth.entities import Audit, Identity, now_ms
 from app.db import Base
 
-SANDBOX_STATUSES = frozenset({
-    'QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'TIMEOUT', 'REJECTED',
-})
 SANDBOX_LANGUAGES = frozenset({'python'})
 
 
