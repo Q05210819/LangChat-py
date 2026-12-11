@@ -212,7 +212,6 @@ onMounted(initializePage);
         :model-options="lookups.models"
         :model-value="currentItem"
         :saving="saving"
-        :vector-store-options="lookups.vectorStores"
         @save="handleSave"
       />
     </div>
