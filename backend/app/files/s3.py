@@ -16,7 +16,7 @@ import hmac
 import logging
 from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import UTC, datetime
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import quote, unquote, urlencode, urlsplit
 from uuid import uuid4
 from xml.etree import ElementTree
 
@@ -53,10 +53,7 @@ def _canonical_query(query: str) -> str:
 
 
 def _query_string(pairs: list[tuple[str, str]]) -> str:
-    return '&'.join(
-        f'{quote(name, safe="-_.~")}={quote(value, safe="-_.~")}'
-        for name, value in pairs
-    )
+    return urlencode(pairs, quote_via=quote, safe='-_.~')
 
 
 def sign_v4(

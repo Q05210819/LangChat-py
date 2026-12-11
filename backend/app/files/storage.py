@@ -47,14 +47,11 @@ class LocalStorage:
             raise ValueError('object key escapes storage root')
         return target
 
-    def temp_path_for(self, object_key: str) -> Path:
-        return self.path_for(object_key).with_name(f'.{object_key}.part')
-
     async def write(
         self, object_key: str, chunks: AsyncIterator[bytes], max_bytes: int,
     ) -> tuple[int, str]:
         final = self.path_for(object_key)
-        temp = self.temp_path_for(object_key)
+        temp = final.with_name(f'.{object_key}.part')
         await asyncio.to_thread(self.root.mkdir, parents=True, exist_ok=True)
         handle = await asyncio.to_thread(temp.open, 'wb')
         digest = hashlib.sha256()
