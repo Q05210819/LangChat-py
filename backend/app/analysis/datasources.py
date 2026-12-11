@@ -29,15 +29,10 @@ from app.analysis.structure import (
 )
 from app.api.errors import PlatformError
 from app.auth.credentials import CredentialService, EncryptedSecret
-from app.auth.entities import Credential, UserDepartment
+from app.auth.departments import primary_department
+from app.auth.entities import Credential
 from app.auth.principal import Principal
 from app.settings import Settings
-
-# Fields a client may set directly on the row; credentials are handled separately.
-_ROW_FIELDS = (
-    'name', 'db_type', 'host', 'port', 'database_name', 'url', 'username',
-    'schema_name', 'remark', 'enabled',
-)
 
 
 def _normalize_db_type(value: str | None) -> str:
@@ -129,12 +124,7 @@ class DatasourceService:
     ) -> Datasource:
         values = self._validated(body, None)
         owner_id = principal.user_id if principal.kind == 'USER' else None
-        department_id = None
-        if owner_id:
-            department_id = await db.scalar(select(UserDepartment.department_id).where(
-                UserDepartment.user_id == owner_id,
-                UserDepartment.is_primary.is_(True),
-            ))
+        department_id = await primary_department(db, owner_id)
         row = Datasource(
             organization_id=principal.organization_id,
             owner_id=owner_id,

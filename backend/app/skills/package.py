@@ -235,12 +235,7 @@ def read_folder(
             raise PlatformError('SKILL_PACKAGE_TOO_MANY_FILES', '技能文件数超过限制', 400)
         files[path] = data
     files = _strip_root(files)
-    try:
-        text = files[ENTRY_FILE].decode('utf-8')
-    except (KeyError, UnicodeDecodeError) as exc:
-        raise _invalid(f'{ENTRY_FILE} 必须是 UTF-8 文本') from exc
-    meta, _ = split_frontmatter(text)
-    metadata = skill_metadata(meta, fallback_tags)
+    metadata = _metadata_from(files, fallback_tags)
     return SkillPackage(
         files=files, metadata=metadata, source='FOLDER', package_size=total,
     )

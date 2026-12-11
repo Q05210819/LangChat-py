@@ -49,8 +49,6 @@ from app.db import Base
 
 # --- Enum-like string constants ------------------------------------------------
 
-BILLING_PERIODS: tuple[str, ...] = ('MONTHLY', 'YEARLY')
-
 SUB_STATUS_TRIALING = 'TRIALING'
 SUB_STATUS_ACTIVE = 'ACTIVE'
 SUB_STATUS_PAST_DUE = 'PAST_DUE'
@@ -68,14 +66,12 @@ SUB_STATUSES: tuple[str, ...] = (
 
 OVERAGE_HARD_BLOCK = 'HARD_BLOCK'
 OVERAGE_METERED = 'METERED'
-OVERAGE_POLICIES: tuple[str, ...] = (OVERAGE_HARD_BLOCK, OVERAGE_METERED)
 
 # Window kinds. RUN is one billing run/conversation; TOTAL never resets.
 WINDOW_RUN = 'RUN'
 WINDOW_DAY = 'DAY'
 WINDOW_MONTH = 'MONTH'
 WINDOW_TOTAL = 'TOTAL'
-WINDOW_KINDS: tuple[str, ...] = (WINDOW_RUN, WINDOW_DAY, WINDOW_MONTH, WINDOW_TOTAL)
 
 # Metric names shared by plan_quotas, usage_counters and usage_events.
 METRIC_RUN = 'run'
@@ -108,27 +104,14 @@ BILLING_EVENT_SUBSCRIPTION_UPDATED = 'subscription.updated'
 BILLING_EVENT_INVOICE_PAID = 'invoice.paid'
 BILLING_EVENT_PAYMENT_FAILED = 'payment.failed'
 BILLING_EVENT_LIFECYCLE = 'lifecycle.transition'
-BILLING_EVENT_TYPES: tuple[str, ...] = (
-    BILLING_EVENT_PLAN_CHANGED,
-    BILLING_EVENT_SUBSCRIPTION_UPDATED,
-    BILLING_EVENT_INVOICE_PAID,
-    BILLING_EVENT_PAYMENT_FAILED,
-    BILLING_EVENT_LIFECYCLE,
-)
 
 # Invoice/payment records are local mirrors of the provider's objects.
 INVOICE_STATUS_OPEN = 'OPEN'
 INVOICE_STATUS_PAID = 'PAID'
 INVOICE_STATUS_VOID = 'VOID'
-INVOICE_STATUSES: tuple[str, ...] = (
-    INVOICE_STATUS_OPEN, INVOICE_STATUS_PAID, INVOICE_STATUS_VOID,
-)
 
 PAYMENT_STATUS_SUCCEEDED = 'SUCCEEDED'
 PAYMENT_STATUS_FAILED = 'FAILED'
-PAYMENT_STATUSES: tuple[str, ...] = (
-    PAYMENT_STATUS_SUCCEEDED, PAYMENT_STATUS_FAILED,
-)
 
 # The one periodic task driven by the lifecycle scheduler.
 BILLING_TASK_LIFECYCLE = 'billing.lifecycle'

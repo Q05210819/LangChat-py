@@ -383,25 +383,6 @@ def decrypt_stream(
     yield from _decrypt_age(path, spec.age_identity)
 
 
-def decrypt_to_path(
-    path: Path, target: Path, spec: EncryptorSpec, *, chunk_size: int = 1 << 20,
-) -> tuple[int, str]:
-    """Decrypt a whole artifact to ``target`` and return (bytes, sha256).
-
-    Used only for drill staging in a private temporary directory; callers remove it.
-    """
-    digest = hashlib.sha256()
-    size = 0
-    with target.open('wb') as handle:
-        for chunk in decrypt_stream(path, spec):
-            digest.update(chunk)
-            size += len(chunk)
-            handle.write(chunk)
-        handle.flush()
-        os.fsync(handle.fileno())
-    return size, digest.hexdigest()
-
-
 __all__ = [
     'ENCRYPTOR_AES',
     'ENCRYPTOR_AGE',
@@ -412,7 +393,6 @@ __all__ = [
     'age_available',
     'artifact_suffix',
     'decrypt_stream',
-    'decrypt_to_path',
     'encrypt_stream',
     'key_fingerprint',
     'parse_key',

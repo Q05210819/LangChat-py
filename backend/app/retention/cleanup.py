@@ -58,6 +58,7 @@ from app.memory.entities import (
 )
 from app.observability.entities import ModelCall
 from app.runtime.entities import Run, RunCheckpointRef, RunEventRow
+from app.runtime.types import TERMINAL_RUN_STATUSES
 from app.sandbox.entities import SandboxExecution
 from app.settings import Settings
 from app.tenancy.context import tenant_bypass
@@ -67,8 +68,6 @@ from app.workspace.entities import Workspace, WorkspaceFile
 logger = logging.getLogger(__name__)
 
 DAY_MS = 86_400_000
-
-TERMINAL_RUN_STATUSES = ('COMPLETED', 'FAILED', 'CANCELLED', 'INTERRUPTED', 'TIMEOUT')
 
 # LangGraph checkpoint tables owned by the saver. Created by the saver's own setup, not by
 # Alembic, so they may not exist in a fresh/dev database.

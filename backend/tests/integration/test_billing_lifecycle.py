@@ -122,22 +122,18 @@ async def _lifecycle_events(db, org_id):
 
 
 def test_fake_provider_is_deterministic_and_unconfigured_fails_closed():
-    provider = FakeBillingProvider(SecretStr('shared-secret'), currency='CNY')
-    first = provider.create_checkout('org_x', 'PRO', period_days=30)
-    second = provider.create_checkout('org_x', 'PRO', period_days=30)
-    assert first == second
-    assert first['externalRef'].startswith('fake_')
-
+    provider = FakeBillingProvider(SecretStr('shared-secret'))
     body = json.dumps({'external_event_id': 'e1', 'event_type': 'invoice.paid',
                        'organization_id': 'org_x'}).encode()
     signature = provider.signature(body)
+    assert signature == provider.signature(body)
     assert provider.verify_webhook(body, signature)['external_event_id'] == 'e1'
     with pytest.raises(PlatformError) as missing:
         provider.verify_webhook(body, None)
     assert missing.value.http_status == 401
 
     with pytest.raises(PlatformError) as unconfigured:
-        UnconfiguredBillingProvider().create_checkout('org_x', 'PRO', period_days=30)
+        UnconfiguredBillingProvider().verify_webhook(body, signature)
     assert unconfigured.value.code == 'BILLING_PROVIDER_UNCONFIGURED'
     assert unconfigured.value.http_status == 503
 

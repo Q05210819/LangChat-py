@@ -28,7 +28,7 @@ from app.mcp.service import parse_headers
 from app.models.types import ToolSpec
 from app.settings import Settings
 from app.tools.mcp_stdio import RemoteStdioEngine
-from app.tools.registry import ToolRegistry
+from app.tools.registry import MAX_TOOL_NAME, ToolRegistry, unique_name
 from app.tools.types import ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -36,7 +36,6 @@ logger = logging.getLogger(__name__)
 NETWORK_TRANSPORTS = frozenset({'HTTP', 'SSE'})
 STDIO_TRANSPORTS = frozenset({'STDIO', 'DOCKER'})
 _INVALID = re.compile(r'[^a-zA-Z0-9_-]+')
-MAX_NAME = 64
 DEFAULT_SCHEMA = {'type': 'object', 'properties': {}, 'additionalProperties': False}
 
 
@@ -252,13 +251,8 @@ class McpManager:
             slug = _slug(server.name, f'mcp-{server.id[:8]}')
             tools = connection.tools[: self.settings.mcp_max_tools_per_server]
             for tool in tools:
-                base = f'{slug}__{_slug(tool.name, "tool")}'[:MAX_NAME]
-                name = base
-                suffix = 2
-                while name in used:
-                    tail = f'-{suffix}'
-                    name = base[: MAX_NAME - len(tail)] + tail
-                    suffix += 1
+                base = f'{slug}__{_slug(tool.name, "tool")}'[:MAX_TOOL_NAME]
+                name = unique_name(base, used)
                 used.add(name)
                 definitions.append(self._definition(connection, tool, name))
 

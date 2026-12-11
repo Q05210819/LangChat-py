@@ -10,7 +10,6 @@ URL; the OSS object key / server path is never exposed. Uploaded artifact bytes 
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -18,11 +17,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import PlatformError
 from app.auth.data_scope import visible_predicate
-from app.auth.entities import UserDepartment, now_ms
+from app.auth.departments import primary_department
+from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize, register_resource
-from app.auth.principal import Principal
+from app.auth.principal import Principal, require_user
 from app.files.entities import StoredFile
-from app.files.service import FileService, UploadMetadata
+from app.files.service import FileService, UploadMetadata, _iter_bytes
 from app.governance.content import ContentSafetyService
 from app.runtime.entities import Conversation, Run, RunEventRow
 from app.settings import Settings
@@ -37,13 +37,6 @@ register_resource('workspace', Workspace)
 
 # Bytes captured from a text-ish upload that are fed to the content-safety check.
 _SCAN_BYTES = 8192
-
-
-def _iter_bytes(data: bytes) -> AsyncIterator[bytes]:
-    async def generator():
-        for start in range(0, len(data), 64 * 1024):
-            yield data[start:start + 64 * 1024]
-    return generator()
 
 
 def sanitize_path(raw: str | None, default_name: str) -> str:
@@ -134,20 +127,11 @@ class WorkspaceService:
             raise PlatformError('COMMON_404', '工作空间不存在', 404)
         return row
 
-    async def _department(self, db: AsyncSession, user_id: str | None) -> str | None:
-        if not user_id:
-            return None
-        return await db.scalar(select(UserDepartment.department_id).where(
-            UserDepartment.user_id == user_id,
-            UserDepartment.is_primary.is_(True),
-        ))
-
     async def create(
         self, db: AsyncSession, principal: Principal,
         conversation_id: str | None, name: str | None,
     ) -> Workspace:
-        if principal.kind != 'USER' or not principal.user_id:
-            raise PlatformError('AUTH_403', '无权限创建工作空间', 403)
+        require_user(principal, message='无权限创建工作空间')
         if conversation_id:
             conversation = await db.scalar(select(Conversation).where(
                 Conversation.id == conversation_id,
@@ -158,7 +142,7 @@ class WorkspaceService:
         row = Workspace(
             organization_id=principal.organization_id,
             owner_id=principal.user_id,
-            department_id=await self._department(db, principal.user_id),
+            department_id=await primary_department(db, principal.user_id),
             conversation_id=conversation_id,
             name=(name or '').strip() or '默认工作空间',
             status='ACTIVE',

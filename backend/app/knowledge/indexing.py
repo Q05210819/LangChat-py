@@ -65,14 +65,6 @@ class IndexBuildResult:
     segments: int = 0
 
 
-def _payload(job: Job) -> dict:
-    try:
-        parsed = json.loads(job.payload or '{}')
-    except json.JSONDecodeError:
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
-
-
 def _same_org(job: Job, *rows) -> bool:
     """Payload ids are untrusted: every row they resolve must share the job's tenant."""
     return all(row.organization_id == job.organization_id for row in rows)
@@ -207,7 +199,9 @@ class IndexingService:
         self, job_id: str, lease: leases.JobLease,
     ) -> IndexBuildResult | None:
         """Build an already-claimed job. The dispatcher owns the claim in its flow."""
-        keep_alive = asyncio.create_task(self._keep_alive(lease))
+        keep_alive = asyncio.create_task(
+            leases.keep_alive(self.database, self.settings, lease)
+        )
         try:
             async with self.database.sessions.begin() as db:
                 job = await db.get(Job, job_id)
@@ -215,7 +209,8 @@ class IndexingService:
                 model = None
                 if job is not None:
                     generation = await db.get(
-                        IndexGeneration, _payload(job).get('generationId', ''),
+                        IndexGeneration,
+                        leases.parse_payload(job.payload).get('generationId', ''),
                     )
                 if generation is not None and not _same_org(job, generation):
                     generation = None
@@ -234,15 +229,6 @@ class IndexingService:
             keep_alive.cancel()
             with suppress(asyncio.CancelledError):
                 await keep_alive
-
-    async def _keep_alive(self, lease: leases.JobLease) -> None:
-        interval = self.settings.job_heartbeat_seconds
-        lease_ms = self.settings.job_lease_seconds * 1000
-        while True:
-            await asyncio.sleep(interval)
-            async with self.database.sessions.begin() as db:
-                if not await leases.heartbeat(db, lease, lease_ms=lease_ms):
-                    return
 
     async def run_due(self, worker_id: str, limit: int = 1) -> list[IndexBuildResult]:
         # Worker-level scan across tenants; each build checks its rows against the
@@ -267,14 +253,10 @@ class IndexingService:
         self, db: AsyncSession, lease: leases.JobLease, embedder: ModelAdapter,
     ) -> IndexBuildResult:
         job = await db.get(Job, lease.job_id)
-        if (
-            job is None
-            or job.status != 'running'
-            or job.attempt_token != lease.attempt_token
-        ):
+        if not leases.still_owned(job, lease):
             return IndexBuildResult('skipped')
 
-        payload = _payload(job)
+        payload = leases.parse_payload(job.payload)
         generation = await db.get(IndexGeneration, payload.get('generationId', ''))
         document = await db.get(KnowledgeDocument, payload.get('documentId', ''))
         if (
@@ -429,12 +411,7 @@ class IndexJobHandler:
         )
 
     async def __call__(self, context: JobContext, database) -> JobResult:
-        lease = leases.JobLease(
-            job_id=context.job_id,
-            attempt=context.attempt,
-            attempt_token=context.attempt_token,
-            worker_id=context.worker_id,
-        )
+        lease = leases.JobLease.from_context(context)
         result = await self.service.run_claimed(context.job_id, lease)
         if result is None:
             return JobResult(status='skipped')

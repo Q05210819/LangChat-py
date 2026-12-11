@@ -19,6 +19,17 @@ from app.tools.types import ToolCall, ToolDefinition, ToolResult
 MAX_TOOL_NAME = 64
 
 
+def unique_name(base: str, used: set[str]) -> str:
+    """Return ``base`` with a numeric suffix if the name is already taken."""
+    suffix = 2
+    name = base
+    while name in used:
+        tail = f'-{suffix}'
+        name = base[: MAX_TOOL_NAME - len(tail)] + tail
+        suffix += 1
+    return name
+
+
 class ToolRegistry:
     def __init__(
         self, definitions: Iterable[ToolDefinition] = (), max_result_chars: int = 200_000,
@@ -79,22 +90,17 @@ def merge_registries(
 ) -> ToolRegistry:
     """Combine skill and MCP tools; later collisions get a numeric suffix."""
     merged = ToolRegistry(max_result_chars=max_result_chars)
+    used: set[str] = set()
     for registry in registries:
         if registry is None:
             continue
         for definition in registry.definitions():
             name = definition.spec.name
             if merged.get(name) is not None:
-                suffix = 2
-                while True:
-                    tail = f'-{suffix}'
-                    candidate = name[: MAX_TOOL_NAME - len(tail)] + tail
-                    if merged.get(candidate) is None:
-                        name = candidate
-                        break
-                    suffix += 1
+                name = unique_name(name, used)
                 definition = replace(
                     definition, spec=replace(definition.spec, name=name),
                 )
             merged.register(definition)
+            used.add(name)
     return merged

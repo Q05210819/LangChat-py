@@ -11,8 +11,6 @@ from pydantic import Field, field_validator
 
 from app.api.errors import PlatformDTO
 
-RUN_TERMINAL_STATUSES = ('COMPLETED', 'FAILED', 'CANCELLED', 'INTERRUPTED', 'TIMEOUT')
-
 
 class WorkflowInput(PlatformDTO):
     name: str | None = Field(default=None, min_length=1, max_length=200)

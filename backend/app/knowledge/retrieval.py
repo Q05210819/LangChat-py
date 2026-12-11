@@ -15,7 +15,7 @@ fails. The reranker only ever sees candidates that already passed authorization.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 from typing import Awaitable, Callable
 from uuid import uuid4
 
@@ -48,7 +48,6 @@ class RetrievalRequest:
     query: str
     top_k: int | None = None
     min_score: float | None = None
-    agent_revision_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -69,7 +68,6 @@ class KnowledgeHit:
     rrf_score: float | None = None
     reranker_score: float | None = None
     keyword_engine: str | None = None
-    extra: dict = field(default_factory=dict)
 
     def reference(self) -> dict:
         """Shape consumed by ``rag.retrieved`` items in docs/04-frontend-contracts.md."""
@@ -100,12 +98,6 @@ class KnowledgeHit:
             'retrievalSource': self.retrieval_source,
             'metadata': metadata,
         }
-
-
-def _replace(hit: KnowledgeHit, **values) -> KnowledgeHit:
-    from dataclasses import replace
-
-    return replace(hit, **values)
 
 
 class RetrievalService:
@@ -206,29 +198,20 @@ class RetrievalService:
             keyword = await keyword_search(
                 db, request.principal, [knowledge.id], query, channel_limit,
             )
-        except PlatformError:
+        except Exception as exc:
             if config.profile == 'HYBRID_REQUIRED':
-                raise
-            await self._emit('retrieval.degraded', {
-                'knowledgeId': knowledge.id,
-                'profile': config.profile,
-                'channel': 'keyword',
-                'reason': 'keyword_unavailable',
-            })
-            hits = [_replace(hit, retrieval_source='vector') for hit in vector_hits]
-            return await self._maybe_rerank(db, request.principal, query, hits, config)
-        except Exception:
-            if config.profile == 'HYBRID_REQUIRED':
+                if isinstance(exc, PlatformError):
+                    raise
                 raise PlatformError(
                     'RETRIEVAL_CHANNEL_UNAVAILABLE', '关键词检索通道不可用', 503,
-                )
+                ) from exc
             await self._emit('retrieval.degraded', {
                 'knowledgeId': knowledge.id,
                 'profile': config.profile,
                 'channel': 'keyword',
                 'reason': 'keyword_unavailable',
             })
-            hits = [_replace(hit, retrieval_source='vector') for hit in vector_hits]
+            hits = [replace(hit, retrieval_source='vector') for hit in vector_hits]
             return await self._maybe_rerank(db, request.principal, query, hits, config)
 
         vector_ids = [hit.segment_id for hit in vector_hits]
@@ -243,7 +226,7 @@ class RetrievalService:
             keyword_hit = keyword_by_id.get(segment_id)
             if vector_hit is not None and keyword_hit is not None:
                 source = 'hybrid'
-                base = _replace(
+                base = replace(
                     vector_hit,
                     score=float(entry['rrf']),
                     retrieval_source=source,
@@ -253,7 +236,7 @@ class RetrievalService:
                 )
             elif vector_hit is not None:
                 source = 'vector'
-                base = _replace(
+                base = replace(
                     vector_hit,
                     score=float(entry['rrf']),
                     retrieval_source=source,
@@ -323,7 +306,7 @@ class RetrievalService:
             })
             return hits
         reranked = [
-            _replace(hit, score=score, reranker_score=score)
+            replace(hit, score=score, reranker_score=score)
             for hit, score in zip(hits, scores)
         ]
         reranked.sort(key=lambda hit: (-hit.score, hit.segment_id))

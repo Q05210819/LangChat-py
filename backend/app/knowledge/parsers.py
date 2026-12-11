@@ -233,6 +233,21 @@ def _parse(path: Path) -> tuple[str, list[ParsedBlock]]:
     raise PlatformError('DOC_PARSE_UNSUPPORTED', f'不支持解析 {suffix or "未知"} 格式')
 
 
+def _trim(blocks: list[ParsedBlock], max_chars: int) -> list[ParsedBlock]:
+    if max_chars <= 0:
+        return blocks
+    total = 0
+    trimmed: list[ParsedBlock] = []
+    for block in blocks:
+        if total >= max_chars:
+            break
+        remaining = max_chars - total
+        text = block.text[:remaining]
+        trimmed.append(ParsedBlock(text, block.source))
+        total += len(text)
+    return trimmed
+
+
 def blocks_from_markdown(
     markdown: str, options: ParseOptions | None = None,
 ) -> list[ParsedBlock]:
@@ -247,18 +262,7 @@ def blocks_from_markdown(
         text = part.strip()
         if text:
             blocks.append(ParsedBlock(text, {'block': number}))
-    if options.max_chars > 0:
-        total = 0
-        trimmed: list[ParsedBlock] = []
-        for block in blocks:
-            if total >= options.max_chars:
-                break
-            remaining = options.max_chars - total
-            text = block.text[:remaining]
-            trimmed.append(ParsedBlock(text, block.source))
-            total += len(text)
-        blocks = trimmed
-    return blocks
+    return _trim(blocks, options.max_chars)
 
 
 def parse_content(text: str, title: str = 'document') -> ParsedDocument:
@@ -283,16 +287,7 @@ def parse_document(path: Path, options: ParseOptions | None = None) -> ParsedDoc
         raise PlatformError('DOC_PARSE_FAILED', '文档解析失败') from exc
 
     if options.max_chars > 0:
-        total = 0
-        trimmed: list[ParsedBlock] = []
-        for block in blocks:
-            if total >= options.max_chars:
-                break
-            remaining = options.max_chars - total
-            text = block.text[:remaining]
-            trimmed.append(ParsedBlock(text, block.source))
-            total += len(text)
-        blocks = trimmed
+        blocks = _trim(blocks, options.max_chars)
 
     if not any(block.text.strip() for block in blocks):
         raise PlatformError('DOC_NO_TEXT', '文档不包含可索引的文本')

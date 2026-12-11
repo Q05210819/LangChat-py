@@ -29,9 +29,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlglot import exp
 
 from app.analysis.entities import SemanticModel, SemanticModelRevision
-from app.analysis.sql_policy import DIALECTS
-from app.analysis.structure import ConfiguredTable
+from app.analysis.sql_policy import dialect_for
+from app.analysis.structure import ConfiguredTable, parse_structure
 from app.api.errors import PlatformError
+from app.auth.departments import primary_department
 from app.auth.entities import now_ms
 from app.auth.principal import Principal
 
@@ -234,7 +235,7 @@ class _Compiler:
         self.fields = fields
         self.principal = principal
         self.ref_values = ref_values
-        self.dialect = DIALECTS.get((db_type or '').upper(), (db_type or 'postgres').lower())
+        self.dialect = dialect_for(db_type)
         self.max_depth = max_depth
         self.max_nodes = max_nodes
         self.max_in = max_in
@@ -413,7 +414,7 @@ def validate_semantic_columns(
     Unqualified columns must appear in at least one allowed table; this is deliberately
     strict because the reviewed SQL is model-authored and untrusted.
     """
-    dialect = DIALECTS.get((db_type or '').upper(), (db_type or 'postgres').lower())
+    dialect = dialect_for(db_type)
     try:
         statements = [item for item in sqlglot.parse(sql or '', read=dialect) if item]
     except sqlglot.errors.ParseError:
@@ -447,17 +448,8 @@ def validate_semantic_columns(
             raise PlatformError('ANALYSIS_COLUMN_REJECTED', f'不允许访问未授权列：{col}', 400)
 
 
-def wrap_row_filter(sql: str, predicate_sql: str, *, dialect: str = 'postgres') -> str:
-    """Wrap a reviewed query as a subquery and apply the compiled row predicate."""
-    inner = sql.strip().rstrip(';')
-    return f'SELECT * FROM ({inner}) AS lc_scope WHERE {predicate_sql}'
-
-
 class SemanticModelService:
     """CRUD for semantic models and their append-only revisions."""
-
-    def __init__(self, settings=None):
-        self.settings = settings
 
     async def list(
         self, db: AsyncSession, principal: Principal, datasource_id: str,
@@ -488,6 +480,25 @@ class SemanticModelService:
         if revision is None:
             raise PlatformError('ANALYSIS_SEMANTIC_INVALID', '语义模型版本缺失', 400)
         return json.loads(revision.definition_json or '{}'), revision
+
+    async def context(
+        self, db: AsyncSession, principal: Principal, datasource,
+        semantic_model_id: str | None,
+    ) -> tuple[str | None, frozenset[str]]:
+        """Resolve an authorised semantic revision and the columns it marks sensitive."""
+        model_id = (semantic_model_id or '').strip()
+        if not model_id:
+            return None, frozenset()
+        model = await self.load(db, principal, model_id)
+        if model.datasource_id != datasource.id or model.status != 'ACTIVE':
+            raise PlatformError(
+                'ANALYSIS_SEMANTIC_INVALID', '语义模型不属于该数据源或已停用', 400,
+            )
+        definition, revision = await self.current_definition(db, model)
+        field_map = build_field_map(definition, parse_structure(datasource.structure_json))
+        return revision.id, frozenset(
+            ref.column for ref in field_map.values() if ref.sensitive
+        )
 
     async def _next_revision_no(self, db: AsyncSession, model_id: str) -> int:
         rows = await db.scalars(select(SemanticModelRevision.revision_no).where(
@@ -529,19 +540,10 @@ class SemanticModelService:
         self, db: AsyncSession, principal: Principal, datasource,
         name: str, definition: Any,
     ) -> SemanticModel:
-        from app.analysis.structure import parse_structure
-
         tables = parse_structure(datasource.structure_json)
         self._ensure_valid(definition, tables)
         owner_id = principal.user_id if principal.kind == 'USER' else None
-        department_id = None
-        if owner_id:
-            from app.auth.entities import UserDepartment
-
-            department_id = await db.scalar(select(UserDepartment.department_id).where(
-                UserDepartment.user_id == owner_id,
-                UserDepartment.is_primary.is_(True),
-            ))
+        department_id = await primary_department(db, owner_id)
         model = SemanticModel(
             organization_id=principal.organization_id,
             department_id=department_id,
@@ -562,8 +564,6 @@ class SemanticModelService:
         self, db: AsyncSession, principal: Principal, datasource,
         model: SemanticModel, definition: Any,
     ) -> SemanticModelRevision:
-        from app.analysis.structure import parse_structure
-
         tables = parse_structure(datasource.structure_json)
         self._ensure_valid(definition, tables)
         revision = await self._append_revision(db, principal, model, definition)
@@ -572,7 +572,5 @@ class SemanticModelService:
         return revision
 
     def validate(self, datasource, definition: Any) -> tuple[bool, list[str]]:
-        from app.analysis.structure import parse_structure
-
         errors = validate_definition(definition, parse_structure(datasource.structure_json))
         return (not errors), errors

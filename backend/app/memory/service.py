@@ -8,22 +8,23 @@ it) and the ``memory.cleanup`` job erases the content and vectors afterwards.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 
 from sqlalchemy import select
 
 from app.api.errors import PlatformError
+from app.auth.departments import primary_department
 from app.auth.entities import now_ms
-from app.auth.principal import Principal
+from app.auth.principal import Principal, require_user
+from app.jobs import leases
 from app.jobs.entities import Job
 from app.knowledge.schemas import JobDTO
 from app.memory.access import (
     memory_predicate,
-    primary_department,
     require_memory,
+    setting_row,
 )
-from app.memory.cleanup import CLEANUP_JOB_KIND, enqueue_cleanup
+from app.memory.cleanup import CLEANUP_JOB_KIND, DAY_MS, enqueue_cleanup
 from app.memory.embedding import enqueue_embed
 from app.memory.entities import (
     MEMORY_ACTIVE,
@@ -32,7 +33,6 @@ from app.memory.entities import (
     MEMORY_PURGED,
     MEMORY_STATUSES,
     MEMORY_TOMBSTONED,
-    ConversationSummary,
     Memory,
     MemoryEmbedding,
     MemorySetting,
@@ -46,7 +46,6 @@ from app.memory.schemas import (
 )
 from app.settings import Settings
 
-DAY_MS = 24 * 60 * 60 * 1000
 DEFAULT_RETENTION_DAYS = 180
 HIDDEN_STATUSES = (MEMORY_TOMBSTONED, MEMORY_PURGED)
 
@@ -55,21 +54,6 @@ HIDDEN_STATUSES = (MEMORY_TOMBSTONED, MEMORY_PURGED)
 class MemoryMutation:
     memory: MemoryDTO
     embed_job_id: str | None = None
-
-
-def _require_user(principal: Principal) -> str:
-    if principal.kind != 'USER' or not principal.user_id:
-        # API keys never receive memory grants, including their own creator's memories.
-        raise PlatformError('AUTH_403', '无权限访问', 403)
-    return principal.user_id
-
-
-def _metadata(raw: str | None) -> dict:
-    try:
-        value = json.loads(raw or '{}')
-    except (TypeError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
 
 
 def memory_dto(row: Memory) -> MemoryDTO:
@@ -84,7 +68,7 @@ def memory_dto(row: Memory) -> MemoryDTO:
         confidence=row.confidence or 0.0,
         status=row.status,
         expires_at=row.expires_at,
-        metadata=_metadata(row.metadata_json),
+        metadata=leases.parse_payload(row.metadata_json),
         create_time=row.create_time,
         update_time=row.update_time,
     )
@@ -104,29 +88,22 @@ def setting_dto(row: MemorySetting | None) -> MemorySettingDTO:
 
 
 class MemoryService:
-    def __init__(self, settings: Settings, database=None):
+    def __init__(self, settings: Settings):
         self.settings = settings
-        self.database = database
 
     @property
     def org_sharing_enabled(self) -> bool:
         return bool(self.settings.memory_org_sharing_enabled)
 
-    async def _setting_row(self, db, principal: Principal) -> MemorySetting | None:
-        user_id = _require_user(principal)
-        return await db.scalar(select(MemorySetting).where(
-            MemorySetting.user_id == user_id,
-            MemorySetting.organization_id == principal.organization_id,
-        ))
-
     async def get_settings(self, db, principal: Principal) -> MemorySettingDTO:
-        return setting_dto(await self._setting_row(db, principal))
+        user_id = require_user(principal)
+        return setting_dto(await setting_row(db, principal.organization_id, user_id))
 
     async def put_settings(
         self, db, principal: Principal, body: MemorySettingInput,
     ) -> MemorySettingDTO:
-        user_id = _require_user(principal)
-        row = await self._setting_row(db, principal)
+        user_id = require_user(principal)
+        row = await setting_row(db, principal.organization_id, user_id)
         if row is None:
             row = MemorySetting(
                 organization_id=principal.organization_id,
@@ -155,7 +132,7 @@ class MemoryService:
         self, db, principal: Principal, *, kind: str | None = None,
         scope: str | None = None, status: str | None = None,
     ) -> list[MemoryDTO]:
-        _require_user(principal)
+        require_user(principal)
         query = select(Memory).where(memory_predicate(
             principal, 'read', org_sharing_enabled=self.org_sharing_enabled,
         ))
@@ -173,17 +150,13 @@ class MemoryService:
         return [memory_dto(row) for row in rows]
 
     async def get_memory(self, db, principal: Principal, memory_id: str) -> MemoryDTO:
-        _require_user(principal)
-        row = require_memory(
-            principal, await db.get(Memory, memory_id), 'read',
-            org_sharing_enabled=self.org_sharing_enabled,
-        )
+        row = await self._owned(db, principal, memory_id, 'read')
         if row.status == MEMORY_PURGED:
             raise PlatformError('MEMORY_NOT_FOUND', '记忆不存在', 404)
         return memory_dto(row)
 
     async def _owned(self, db, principal: Principal, memory_id: str, action: str):
-        _require_user(principal)
+        require_user(principal)
         return require_memory(
             principal, await db.get(Memory, memory_id), action,
             org_sharing_enabled=self.org_sharing_enabled,
@@ -262,7 +235,7 @@ class MemoryService:
     async def clear_memories(
         self, db, principal: Principal,
     ) -> tuple[int, str]:
-        user_id = _require_user(principal)
+        user_id = require_user(principal)
         rows = list(await db.scalars(select(Memory).where(
             Memory.organization_id == principal.organization_id,
             Memory.owner_id == user_id,
@@ -279,7 +252,7 @@ class MemoryService:
         return len(rows), job_id
 
     async def get_cleanup_job(self, db, principal: Principal, job_id: str) -> JobDTO:
-        user_id = _require_user(principal)
+        user_id = require_user(principal)
         job = await db.scalar(select(Job).where(
             Job.id == job_id,
             Job.organization_id == principal.organization_id,
@@ -287,7 +260,7 @@ class MemoryService:
         ))
         if job is None:
             raise PlatformError('COMMON_404', '任务不存在', 404)
-        payload = _metadata(job.payload)
+        payload = leases.parse_payload(job.payload)
         if str(payload.get('ownerId') or '') != user_id and job.creator != user_id:
             raise PlatformError('COMMON_404', '任务不存在', 404)
         return JobDTO(
@@ -300,56 +273,6 @@ class MemoryService:
             error=job.error,
             create_time=job.create_time,
             update_time=job.update_time,
-        )
-
-    # -- summary -------------------------------------------------------------------
-
-    async def upsert_summary(
-        self, db, *, organization_id: str, conversation_id: str,
-        source_seq_start: int, source_seq_end: int, summary: str,
-        schema_version: int | None = None,
-    ) -> ConversationSummary:
-        """Create or replace the summary for a conversation+range.
-
-        The original messages are never deleted: a summary is an additional context
-        fragment, and replacing it only rewrites this derived row.
-        """
-        if source_seq_end < source_seq_start:
-            raise PlatformError('COMMON_400', '摘要序列范围无效', 400)
-        row = await db.scalar(select(ConversationSummary).where(
-            ConversationSummary.conversation_id == conversation_id,
-            ConversationSummary.source_seq_start == source_seq_start,
-            ConversationSummary.source_seq_end == source_seq_end,
-        ))
-        version = schema_version or self.settings.memory_summary_schema_version
-        if row is None:
-            row = ConversationSummary(
-                organization_id=organization_id,
-                conversation_id=conversation_id,
-                source_seq_start=source_seq_start,
-                source_seq_end=source_seq_end,
-            )
-            db.add(row)
-        row.summary = summary
-        row.schema_version = version
-        row.status = 'ACTIVE'
-        await db.flush()
-        return row
-
-    async def latest_summary(
-        self, db, conversation_id: str,
-    ) -> ConversationSummary | None:
-        return await db.scalar(
-            select(ConversationSummary)
-            .where(
-                ConversationSummary.conversation_id == conversation_id,
-                ConversationSummary.status == 'ACTIVE',
-            )
-            .order_by(
-                ConversationSummary.source_seq_end.desc(),
-                ConversationSummary.update_time.desc(),
-            )
-            .limit(1)
         )
 
     # -- helpers -------------------------------------------------------------------

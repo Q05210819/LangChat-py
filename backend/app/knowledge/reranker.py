@@ -14,8 +14,6 @@ import httpx
 from app.api.errors import PlatformError
 from app.settings import Settings
 
-RERANKER_MODES = frozenset({'OFF', 'OPTIONAL', 'REQUIRED'})
-
 
 def _endpoint(settings: Settings) -> str:
     base = (settings.reranker_url or '').strip().rstrip('/')

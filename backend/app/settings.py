@@ -108,7 +108,6 @@ class Settings(BaseSettings):
     job_soft_timeout_seconds: int = Field(default=540, gt=0)
     job_hard_timeout_seconds: int = Field(default=600, gt=0)
     job_visibility_timeout_seconds: int = Field(default=900, gt=0)
-    job_poll_seconds: float = Field(default=2, gt=0)
     jobs_inline_worker: bool = True
     job_inline_concurrency: int = Field(default=2, gt=0, le=64)
     celery_enabled: bool = False
@@ -188,18 +187,13 @@ class Settings(BaseSettings):
     workflow_max_expression_depth: int = Field(default=8, gt=0, le=64)
     workflow_max_operands: int = Field(default=32, gt=0, le=256)
     workflow_max_top_k: int = Field(default=50, gt=0, le=500)
-    # Security defaults (§1.4): terminal run events live 90 days, terminal checkpoints 7.
-    run_event_retention_seconds: int = Field(default=90 * 86400, gt=0)
-    workflow_checkpoint_retention_seconds: int = Field(default=7 * 86400, gt=0)
     # M4 long-term memory. Extraction stays off unless a user opts in through settings;
     # organization sharing additionally requires this explicit administrator policy.
     memory_default_retention_days: int = Field(default=180, gt=0, le=3650)
     memory_org_sharing_enabled: bool = False
     memory_extract_max_candidates: int = Field(default=20, gt=0, le=200)
     memory_embedding_model_id: str = ''
-    memory_embedding_dimension: int = Field(default=0, ge=0, le=100000)
     memory_cleanup_batch_size: int = Field(default=100, gt=0, le=1000)
-    memory_context_budget_ratio: float = Field(default=0.15, gt=0, le=1)
     memory_summary_schema_version: int = Field(default=1, gt=0)
     # M5 WS8 governance. External moderation is fail-closed: an empty URL means the
     # provider is not deployed, and any request that requires it is blocked rather than
@@ -329,7 +323,6 @@ class Settings(BaseSettings):
     # the response body once; the database keeps its SHA-256 hash.
     dsar_download_ttl_seconds: int = Field(default=3600, gt=0, le=2_592_000)
     dsar_export_chunk_rows: int = Field(default=500, gt=0, le=100_000)
-    tenant_metrics_flush_seconds: int = Field(default=30, gt=0, le=3600)
     tenant_metrics_retention_days: int = Field(default=30, gt=0, le=3650)
     tenant_backup_chunk_rows: int = Field(default=1000, gt=0, le=1_000_000)
     tenant_backup_max_seconds: int = Field(default=3600, gt=0, le=86400)

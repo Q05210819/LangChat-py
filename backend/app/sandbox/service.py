@@ -12,17 +12,17 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import AsyncIterator
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import PlatformError
-from app.auth.entities import UserDepartment, now_ms
+from app.auth.departments import primary_department
+from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize, register_resource
-from app.auth.principal import Principal
+from app.auth.principal import Principal, require_user
 from app.files.entities import StoredFile
-from app.files.service import FileService, UploadMetadata
+from app.files.service import FileService, UploadMetadata, _iter_bytes
 from app.jobs import leases
 from app.jobs.entities import Job
 from app.jobs.registry import JobContext, JobResult
@@ -37,13 +37,6 @@ from app.workspace.service import WorkspaceService
 SANDBOX_JOB_KIND = 'sandbox.exec'
 
 register_resource('sandbox_execution', SandboxExecution)
-
-
-def _iter_bytes(data: bytes) -> AsyncIterator[bytes]:
-    async def generator():
-        for start in range(0, len(data), 64 * 1024):
-            yield data[start:start + 64 * 1024]
-    return generator()
 
 
 class SandboxService:
@@ -84,22 +77,13 @@ class SandboxService:
             artifact_file_ids=artifact_ids,
         )
 
-    async def _department(self, db: AsyncSession, user_id: str | None) -> str | None:
-        if not user_id:
-            return None
-        return await db.scalar(select(UserDepartment.department_id).where(
-            UserDepartment.user_id == user_id,
-            UserDepartment.is_primary.is_(True),
-        ))
-
     # ---- Submit -------------------------------------------------------------
     async def execute(
         self, db: AsyncSession, principal: Principal, body: SandboxExecuteInput,
     ) -> SandboxExecution:
         if not self.settings.sandbox_enabled:
             raise PlatformError('SANDBOX_DISABLED', '代码执行未启用', 503)
-        if principal.kind != 'USER' or not principal.user_id:
-            raise PlatformError('AUTH_403', '无权限执行代码', 403)
+        require_user(principal, message='无权限执行代码')
         language = (body.language or 'python').strip().lower()
         if language not in SANDBOX_LANGUAGES:
             raise PlatformError('SANDBOX_LANGUAGE_UNSUPPORTED', '仅支持受限 Python', 400)
@@ -142,7 +126,7 @@ class SandboxService:
         execution = SandboxExecution(
             organization_id=principal.organization_id,
             owner_id=principal.user_id,
-            department_id=await self._department(db, principal.user_id),
+            department_id=await primary_department(db, principal.user_id),
             workspace_id=workspace.id,
             run_id=body.run_id,
             image_profile=image,
@@ -196,16 +180,14 @@ class SandboxService:
     async def run_claimed(self, context: JobContext) -> JobResult:
         execution_id = str(context.payload.get('executionId') or '')
         script = str(context.payload.get('script') or '')
+        lease = leases.JobLease.from_context(context)
         async with self.database.sessions.begin() as db:
             job = await db.get(Job, context.job_id)
-            if (
-                job is None or job.status != 'running'
-                or job.attempt_token != context.attempt_token
-            ):
+            if not leases.still_owned(job, lease):
                 return JobResult(status='skipped')
             execution = await db.get(SandboxExecution, execution_id)
             if execution is None or execution.organization_id != context.organization_id:
-                await leases.fail_job(db, lease=_lease(context), error='执行记录不存在',
+                await leases.fail_job(db, lease=lease, error='执行记录不存在',
                                       permanent=True)
                 return JobResult(status='failed')
             execution.status = 'RUNNING'
@@ -217,7 +199,7 @@ class SandboxService:
             result = await self.runner.run(image=image, script=script)
         except SandboxRuntimeError as exc:
             await self._finish(
-                context, execution_id,
+                lease, execution_id,
                 status='FAILED', error_code=exc.code, exit_code=None,
                 output=None, truncated=False,
             )
@@ -233,23 +215,19 @@ class SandboxService:
         else:
             status, error_code = 'FAILED', 'SANDBOX_EXIT_NONZERO'
         await self._finish(
-            context, execution_id, status=status, error_code=error_code,
+            lease, execution_id, status=status, error_code=error_code,
             exit_code=result.exit_code, output=output, truncated=truncated,
         )
         return JobResult(status='handled')
 
     async def _finish(
-        self, context: JobContext, execution_id: str, *, status: str,
+        self, lease: leases.JobLease, execution_id: str, *, status: str,
         error_code: str | None, exit_code: int | None,
         output: bytes | None, truncated: bool,
     ) -> None:
-        lease = _lease(context)
         async with self.database.sessions.begin() as db:
-            job = await db.get(Job, context.job_id)
-            if (
-                job is None or job.status != 'running'
-                or job.attempt_token != context.attempt_token
-            ):
+            job = await db.get(Job, lease.job_id)
+            if not leases.still_owned(job, lease):
                 # Lease lost to another worker: do not double-write.
                 return
             execution = await db.get(SandboxExecution, execution_id)
@@ -290,15 +268,6 @@ class SandboxService:
                 await leases.fail_job(
                     db, lease=lease, error=error_code or '执行失败', permanent=True,
                 )
-
-
-def _lease(context: JobContext) -> leases.JobLease:
-    return leases.JobLease(
-        job_id=context.job_id,
-        attempt=context.attempt,
-        attempt_token=context.attempt_token,
-        worker_id=context.worker_id,
-    )
 
 
 class SandboxExecJobHandler:

@@ -65,9 +65,3 @@ class MemoryClearResult(PlatformDTO):
 class MemoryDeleteResult(PlatformDTO):
     deleted: bool
     cleanup_job_id: str
-
-
-class MemoryListQuery(PlatformDTO):
-    kind: MemoryKind | None = None
-    scope: MemoryScope | None = None
-    status: str | None = None

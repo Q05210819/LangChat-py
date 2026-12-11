@@ -28,9 +28,5 @@ class StoredFile(Identity, Audit, Base):
     resource_id: Mapped[str | None] = mapped_column(String(50))
     revoked_at: Mapped[int | None] = mapped_column(BigInteger, index=True)
 
-    @property
-    def is_revoked(self) -> bool:
-        return self.revoked_at is not None
-
 
 __all__ = ['StoredFile', 'now_ms']

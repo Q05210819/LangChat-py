@@ -46,18 +46,24 @@ def mask_key(raw: str) -> str:
     return f'{raw[:10]}****{raw[-4:]}'
 
 
+_RUN_GRANT = 'agent:run:'
+
+
+def _trim(value: str | None, limit: int) -> str | None:
+    return (value or '').strip()[:limit] or None
+
+
 def bound_agent_id(principal: Principal) -> str:
     """Return the single agent a key principal may route to."""
-    prefix = 'agent:run:'
     for grant in principal.grants:
-        if grant.startswith(prefix):
-            return grant[len(prefix):]
+        if grant.startswith(_RUN_GRANT):
+            return grant[len(_RUN_GRANT):]
     raise PlatformError('AUTH_403', '无权限访问', 403)
 
 
 def definition_grants(agent_id: str, definition: dict[str, Any]) -> frozenset[str]:
     """Grant exactly the resources resolved from one immutable revision."""
-    grants = {f'agent:run:{agent_id}'}
+    grants = {f'{_RUN_GRANT}{agent_id}'}
     for knowledge_id in definition.get('knowledgeIds') or []:
         grants.add(f'knowledge:use:{knowledge_id}')
         grants.add(f'knowledge:read:{knowledge_id}')
@@ -130,8 +136,8 @@ class AgentApiKeyService:
         row = AgentApiKey(
             organization_id=principal.organization_id,
             agent_id=agent.id,
-            name=(body.name or '').strip()[:100],
-            remark=(body.remark or '').strip()[:500] or None,
+            name=_trim(body.name, 100) or '',
+            remark=_trim(body.remark, 500),
             key_hash=key_hash(raw),
             key_hint=mask_key(raw),
             status='ENABLED',
@@ -209,9 +215,9 @@ class AgentApiKeyService:
     ) -> bool:
         row = await self._owned_key(db, principal, key_id)
         if body.name is not None:
-            row.name = body.name.strip()[:100]
+            row.name = _trim(body.name, 100) or ''
         if body.remark is not None:
-            row.remark = body.remark.strip()[:500] or None
+            row.remark = _trim(body.remark, 500)
         if body.status is not None:
             status = body.status.strip().upper()
             if status not in STATUSES:
@@ -292,5 +298,5 @@ class AgentApiKeyService:
             organization_id=organization_id,
             user_id=user_id,
             permissions=frozenset(),
-            grants=frozenset({f'agent:run:{agent_id}'}),
+            grants=frozenset({f'{_RUN_GRANT}{agent_id}'}),
         )

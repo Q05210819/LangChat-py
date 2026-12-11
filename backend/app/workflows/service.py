@@ -19,8 +19,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.entities import Agent, AgentRevision
 from app.api.errors import PlatformError
 from app.auth.data_scope import visible_predicate
-from app.auth.entities import UserDepartment, now_ms
+from app.auth.departments import primary_department
+from app.auth.entities import now_ms
 from app.auth.policy import Principal, ResourceRef, authorize
+from app.auth.principal import require_user
 from app.settings import Settings
 from app.workflows.entities import (
     WORKFLOW_STATUSES,
@@ -43,17 +45,10 @@ from app.workflows.schemas import (
 )
 from app.workflows.validator import (
     WorkflowLimits,
+    _value_matches,
     definition_variables,
     validate_definition,
 )
-
-TEMPLATE_STATUSES = frozenset({'DRAFT', 'PUBLISHED', 'DISABLED'})
-
-
-def _user(principal: Principal) -> str:
-    if principal.kind != 'USER' or not principal.user_id:
-        raise PlatformError('AUTH_403', '无权限访问', 403)
-    return principal.user_id
 
 
 def _bad(message: str):
@@ -84,26 +79,18 @@ def default_definition() -> dict[str, Any]:
     }
 
 
-def _value_matches(value: Any, kind: str) -> bool:
-    if kind in ('STRING', 'FILE_REF'):
-        return isinstance(value, str)
-    if kind == 'INTEGER':
-        return isinstance(value, int) and not isinstance(value, bool)
-    if kind == 'NUMBER':
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
-    if kind == 'BOOLEAN':
-        return isinstance(value, bool)
-    if kind == 'ARRAY':
-        return isinstance(value, list)
-    if kind == 'OBJECT':
-        return isinstance(value, dict)
-    return False
+def _upper_choice(values: dict, field: str, allowed, label: str) -> None:
+    if field in values and values[field] is not None:
+        choice = str(values[field]).strip().upper()
+        if choice not in allowed:
+            _bad(f'{label} {choice}')
+        values[field] = choice
 
 
-async def _primary_department(db: AsyncSession, user_id: str) -> str | None:
-    return await db.scalar(select(UserDepartment.department_id).where(
-        UserDepartment.user_id == user_id,
-        UserDepartment.is_primary.is_(True),
+async def _scoped(db: AsyncSession, principal: Principal, model, entity_id: str):
+    return await db.scalar(select(model).where(
+        model.id == entity_id,
+        model.organization_id == principal.organization_id,
     ))
 
 
@@ -143,15 +130,9 @@ class WorkflowService:
             create_time=revision.create_time,
         )
 
-    async def _scoped(self, db: AsyncSession, principal: Principal, workflow_id: str):
-        return await db.scalar(select(Workflow).where(
-            Workflow.id == workflow_id,
-            Workflow.organization_id == principal.organization_id,
-        ))
-
     async def load_visible(self, db, principal, workflow_id) -> Workflow:
-        _user(principal)
-        row = await self._scoped(db, principal, workflow_id)
+        require_user(principal)
+        row = await _scoped(db, principal, Workflow, workflow_id)
         if row is None:
             raise PlatformError('COMMON_404', '工作流不存在', 404)
         allowed = await db.scalar(select(Workflow.id).where(
@@ -163,8 +144,8 @@ class WorkflowService:
         return row
 
     async def load_owned(self, db, principal, workflow_id) -> Workflow:
-        user_id = _user(principal)
-        row = await self._scoped(db, principal, workflow_id)
+        user_id = require_user(principal)
+        row = await _scoped(db, principal, Workflow, workflow_id)
         if row is None:
             raise PlatformError('COMMON_404', '工作流不存在', 404)
         if row.owner_id != user_id:
@@ -172,29 +153,21 @@ class WorkflowService:
         return row
 
     async def list(self, db: AsyncSession, principal: Principal) -> list[Workflow]:
-        _user(principal)
+        require_user(principal)
         rows = await db.scalars(select(Workflow).where(
             await visible_predicate(db, Workflow, principal, 'read', kind='workflow'),
         ).order_by(Workflow.create_time.desc(), Workflow.id))
         return list(rows)
 
     def _validated_meta(self, values: dict) -> dict:
-        if 'visibility' in values and values['visibility'] is not None:
-            visibility = str(values['visibility']).strip().upper()
-            if visibility not in WORKFLOW_VISIBILITIES:
-                _bad(f'未知可见范围 {visibility}')
-            values['visibility'] = visibility
-        if 'status' in values and values['status'] is not None:
-            status = str(values['status']).strip().upper()
-            if status not in WORKFLOW_STATUSES:
-                _bad(f'未知状态 {status}')
-            values['status'] = status
+        _upper_choice(values, 'visibility', WORKFLOW_VISIBILITIES, '未知可见范围')
+        _upper_choice(values, 'status', WORKFLOW_STATUSES, '未知状态')
         return values
 
     async def create(
         self, db: AsyncSession, principal: Principal, body: WorkflowInput,
     ) -> Workflow:
-        owner_id = _user(principal)
+        owner_id = require_user(principal)
         values = self._validated_meta(body.model_dump(exclude_unset=True, by_alias=False))
         name = str(values.get('name') or '').strip()
         if not name:
@@ -203,7 +176,7 @@ class WorkflowService:
         await self._validated_definition(db, principal, definition)
         row = Workflow(
             organization_id=principal.organization_id, owner_id=owner_id,
-            department_id=await _primary_department(db, owner_id), name=name,
+            department_id=await primary_department(db, owner_id), name=name,
             description=values.get('description'),
             visibility=values.get('visibility', 'PRIVATE'),
             status=values.get('status', 'DRAFT'),
@@ -438,19 +411,11 @@ class WorkflowService:
             create_time=revision.create_time,
         )
 
-    async def _template_scoped(
-        self, db: AsyncSession, principal: Principal, template_id: str,
-    ):
-        return await db.scalar(select(WorkflowTemplate).where(
-            WorkflowTemplate.id == template_id,
-            WorkflowTemplate.organization_id == principal.organization_id,
-        ))
-
     async def load_template_visible(
         self, db, principal, template_id,
     ) -> WorkflowTemplate:
-        _user(principal)
-        row = await self._template_scoped(db, principal, template_id)
+        require_user(principal)
+        row = await _scoped(db, principal, WorkflowTemplate, template_id)
         if row is None:
             raise PlatformError('COMMON_404', '工作流模板不存在', 404)
         allowed = await db.scalar(select(WorkflowTemplate.id).where(
@@ -466,8 +431,8 @@ class WorkflowService:
     async def load_template_owned(
         self, db, principal, template_id,
     ) -> WorkflowTemplate:
-        user_id = _user(principal)
-        row = await self._template_scoped(db, principal, template_id)
+        user_id = require_user(principal)
+        row = await _scoped(db, principal, WorkflowTemplate, template_id)
         if row is None:
             raise PlatformError('COMMON_404', '工作流模板不存在', 404)
         if row.owner_id != user_id:
@@ -477,7 +442,7 @@ class WorkflowService:
     async def list_templates(
         self, db: AsyncSession, principal: Principal,
     ) -> list[WorkflowTemplate]:
-        _user(principal)
+        require_user(principal)
         rows = await db.scalars(select(WorkflowTemplate).where(
             await visible_predicate(
                 db, WorkflowTemplate, principal, 'read', kind='workflow_template',
@@ -485,24 +450,16 @@ class WorkflowService:
         ).order_by(WorkflowTemplate.create_time.desc(), WorkflowTemplate.id))
         return list(rows)
 
-    def _template_meta(self, values: dict) -> dict:
-        if 'visibility' in values and values['visibility'] is not None:
-            visibility = str(values['visibility']).strip().upper()
-            if visibility not in WORKFLOW_VISIBILITIES:
-                _bad(f'未知可见范围 {visibility}')
-            values['visibility'] = visibility
-        if 'status' in values and values['status'] is not None:
-            status = str(values['status']).strip().upper()
-            if status not in TEMPLATE_STATUSES:
-                _bad(f'未知状态 {status}')
-            values['status'] = status
+    def _validated_meta(self, values: dict) -> dict:
+        _upper_choice(values, 'visibility', WORKFLOW_VISIBILITIES, '未知可见范围')
+        _upper_choice(values, 'status', WORKFLOW_STATUSES, '未知状态')
         return values
 
     async def create_template(
         self, db: AsyncSession, principal: Principal, body: WorkflowTemplateInput,
     ) -> WorkflowTemplate:
-        owner_id = _user(principal)
-        values = self._template_meta(body.model_dump(exclude_unset=True, by_alias=False))
+        owner_id = require_user(principal)
+        values = self._validated_meta(body.model_dump(exclude_unset=True, by_alias=False))
         name = str(values.get('name') or '').strip()
         if not name:
             _bad('name 不能为空')
@@ -510,7 +467,7 @@ class WorkflowService:
         await self._validated_definition(db, principal, definition)
         row = WorkflowTemplate(
             organization_id=principal.organization_id, owner_id=owner_id,
-            department_id=await _primary_department(db, owner_id), name=name,
+            department_id=await primary_department(db, owner_id), name=name,
             category=values.get('category'),
             visibility=values.get('visibility', 'PRIVATE'),
             status=values.get('status', 'DRAFT'),
@@ -526,7 +483,7 @@ class WorkflowService:
         body: WorkflowTemplateInput,
     ) -> WorkflowTemplate:
         row = await self.load_template_owned(db, principal, template_id)
-        values = self._template_meta(body.model_dump(exclude_unset=True, by_alias=False))
+        values = self._validated_meta(body.model_dump(exclude_unset=True, by_alias=False))
         if 'name' in values:
             name = str(values['name'] or '').strip()
             if not name:

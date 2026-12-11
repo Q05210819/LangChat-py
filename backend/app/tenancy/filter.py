@@ -17,7 +17,6 @@ migration 0029 additionally enforces RLS as defense in depth.
 Tests that predate enforcement opt out by flipping ``TENANCY_ENFORCE`` in
 ``tests/conftest.py``; the dedicated enforcement tests turn it back on.
 """
-import logging
 from typing import Any
 
 from sqlalchemy import event
@@ -27,8 +26,6 @@ from app.api.errors import PlatformError
 from app.tenancy.context import TenantContext, current
 from app.tenancy.registry import TENANT_MODELS
 
-logger = logging.getLogger(__name__)
-
 # Strict enforcement is the product default. Only tests/deployments that have not yet
 # migrated their call sites would turn this off, and doing so is loudly logged.
 TENANCY_ENFORCE = True
@@ -36,27 +33,14 @@ TENANCY_ENFORCE = True
 
 def _assigned_mappers(execute_state: Any) -> list:
     """Every mapped class involved in the statement (primary first)."""
-    mappers = []
-    for mapper in getattr(execute_state, 'all_mappers', None) or ():
-        if mapper is not None and mapper not in mappers:
-            mappers.append(mapper)
+    mappers = [
+        mapper for mapper in (getattr(execute_state, 'all_mappers', None) or ())
+        if mapper is not None
+    ]
     primary = execute_state.bind_mapper
-    if primary is not None and primary not in mappers:
+    if primary is not None:
         mappers.insert(0, primary)
-    return mappers
-
-
-def _tenant_mappers(mappers: list) -> list:
-    return [mapper for mapper in mappers if mapper.class_ in TENANT_MODELS]
-
-
-def _raise_missing_context(mapper) -> None:
-    table = mapper.class_.__table__.name
-    raise PlatformError(
-        'TENANCY_CONTEXT_MISSING',
-        f'Tenant context is required to access {table}; no organization was set',
-        500,
-    )
+    return list(dict.fromkeys(mappers))
 
 
 def _apply_context_filter(execute_state: Any, mapper, context: TenantContext) -> None:
@@ -80,23 +64,23 @@ def tenant_filtering_listener(execute_state: Any) -> None:
     if execute_state.is_column_load or execute_state.is_relationship_load:
         return
 
-    mappers = _tenant_mappers(_assigned_mappers(execute_state))
+    mappers = [
+        mapper for mapper in _assigned_mappers(execute_state)
+        if mapper.class_ in TENANT_MODELS
+    ]
     if not mappers:
         return
 
     context = current()
     if context is None:
-        _raise_missing_context(mappers[0])
+        table = mappers[0].class_.__table__.name
+        raise PlatformError(
+            'TENANCY_CONTEXT_MISSING',
+            f'Tenant context is required to access {table}; no organization was set',
+            500,
+        )
     if context.is_bypass:
         return
 
     for mapper in mappers:
         _apply_context_filter(execute_state, mapper, context)
-
-
-def install_tenant_filter() -> None:
-    """Install the tenant-filtering event listener (called from ``app/main.py``)."""
-    if TENANCY_ENFORCE:
-        logger.info('Tenant filtering is ENABLED (fail-closed enforcement)')
-    else:
-        logger.warning('Tenant filtering is DISABLED (legacy/test mode)')

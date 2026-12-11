@@ -24,7 +24,7 @@ router = APIRouter(prefix='/api/v1/aigc', tags=['memory'])
 
 
 def service(request: Request) -> MemoryService:
-    return MemoryService(request.app.state.settings, request.app.state.database)
+    return MemoryService(request.app.state.settings)
 
 
 @router.get('/memory')

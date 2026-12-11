@@ -20,6 +20,7 @@ import sys
 from sqlalchemy import select
 
 from app.db import Database
+from app.jobs import leases
 from app.jobs.celery_app import celery_app
 from app.jobs.entities import Job
 from app.knowledge.indexing import IndexingService
@@ -61,10 +62,7 @@ async def _index_document(job_id: str, worker_id: str, settings: Settings) -> di
                 )
         if organization_id is None:
             return {'status': 'skipped', 'reason': 'job not found'}
-        if (
-            caller is not None and not caller.is_bypass
-            and caller.organization_id != organization_id
-        ):
+        if leases.foreign_tenant(caller, organization_id):
             logger.warning('refusing to run job %s outside its tenant', job_id)
             return {'status': 'skipped', 'reason': 'job belongs to another organization'}
         service = IndexingService(settings, database)
@@ -81,32 +79,30 @@ async def _index_document(job_id: str, worker_id: str, settings: Settings) -> di
         await database.close()
 
 
-@celery_app.task(name='langnexa.index_document', bind=True)
-def index_document(self, job_id: str) -> dict:
+def _run(self, fn, job_id: str) -> dict:
     settings = Settings()
     worker_id = (self.request.hostname or 'celery')[:100]
-    return run_async(_index_document(job_id, worker_id, settings))
+    return run_async(fn(job_id, worker_id, settings))
+
+
+@celery_app.task(name='langnexa.index_document', bind=True)
+def index_document(self, job_id: str) -> dict:
+    return _run(self, _index_document, job_id)
 
 
 @celery_app.task(name='langnexa.reparse_document', bind=True)
 def reparse_document(self, job_id: str) -> dict:
-    settings = Settings()
-    worker_id = (self.request.hostname or 'celery')[:100]
-    return run_async(_run_registered_job(job_id, worker_id, settings))
+    return _run(self, _run_registered_job, job_id)
 
 
 @celery_app.task(name='langnexa.generate_media', bind=True)
 def generate_media(self, job_id: str) -> dict:
-    settings = Settings()
-    worker_id = (self.request.hostname or 'celery')[:100]
-    return run_async(_run_registered_job(job_id, worker_id, settings))
+    return _run(self, _run_registered_job, job_id)
 
 
 @celery_app.task(name='langnexa.run_sandbox', bind=True)
 def run_sandbox(self, job_id: str) -> dict:
-    settings = Settings()
-    worker_id = (self.request.hostname or 'celery')[:100]
-    return run_async(_run_registered_job(job_id, worker_id, settings))
+    return _run(self, _run_registered_job, job_id)
 
 
 async def _retention_cleanup(settings: Settings) -> dict:

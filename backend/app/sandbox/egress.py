@@ -10,10 +10,8 @@ can refuse hostnames that resolve into private/loopback space (SSRF defence-in-d
 
 from __future__ import annotations
 
-import asyncio
 import ipaddress
 import re
-import socket
 from dataclasses import dataclass
 
 from app.api.errors import PlatformError
@@ -73,37 +71,3 @@ def parse_egress_allowlist(entries: list[str] | tuple[str, ...]) -> list[EgressR
             seen.add(key)
             rules.append(EgressRule(host=host, port=port))
     return rules
-
-
-def _resolved_addresses(host: str) -> list[str]:
-    infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
-    return [info[4][0] for info in infos]
-
-
-async def resolve_egress(rules: list[EgressRule]) -> dict[str, list[str]]:
-    """Resolve every allowed host and reject private/loopback/link-local targets."""
-    resolved: dict[str, list[str]] = {}
-    loop = asyncio.get_running_loop()
-    for rule in rules:
-        try:
-            addresses = await loop.run_in_executor(None, _resolved_addresses, rule.host)
-        except OSError as exc:
-            raise PlatformError(
-                'SANDBOX_EGRESS_UNRESOLVED', f'无法解析 {rule.host}', 400,
-            ) from exc
-        if not addresses:
-            raise PlatformError(
-                'SANDBOX_EGRESS_UNRESOLVED', f'无法解析 {rule.host}', 400,
-            )
-        for address in addresses:
-            ip = ipaddress.ip_address(address)
-            if (
-                ip.is_private or ip.is_loopback or ip.is_link_local
-                or ip.is_multicast or ip.is_reserved or ip.is_unspecified
-            ):
-                raise PlatformError(
-                    'SANDBOX_EGRESS_UNSAFE',
-                    f'{rule.host} 解析到受限地址', 400,
-                )
-        resolved[rule.host] = addresses
-    return resolved

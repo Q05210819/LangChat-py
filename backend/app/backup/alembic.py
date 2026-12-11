@@ -41,4 +41,4 @@ def alembic_head(script_dir: str | None = None) -> str:
     return ','.join(heads)
 
 
-__all__ = ['AlembicHeadError', 'BACKEND_ROOT', 'MIGRATIONS_DIR', 'alembic_head']
+__all__ = ['AlembicHeadError', 'MIGRATIONS_DIR', 'alembic_head']

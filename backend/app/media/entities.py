@@ -13,9 +13,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.auth.entities import Audit, Identity
 from app.db import Base
 
-MEDIA_TASK_STATUSES = frozenset({'QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED'})
-MEDIA_MODALITIES = frozenset({'IMAGE', 'OCR', 'VIDEO'})
-
 
 class MediaTask(Identity, Audit, Base):
     __tablename__ = 'aigc_media_task'

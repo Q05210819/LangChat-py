@@ -27,10 +27,13 @@ class RunContext:
     client: httpx.AsyncClient
     knowledge_ids: tuple[str, ...] = ()
     retrieval: object | None = None
-    tool_specs: tuple[ToolSpec, ...] = ()
     tools: ToolRegistry | None = None
     mcp_servers: tuple[McpServer, ...] = ()
     mcp_manager: McpManager | None = None
+
+    @property
+    def tool_specs(self) -> tuple[ToolSpec, ...]:
+        return tuple(self.tools.specs()) if self.tools is not None else ()
 
 
 def _same(left: ModelMessage, right: ModelMessage) -> bool:

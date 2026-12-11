@@ -160,15 +160,8 @@ class McpService:
         return {str(name): str(cid) for name, cid in refs.items()}
 
     @staticmethod
-    def _ref_for(refs: dict[str, str], name: str) -> str | None:
-        for existing, cid in refs.items():
-            if existing.lower() == name.lower():
-                return cid
-        return None
-
-    @staticmethod
-    def _legacy_value(legacy: dict[str, str], name: str) -> str | None:
-        for existing, value in legacy.items():
+    def _ci_get(mapping: dict[str, str], name: str) -> str | None:
+        for existing, value in mapping.items():
             if existing.lower() == name.lower():
                 return value
         return None
@@ -284,11 +277,11 @@ class McpService:
         stored: dict[str, str] = {}
         for name, value in incoming.items():
             if value == MASK:
-                cid = self._ref_for(existing_refs, name)
+                cid = self._ci_get(existing_refs, name)
                 if cid is not None:
                     stored[name] = cid
                     continue
-                original = self._legacy_value(legacy, name)
+                original = self._ci_get(legacy, name)
                 if original is None:
                     raise PlatformError(
                         'MCP_CONFIG_INVALID', f'无法解析脱敏字段 {name} 的原值', 400,

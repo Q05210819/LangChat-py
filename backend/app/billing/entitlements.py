@@ -228,9 +228,6 @@ async def status_gate(db, organization_id: str) -> Subscription | None:
     return subscription
 
 
-ensure_status = status_gate
-
-
 # --- Counter reads -----------------------------------------------------------
 
 
@@ -476,7 +473,6 @@ __all__ = [
     'counter_used',
     'current_used',
     'enforce_rate_limit',
-    'ensure_status',
     'get_quota',
     'metric_label',
     'plan_features',

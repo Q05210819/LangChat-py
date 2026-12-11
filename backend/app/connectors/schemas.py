@@ -10,14 +10,6 @@ from pydantic import Field, field_validator
 from app.api.errors import PlatformDTO
 
 
-class OpenApiOperationInput(PlatformDTO):
-    operation_key: str = Field(min_length=1, max_length=500)
-    tool_name: str | None = Field(default=None, max_length=64)
-    enabled: bool | None = None
-    approval_required: bool | None = None
-    side_effect_class: Literal['READ', 'WRITE'] | None = None
-
-
 class OpenApiConnectorInput(PlatformDTO):
     name: str = Field(min_length=1, max_length=200)
     base_url: str = Field(min_length=1, max_length=2000)
@@ -179,11 +171,3 @@ class A2APeerDTO(PlatformDTO):
     updater: str | None = None
     create_time: int
     update_time: int
-
-
-class A2ADiscoveryResult(PlatformDTO):
-    peer_id: str
-    card_hash: str
-    protocol_version: str
-    skills: list[A2ASkillDTO] = []
-    allowed_skills: list[str] = []

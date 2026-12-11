@@ -15,13 +15,13 @@ from app.agents.entities import APP_TYPES, Agent, AgentRevision
 from app.agents.schemas import AgentDTO, AgentInput
 from app.api.errors import PlatformError
 from app.auth.data_scope import visible_predicate
-from app.auth.entities import UserDepartment, now_ms
+from app.auth.departments import primary_department
+from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize, register_resource
-from app.auth.principal import Principal
+from app.auth.principal import Principal, require_user
 from app.knowledge.entities import KnowledgeBase
 from app.mcp.entities import McpServer
 from app.models.entities import Model
-from app.models.service import ModelService
 from app.prompts.entities import PromptTemplate, PromptTemplateRevision
 from app.settings import Settings
 from app.skills.entities import Skill
@@ -94,19 +94,6 @@ class ResolvedAgent:
     definition: dict
 
 
-def _user(principal: Principal) -> str:
-    if principal.kind != 'USER' or not principal.user_id:
-        raise PlatformError('AUTH_403', '无权限访问', 403)
-    return principal.user_id
-
-
-async def _primary_department(db: AsyncSession, user_id: str) -> str | None:
-    return await db.scalar(select(UserDepartment.department_id).where(
-        UserDepartment.user_id == user_id,
-        UserDepartment.is_primary.is_(True),
-    ))
-
-
 async def _scoped(db: AsyncSession, principal: Principal, agent_id: str) -> Agent | None:
     return await db.scalar(select(Agent).where(
         Agent.id == agent_id,
@@ -117,7 +104,6 @@ async def _scoped(db: AsyncSession, principal: Principal, agent_id: str) -> Agen
 class AgentService:
     def __init__(self, settings: Settings):
         self.settings = settings
-        self.models = ModelService(settings)
 
     def dto(self, row: Agent) -> AgentDTO:
         return AgentDTO(
@@ -147,7 +133,7 @@ class AgentService:
         )
 
     async def load_visible(self, db: AsyncSession, principal: Principal, agent_id: str) -> Agent:
-        _user(principal)
+        require_user(principal)
         row = await db.scalar(select(Agent).where(
             Agent.id == agent_id,
             Agent.organization_id == principal.organization_id,
@@ -160,7 +146,7 @@ class AgentService:
         return row
 
     async def load_owned(self, db: AsyncSession, principal: Principal, agent_id: str) -> Agent:
-        user_id = _user(principal)
+        user_id = require_user(principal)
         row = await _scoped(db, principal, agent_id)
         if row is None:
             raise PlatformError('COMMON_404', '智能体不存在', 404)
@@ -169,7 +155,7 @@ class AgentService:
         return row
 
     async def list(self, db: AsyncSession, principal: Principal) -> list[Agent]:
-        _user(principal)
+        require_user(principal)
         rows = await db.scalars(select(Agent).where(
             Agent.organization_id == principal.organization_id,
             await visible_predicate(db, Agent, principal, 'read', kind='agent'),
@@ -365,12 +351,12 @@ class AgentService:
     async def create(
         self, db: AsyncSession, principal: Principal, body: AgentInput,
     ) -> Agent:
-        owner_id = _user(principal)
+        owner_id = require_user(principal)
         values = self._validated(body, None)
         await self._check_references(db, principal, values, None)
         row = Agent(
             organization_id=principal.organization_id, owner_id=owner_id,
-            department_id=await _primary_department(db, owner_id),
+            department_id=await primary_department(db, owner_id),
             creator=principal.subject_id, updater=principal.subject_id,
         )
         for key, value in values.items():
@@ -435,7 +421,7 @@ async def resolve_agent(
             raise PlatformError('AGENT_DISABLED', '智能体未启用', 403)
         is_owner = False
     else:
-        user_id = _user(principal)
+        user_id = require_user(principal)
         is_owner = row.owner_id == user_id
         if not is_owner and row.visibility != 'ORG':
             raise PlatformError('AUTH_403', '无权限访问', 403)

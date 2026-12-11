@@ -209,11 +209,6 @@ class CostAlertService:
             notifications=notifications,
         )
 
-    async def evaluate_after_settlement(
-        self, db, organization_id: str, run_id: str | None = None,
-    ) -> AlertOutcome:
-        return await self.evaluate(db, organization_id)
-
     async def _record_event(
         self, db, alert: CostAlert, window: str, observed: Decimal, key: str, now: int,
     ) -> CostAlertEvent | None:
@@ -282,19 +277,10 @@ class CostAlertEvaluateJobHandler:
         self.database = database
 
     async def __call__(self, context: JobContext, database) -> JobResult:
-        lease = leases.JobLease(
-            job_id=context.job_id,
-            attempt=context.attempt,
-            attempt_token=context.attempt_token,
-            worker_id=context.worker_id,
-        )
+        lease = leases.JobLease.from_context(context)
         async with database.sessions.begin() as db:
             job = await db.get(Job, context.job_id)
-            if (
-                job is None
-                or job.status != 'running'
-                or job.attempt_token != lease.attempt_token
-            ):
+            if not leases.still_owned(job, lease):
                 return JobResult(status='skipped')
             # The job row's organization is authoritative; a payload naming a
             # different tenant must not steer evaluation across organizations.

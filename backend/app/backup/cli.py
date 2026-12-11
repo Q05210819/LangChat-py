@@ -53,6 +53,7 @@ from app.backup.manifest import (
     new_staging_dir,
     now_ms,
     publish,
+    utc_iso,
     write_manifest,
 )
 from app.backup.retention import RetentionError, prune_backups
@@ -347,8 +348,6 @@ def run_prune(args, settings: Settings) -> dict:
 
 
 def _iso_or_empty(epoch_ms: int) -> str:
-    from app.backup.manifest import utc_iso
-
     return utc_iso(epoch_ms) if epoch_ms else ''
 
 

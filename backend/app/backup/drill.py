@@ -31,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import secrets
 import shutil
@@ -186,8 +187,6 @@ class _ContainerClient:
 
 
 def _child_env(parsed) -> dict[str, str]:
-    import os
-
     env = dict(os.environ)
     if parsed.password:
         env['PGPASSWORD'] = parsed.password

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 import ssl
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -82,13 +83,6 @@ def _format_netloc(host: str, port: int, scheme: str) -> str:
     return f'{rendered}:{port}'
 
 
-def _host_header(host: str, port: int, scheme: str) -> str:
-    rendered = f'[{host}]' if ':' in host else host
-    if (scheme == 'http' and port == 80) or (scheme == 'https' and port == 443):
-        return rendered
-    return f'{rendered}:{port}'
-
-
 async def guard_url(url: str, *, resolver: Resolver | None = None) -> GuardedURL:
     parsed = urlsplit((url or '').strip())
     if parsed.scheme not in ('http', 'https'):
@@ -130,7 +124,7 @@ async def guard_url(url: str, *, resolver: Resolver | None = None) -> GuardedURL
         host=host,
         port=port,
         ip=addresses[0],
-        host_header=_host_header(host, port, scheme),
+        host_header=_format_netloc(host, port, scheme),
     )
 
 
@@ -220,8 +214,6 @@ class OutboundClient:
         content_type = response.headers.get('content-type', '')
         if 'json' in content_type.lower() or text.strip().startswith(('{', '[')):
             try:
-                import json
-
                 parsed_json = json.loads(text)
             except json.JSONDecodeError:
                 parsed_json = None

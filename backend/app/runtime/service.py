@@ -74,7 +74,6 @@ class PreparedRun:
     context: RunContext
     conversation_id: str
     assistant_seq: int
-    admission_key: str
     # Billing admission: the tenant/principal the run belongs to, the concurrency bounds
     # resolved from the plan at start, and the token estimate to release at finalize.
     organization_id: str = ''
@@ -82,6 +81,10 @@ class PreparedRun:
     admission_global_limit: int = 0
     admission_principal_limit: int = 0
     estimated_tokens: int = 0
+
+    @property
+    def admission_key(self) -> str:
+        return f'{self.organization_id}:{self.subject_id}'
 
 
 class RunHandle:
@@ -306,25 +309,19 @@ class RunService:
             # monthly token budget is free. All of this shares the run-creation transaction.
             await entitlements.status_gate(db, principal.organization_id)
             plan = await entitlements.resolve_plan(db, principal.organization_id)
-            await entitlements.check_available(
-                db, principal.organization_id, METRIC_RUN, 1, plan=plan,
-            )
-            await entitlements.reserve(
-                db, organization_id=principal.organization_id, metric=METRIC_RUN,
-                quantity=1, idempotency_key=f'run:{run.id}:admit',
-                source=SOURCE_RUNTIME, run_id=run.id,
-                resource_type='run', resource_id=run.id,
-            )
-            await entitlements.check_available(
-                db, principal.organization_id, METRIC_TOKEN, estimated_tokens, plan=plan,
-            )
-            await entitlements.reserve(
-                db, organization_id=principal.organization_id, metric=METRIC_TOKEN,
-                quantity=estimated_tokens,
-                idempotency_key=f'run:{run.id}:token-reserve',
-                source=SOURCE_RUNTIME, run_id=run.id,
-                resource_type='run', resource_id=run.id,
-            )
+            for metric, quantity, suffix in (
+                (METRIC_RUN, 1, 'admit'),
+                (METRIC_TOKEN, estimated_tokens, 'token-reserve'),
+            ):
+                await entitlements.check_available(
+                    db, principal.organization_id, metric, quantity, plan=plan,
+                )
+                await entitlements.reserve(
+                    db, organization_id=principal.organization_id, metric=metric,
+                    quantity=quantity, idempotency_key=f'run:{run.id}:{suffix}',
+                    source=SOURCE_RUNTIME, run_id=run.id,
+                    resource_type='run', resource_id=run.id,
+                )
             concurrency = await entitlements.get_quota(
                 db, plan, METRIC_RUN_CONCURRENCY,
             )
@@ -383,7 +380,6 @@ class RunService:
             client=client,
             knowledge_ids=knowledge_ids,
             retrieval=self.retrieval,
-            tool_specs=tuple(registry.specs()) if registry is not None else (),
             tools=registry,
             mcp_servers=tuple(mcp_servers),
             mcp_manager=self.mcp_manager,
@@ -392,7 +388,6 @@ class RunService:
             context=context,
             conversation_id=conversation_id,
             assistant_seq=assistant_seq,
-            admission_key=f'{principal.organization_id}:{principal.subject_id}',
             organization_id=principal.organization_id,
             subject_id=principal.subject_id,
             admission_global_limit=admission_global_limit,
@@ -429,9 +424,7 @@ class RunService:
                         context.tools, mcp_run.registry,
                         max_result_chars=self.settings.tool_result_max_chars,
                     )
-                    prepared.context = replace(
-                        context, tools=registry, tool_specs=tuple(registry.specs()),
-                    )
+                    prepared.context = replace(context, tools=registry)
                 # Attribute every provider call made by the graph to this run.
                 with metering.metering_context(
                     organization_id=prepared.organization_id,
@@ -467,10 +460,14 @@ class RunService:
             handle.emit('message.stop', {'finish_reason': 'cancelled'})
             await self._finalize(handle, prepared, 'CANCELLED', 'RUN_CANCELLED', '运行已取消')
         except PlatformError as exc:
-            event_type = 'timeout' if exc.code == 'MODEL_TIMEOUT' else 'error'
-            handle.emit(event_type, {'code': exc.code, 'message': exc.message})
-            status = 'TIMEOUT' if exc.code == 'MODEL_TIMEOUT' else 'FAILED'
-            await self._finalize(handle, prepared, status, exc.code, exc.message)
+            timeout = exc.code == 'MODEL_TIMEOUT'
+            handle.emit(
+                'timeout' if timeout else 'error',
+                {'code': exc.code, 'message': exc.message},
+            )
+            await self._finalize(
+                handle, prepared, 'TIMEOUT' if timeout else 'FAILED', exc.code, exc.message,
+            )
         except Exception:
             handle.emit('error', {'code': 'COMMON_500', 'message': '系统异常'})
             await self._finalize(handle, prepared, 'FAILED', 'COMMON_500', '系统异常')
@@ -635,8 +632,8 @@ class RunService:
                     )
                     await CostAlertService(
                         self.settings, self.database,
-                    ).evaluate_after_settlement(
-                        governance_db, context.principal.organization_id, handle.run_id,
+                    ).evaluate(
+                        governance_db, context.principal.organization_id,
                     )
                 else:
                     await quotas.release(governance_db, run_id=handle.run_id)

@@ -28,8 +28,8 @@ from app.api.errors import PlatformError
 from app.auth.credentials import CredentialService, EncryptedSecret
 from app.auth.entities import now_ms
 from app.auth.policy import require_permission
-from app.auth.principal import Principal
-from app.governance.access import principal_department, require_user
+from app.auth.principal import Principal, require_user
+from app.governance.access import principal_department
 from app.governance.audit import SecurityEventService
 from app.governance.entities import ContentCheck, ContentPolicy
 from app.governance.schemas import (

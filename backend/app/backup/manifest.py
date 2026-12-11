@@ -19,6 +19,7 @@ manifest is written, so a crash never leaves a directory that looks like a valid
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import platform
@@ -109,8 +110,6 @@ def manifest_backup_key_fingerprint(manifest: dict) -> str:
 
 
 def file_digest(path: Path) -> tuple[int, str]:
-    import hashlib
-
     digest = hashlib.sha256()
     size = 0
     with path.open('rb') as handle:

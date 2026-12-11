@@ -95,15 +95,6 @@ def read_profile(
     return IngestProfile(parser_profile=parser, ocr_profile=ocr)
 
 
-def write_profile(
-    ingestion_config: str | None, profile: IngestProfile,
-) -> str:
-    payload = _config_dict(ingestion_config)
-    payload['parserProfile'] = profile.parser_profile
-    payload['ocrProfile'] = profile.ocr_profile
-    return json.dumps(payload, ensure_ascii=False)
-
-
 def chunk_options(
     ingestion_config: str | None,
 ) -> tuple[int, int, str]:

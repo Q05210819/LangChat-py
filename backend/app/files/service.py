@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.errors import PlatformError
 from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize, register_resource
-from app.auth.principal import Principal
+from app.auth.principal import Principal, require_user
 from app.billing import entitlements, metering
 from app.billing.entities import (
     METRIC_STORAGE_BYTE,
@@ -27,6 +27,11 @@ from app.settings import Settings
 from app.tenancy.context import tenant_bypass
 
 register_resource('file', StoredFile)
+
+
+async def _iter_bytes(data: bytes) -> AsyncIterator[bytes]:
+    for start in range(0, len(data), 64 * 1024):
+        yield data[start:start + 64 * 1024]
 
 
 @dataclass(frozen=True)
@@ -81,19 +86,27 @@ class FileService:
             )
         return key
 
+    @staticmethod
+    def _digest(key: bytes, file_id: str, organization_id: str, expires: int) -> str:
+        return hmac.new(
+            key, f'{file_id}:{organization_id}:{expires}'.encode(), hashlib.sha256,
+        ).hexdigest()
+
+    @staticmethod
+    def _content_path(file_id: str) -> str:
+        return f'/api/v1/aigc/oss/{file_id}/content'
+
     def signature(self, file_id: str, organization_id: str, expires: int) -> str:
-        key = self._require_signing_key()
-        return hmac.new(key, f'{file_id}:{organization_id}:{expires}'.encode(), hashlib.sha256).hexdigest()
+        return self._digest(
+            self._require_signing_key(), file_id, organization_id, expires,
+        )
 
     def signed_url(self, file_id: str, organization_id: str, *, now: int | None = None) -> str:
         expires = (now if now is not None else self.now_ms()) + (
             self.settings.file_url_ttl_seconds * 1000
         )
         signature = self.signature(file_id, organization_id, expires)
-        return (
-            f'/api/v1/aigc/oss/{file_id}/content'
-            f'?expires={expires}&signature={signature}'
-        )
+        return f'{self._content_path(file_id)}?expires={expires}&signature={signature}'
 
     def verify_signature(
         self, file_id: str, organization_id: str, expires: int | None, signature: str | None, *,
@@ -105,7 +118,7 @@ class FileService:
         current = now if now is not None else self.now_ms()
         if current > expires:
             return False
-        expected = hmac.new(key, f'{file_id}:{organization_id}:{expires}'.encode(), hashlib.sha256).hexdigest()
+        expected = self._digest(key, file_id, organization_id, expires)
         return hmac.compare_digest(expected, signature)
 
     def dto(self, row: StoredFile) -> FileDTO:
@@ -114,7 +127,7 @@ class FileService:
             filename=row.object_key,
             original_filename=row.original_filename,
             url=self.signed_url(row.id, row.organization_id),
-            path=f'/api/v1/aigc/oss/{row.id}/content',
+            path=self._content_path(row.id),
             size=row.size,
             ext=row.ext,
             content_type=row.media_type,
@@ -127,8 +140,7 @@ class FileService:
         self, db: AsyncSession, principal: Principal,
         upload: AsyncIterator[bytes], metadata: UploadMetadata,
     ) -> FileRef:
-        if principal.kind != 'USER' or not principal.user_id:
-            raise PlatformError('AUTH_403', '无权限上传文件', 403)
+        require_user(principal, message='无权限上传文件')
         # Fail closed before writing bytes when signed URLs cannot be produced.
         self._require_signing_key()
 
@@ -200,8 +212,7 @@ class FileService:
         )
 
     async def list_owned(self, db: AsyncSession, principal: Principal) -> list[StoredFile]:
-        if principal.kind != 'USER' or not principal.user_id:
-            raise PlatformError('AUTH_403', '无权限访问', 403)
+        require_user(principal)
         rows = await db.scalars(select(StoredFile).where(
             StoredFile.organization_id == principal.organization_id,
             StoredFile.owner_id == principal.user_id,

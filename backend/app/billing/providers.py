@@ -23,13 +23,6 @@ import json
 from typing import TYPE_CHECKING, Protocol
 
 from app.api.errors import PlatformError
-from app.billing.entities import (
-    BILLING_EVENT_PAYMENT_FAILED,
-    BILLING_EVENT_SUBSCRIPTION_UPDATED,
-    SUB_STATUS_ACTIVE,
-    SUB_STATUS_CANCELED,
-    SUB_STATUS_PAST_DUE,
-)
 
 if TYPE_CHECKING:
     from pydantic import SecretStr
@@ -41,20 +34,6 @@ class BillingProvider(Protocol):
     """The operations the application needs from a payment provider."""
 
     name: str
-
-    def create_checkout(
-        self, organization_id: str, plan_code: str, *, period_days: int,
-        external_ref: str | None = None,
-    ) -> dict:
-        """Start a checkout and return ``provider``/``externalRef``/``eventType``."""
-
-    def change_plan(
-        self, organization_id: str, plan_code: str, *, period_days: int,
-    ) -> dict:
-        """Change an existing subscription's plan and return the provider reference."""
-
-    def cancel(self, external_ref: str, *, at_period_end: bool = True) -> dict:
-        """Cancel a provider subscription, immediately or at the period end."""
 
     def verify_webhook(self, raw_body: bytes, signature: str | None) -> dict:
         """Verify a delivery's signature and return its decoded event object."""
@@ -73,29 +52,20 @@ class UnconfiguredBillingProvider:
             503,
         )
 
-    def create_checkout(self, *_args, **_kwargs) -> dict:
-        self._refuse()
-
-    def change_plan(self, *_args, **_kwargs) -> dict:
-        self._refuse()
-
-    def cancel(self, *_args, **_kwargs) -> dict:
-        self._refuse()
-
     def verify_webhook(self, *_args, **_kwargs) -> dict:
         self._refuse()
 
 
 class FakeBillingProvider:
-    """Deterministic local provider: same inputs, same references; HMAC webhooks.
+    """Deterministic local provider: HMAC webhooks, no network, no settlement.
 
     It intentionally cannot be mistaken for a real processor: it never contacts a
-    network, never charges a card and returns synthetic references prefixed ``fake_``.
+    network and never charges a card; every delivery is signed with the local secret.
     """
 
     name = 'fake'
 
-    def __init__(self, secret: SecretStr | str, currency: str = 'CNY') -> None:
+    def __init__(self, secret: SecretStr | str) -> None:
         raw = secret.get_secret_value() if hasattr(secret, 'get_secret_value') else secret
         if not raw:
             raise PlatformError(
@@ -104,47 +74,6 @@ class FakeBillingProvider:
                 503,
             )
         self._secret = raw.encode('utf-8')
-        self.currency = currency
-
-    # -- deterministic references ------------------------------------------
-
-    def _ref(self, *parts: object) -> str:
-        digest = hashlib.sha256(':'.join(str(part) for part in parts).encode('utf-8'))
-        return f'fake_{digest.hexdigest()[:40]}'
-
-    def create_checkout(
-        self, organization_id: str, plan_code: str, *, period_days: int,
-        external_ref: str | None = None,
-    ) -> dict:
-        ref = external_ref or self._ref('checkout', organization_id, plan_code, period_days)
-        return {
-            'provider': self.name,
-            'externalRef': ref,
-            'organizationId': organization_id,
-            'planCode': plan_code,
-            'status': 'PENDING',
-            'currency': self.currency,
-        }
-
-    def change_plan(
-        self, organization_id: str, plan_code: str, *, period_days: int,
-    ) -> dict:
-        return {
-            'provider': self.name,
-            'externalRef': self._ref('change', organization_id, plan_code, period_days),
-            'organizationId': organization_id,
-            'planCode': plan_code,
-            'status': SUB_STATUS_ACTIVE,
-            'currency': self.currency,
-        }
-
-    def cancel(self, external_ref: str, *, at_period_end: bool = True) -> dict:
-        return {
-            'provider': self.name,
-            'externalRef': external_ref,
-            'status': SUB_STATUS_CANCELED if not at_period_end else SUB_STATUS_ACTIVE,
-            'cancelAtPeriodEnd': at_period_end,
-        }
 
     # -- webhook -----------------------------------------------------------
 
@@ -179,7 +108,7 @@ def configure_billing_provider(settings: Settings) -> BillingProvider:
     global _current
     secret = settings.billing_webhook_secret
     if settings.billing_provider == 'fake' and secret is not None:
-        _current = FakeBillingProvider(secret, currency=settings.billing_currency)
+        _current = FakeBillingProvider(secret)
     else:
         _current = UnconfiguredBillingProvider()
     return _current
@@ -192,13 +121,3 @@ def current_billing_provider() -> BillingProvider:
 def reset_billing_provider() -> None:
     global _current
     _current = UnconfiguredBillingProvider()
-
-
-# Event types the webhook path knows how to apply. Kept next to the provider so a new
-# provider maps its own names onto the same application verbs.
-WEBHOOK_EVENT_STATUS = {
-    'invoice.paid': SUB_STATUS_ACTIVE,
-    BILLING_EVENT_SUBSCRIPTION_UPDATED: None,
-    BILLING_EVENT_PAYMENT_FAILED: SUB_STATUS_PAST_DUE,
-    'payment.failed': SUB_STATUS_PAST_DUE,
-}

@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.service import AgentService
 from app.api.errors import PlatformDTO, PlatformError
-from app.auth.principal import Principal
+from app.auth.principal import Principal, require_user
 from app.runtime.entities import Conversation, Message, Run, RunEventRow
 from app.settings import Settings
 
@@ -67,12 +67,6 @@ class MessageEventDTO(PlatformDTO):
     message_id: str | None = None
     payload_json: str
     create_time: int
-
-
-def _user(principal: Principal) -> str:
-    if principal.kind != 'USER' or not principal.user_id:
-        raise PlatformError('AUTH_403', '无权限访问', 403)
-    return principal.user_id
 
 
 def conversation_dto(row: Conversation) -> ConversationDTO:
@@ -132,7 +126,7 @@ class ConversationService:
     async def load_owned(
         self, db: AsyncSession, principal: Principal, conversation_id: str,
     ) -> Conversation:
-        user_id = _user(principal)
+        user_id = require_user(principal)
         row = await db.scalar(select(Conversation).where(
             Conversation.id == conversation_id,
             Conversation.organization_id == principal.organization_id,
@@ -145,7 +139,7 @@ class ConversationService:
     async def create(
         self, db: AsyncSession, principal: Principal, body: ConversationInput,
     ) -> Conversation:
-        user_id = _user(principal)
+        user_id = require_user(principal)
         agent = await self.agents.load_visible(db, principal, body.agent_id)
         title = (body.title or '').strip() or '新会话'
         row = Conversation(
@@ -164,7 +158,7 @@ class ConversationService:
     async def list(
         self, db: AsyncSession, principal: Principal, agent_id: str | None = None,
     ) -> list[Conversation]:
-        user_id = _user(principal)
+        user_id = require_user(principal)
         query = select(Conversation).where(
             Conversation.organization_id == principal.organization_id,
             Conversation.owner_id == user_id,
@@ -227,7 +221,7 @@ class ConversationService:
     ) -> list[RunEventRow]:
         query = select(RunEventRow).where(
             RunEventRow.organization_id == principal.organization_id,
-            RunEventRow.principal_id == _user(principal),
+            RunEventRow.principal_id == require_user(principal),
         )
         if chat_id:
             query = query.where(RunEventRow.chat_id == chat_id)
@@ -260,7 +254,7 @@ class ConversationService:
             api_key_id: str | None = principal.subject_id
             default_title = (first_message or '').strip()[:50] or 'API Key 会话'
         else:
-            owner_id = _user(principal)
+            owner_id = require_user(principal)
             api_key_id = None
             default_title = 'Agent 构建调试'
 
