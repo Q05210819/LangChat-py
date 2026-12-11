@@ -12,8 +12,7 @@ from sqlalchemy import and_, or_, select
 from app.api.errors import PlatformError
 from app.auth.entities import now_ms
 from app.auth.policy import require_permission
-from app.auth.principal import Principal
-from app.governance.access import require_user
+from app.auth.principal import Principal, require_user
 from app.governance.entities import Notification
 from app.governance.schemas import NotificationDTO, NotificationListDTO
 

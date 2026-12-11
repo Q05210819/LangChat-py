@@ -38,6 +38,16 @@ ACTIONS = frozenset({'read', 'use', 'update', 'delete', 'share'})
 SUBJECT_TYPES = frozenset({'USER', 'ROLE'})
 
 
+async def primary_department(db: AsyncSession, user_id: str | None) -> str | None:
+    """The member's primary department projection; ``None`` for anonymous or unset."""
+    if not user_id:
+        return None
+    return await db.scalar(select(UserDepartment.department_id).where(
+        UserDepartment.user_id == user_id,
+        UserDepartment.is_primary.is_(True),
+    ))
+
+
 class DepartmentDTO(PlatformDTO):
     id: str
     name: str

@@ -17,10 +17,11 @@ from dataclasses import dataclass
 
 from sqlalchemy import select
 
+from app.auth.departments import primary_department
 from app.jobs import leases
 from app.jobs.entities import Job
 from app.jobs.registry import JobContext, JobResult
-from app.memory.access import primary_department, setting_row
+from app.memory.access import setting_row
 from app.memory.entities import (
     MEMORY_ORG,
     MEMORY_PENDING,

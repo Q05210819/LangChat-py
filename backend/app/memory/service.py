@@ -13,14 +13,14 @@ from dataclasses import dataclass
 from sqlalchemy import select
 
 from app.api.errors import PlatformError
+from app.auth.departments import primary_department
 from app.auth.entities import now_ms
-from app.auth.principal import Principal
+from app.auth.principal import Principal, require_user
 from app.jobs import leases
 from app.jobs.entities import Job
 from app.knowledge.schemas import JobDTO
 from app.memory.access import (
     memory_predicate,
-    primary_department,
     require_memory,
     setting_row,
 )
@@ -54,13 +54,6 @@ HIDDEN_STATUSES = (MEMORY_TOMBSTONED, MEMORY_PURGED)
 class MemoryMutation:
     memory: MemoryDTO
     embed_job_id: str | None = None
-
-
-def _require_user(principal: Principal) -> str:
-    if principal.kind != 'USER' or not principal.user_id:
-        # API keys never receive memory grants, including their own creator's memories.
-        raise PlatformError('AUTH_403', '无权限访问', 403)
-    return principal.user_id
 
 
 def memory_dto(row: Memory) -> MemoryDTO:
@@ -103,13 +96,13 @@ class MemoryService:
         return bool(self.settings.memory_org_sharing_enabled)
 
     async def get_settings(self, db, principal: Principal) -> MemorySettingDTO:
-        user_id = _require_user(principal)
+        user_id = require_user(principal)
         return setting_dto(await setting_row(db, principal.organization_id, user_id))
 
     async def put_settings(
         self, db, principal: Principal, body: MemorySettingInput,
     ) -> MemorySettingDTO:
-        user_id = _require_user(principal)
+        user_id = require_user(principal)
         row = await setting_row(db, principal.organization_id, user_id)
         if row is None:
             row = MemorySetting(
@@ -139,7 +132,7 @@ class MemoryService:
         self, db, principal: Principal, *, kind: str | None = None,
         scope: str | None = None, status: str | None = None,
     ) -> list[MemoryDTO]:
-        _require_user(principal)
+        require_user(principal)
         query = select(Memory).where(memory_predicate(
             principal, 'read', org_sharing_enabled=self.org_sharing_enabled,
         ))
@@ -163,7 +156,7 @@ class MemoryService:
         return memory_dto(row)
 
     async def _owned(self, db, principal: Principal, memory_id: str, action: str):
-        _require_user(principal)
+        require_user(principal)
         return require_memory(
             principal, await db.get(Memory, memory_id), action,
             org_sharing_enabled=self.org_sharing_enabled,
@@ -242,7 +235,7 @@ class MemoryService:
     async def clear_memories(
         self, db, principal: Principal,
     ) -> tuple[int, str]:
-        user_id = _require_user(principal)
+        user_id = require_user(principal)
         rows = list(await db.scalars(select(Memory).where(
             Memory.organization_id == principal.organization_id,
             Memory.owner_id == user_id,
@@ -259,7 +252,7 @@ class MemoryService:
         return len(rows), job_id
 
     async def get_cleanup_job(self, db, principal: Principal, job_id: str) -> JobDTO:
-        user_id = _require_user(principal)
+        user_id = require_user(principal)
         job = await db.scalar(select(Job).where(
             Job.id == job_id,
             Job.organization_id == principal.organization_id,

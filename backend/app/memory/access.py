@@ -21,7 +21,6 @@ from sqlalchemy import and_, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import PlatformError
-from app.auth.entities import UserDepartment
 from app.auth.principal import Principal
 from app.memory.entities import MEMORY_ORG, Memory, MemorySetting
 
@@ -86,18 +85,3 @@ async def setting_row(
         MemorySetting.user_id == user_id,
         MemorySetting.organization_id == organization_id,
     ))
-
-
-async def primary_department(db: AsyncSession, user_id: str | None) -> str | None:
-    """The user's primary department, used to stamp ORG-scoped memory."""
-    if not user_id:
-        return None
-    row = await db.scalar(
-        select(UserDepartment.department_id)
-        .where(
-            UserDepartment.user_id == user_id,
-            UserDepartment.is_primary.is_(True),
-        )
-        .limit(1)
-    )
-    return row

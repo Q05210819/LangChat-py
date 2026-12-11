@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.errors import PlatformError
 from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize, register_resource
-from app.auth.principal import Principal
+from app.auth.principal import Principal, require_user
 from app.billing import entitlements, metering
 from app.billing.entities import (
     METRIC_STORAGE_BYTE,
@@ -135,8 +135,7 @@ class FileService:
         self, db: AsyncSession, principal: Principal,
         upload: AsyncIterator[bytes], metadata: UploadMetadata,
     ) -> FileRef:
-        if principal.kind != 'USER' or not principal.user_id:
-            raise PlatformError('AUTH_403', '无权限上传文件', 403)
+        require_user(principal, message='无权限上传文件')
         # Fail closed before writing bytes when signed URLs cannot be produced.
         self._require_signing_key()
 
@@ -208,8 +207,7 @@ class FileService:
         )
 
     async def list_owned(self, db: AsyncSession, principal: Principal) -> list[StoredFile]:
-        if principal.kind != 'USER' or not principal.user_id:
-            raise PlatformError('AUTH_403', '无权限访问', 403)
+        require_user(principal)
         rows = await db.scalars(select(StoredFile).where(
             StoredFile.organization_id == principal.organization_id,
             StoredFile.owner_id == principal.user_id,

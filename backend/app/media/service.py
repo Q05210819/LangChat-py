@@ -23,9 +23,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import PlatformError
-from app.auth.entities import UserDepartment, now_ms
+from app.auth.departments import primary_department
+from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize, register_resource
-from app.auth.principal import Principal
+from app.auth.principal import Principal, require_user
 from app.billing import metering
 from app.billing.adapters import instrument_media_adapter
 from app.files.entities import StoredFile
@@ -90,12 +91,6 @@ class MediaService:
         self.adapters[provider.strip()] = instrument_media_adapter(adapter)
 
     # ---- guards -------------------------------------------------------------
-    @staticmethod
-    def _require_user(principal: Principal) -> str:
-        if principal.kind != 'USER' or not principal.user_id:
-            raise PlatformError('AUTH_403', '无权限使用媒体能力', 403)
-        return principal.user_id
-
     def _provider(self, override: str | None) -> tuple[str, MediaAdapter]:
         if not self.settings.media_enabled:
             raise PlatformError('MEDIA_PROVIDER_UNAVAILABLE', '媒体生成未启用', 503)
@@ -170,7 +165,7 @@ class MediaService:
     async def image_generate(
         self, db: AsyncSession, principal: Principal, body: ImageGenerateInput,
     ) -> ImageGenerateDTO:
-        self._require_user(principal)
+        require_user(principal, message='无权限使用媒体能力')
         _, adapter = self._provider(None)
         self._require(adapter, CAP_IMAGE_GENERATE)
         model = self._model(body.model_id)
@@ -211,7 +206,7 @@ class MediaService:
     async def recognize_image(
         self, db: AsyncSession, principal: Principal, body: ImageRecognitionInput,
     ) -> ImageRecognitionDTO:
-        self._require_user(principal)
+        require_user(principal, message='无权限使用媒体能力')
         _, adapter = self._provider(None)
         self._require(adapter, CAP_IMAGE_RECOGNITION)
         model = self._model(body.model_id)
@@ -235,18 +230,10 @@ class MediaService:
         )
 
     # ---- video --------------------------------------------------------------
-    async def _department(self, db: AsyncSession, user_id: str | None) -> str | None:
-        if not user_id:
-            return None
-        return await db.scalar(select(UserDepartment.department_id).where(
-            UserDepartment.user_id == user_id,
-            UserDepartment.is_primary.is_(True),
-        ))
-
     async def submit_video(
         self, db: AsyncSession, principal: Principal, body: VideoGenerateInput,
     ) -> MediaTask:
-        user_id = self._require_user(principal)
+        user_id = require_user(principal, message='无权限使用媒体能力')
         provider, adapter = self._provider(None)
         self._require(adapter, CAP_VIDEO_GENERATE, CAP_VIDEO_POLL)
         model = self._model(body.model_id)
@@ -280,7 +267,7 @@ class MediaService:
         task = MediaTask(
             organization_id=principal.organization_id,
             owner_id=user_id,
-            department_id=await self._department(db, user_id),
+            department_id=await primary_department(db, user_id),
             provider=provider, model=model, status='QUEUED',
             request_snapshot=json.dumps(snapshot, ensure_ascii=False),
             redacted_prompt_hash=hashlib.sha256(body.prompt.encode('utf-8')).hexdigest(),

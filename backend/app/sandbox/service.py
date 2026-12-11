@@ -18,9 +18,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import PlatformError
-from app.auth.entities import UserDepartment, now_ms
+from app.auth.departments import primary_department
+from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize, register_resource
-from app.auth.principal import Principal
+from app.auth.principal import Principal, require_user
 from app.files.entities import StoredFile
 from app.files.service import FileService, UploadMetadata
 from app.jobs import leases
@@ -84,22 +85,13 @@ class SandboxService:
             artifact_file_ids=artifact_ids,
         )
 
-    async def _department(self, db: AsyncSession, user_id: str | None) -> str | None:
-        if not user_id:
-            return None
-        return await db.scalar(select(UserDepartment.department_id).where(
-            UserDepartment.user_id == user_id,
-            UserDepartment.is_primary.is_(True),
-        ))
-
     # ---- Submit -------------------------------------------------------------
     async def execute(
         self, db: AsyncSession, principal: Principal, body: SandboxExecuteInput,
     ) -> SandboxExecution:
         if not self.settings.sandbox_enabled:
             raise PlatformError('SANDBOX_DISABLED', '代码执行未启用', 503)
-        if principal.kind != 'USER' or not principal.user_id:
-            raise PlatformError('AUTH_403', '无权限执行代码', 403)
+        require_user(principal, message='无权限执行代码')
         language = (body.language or 'python').strip().lower()
         if language not in SANDBOX_LANGUAGES:
             raise PlatformError('SANDBOX_LANGUAGE_UNSUPPORTED', '仅支持受限 Python', 400)
@@ -142,7 +134,7 @@ class SandboxService:
         execution = SandboxExecution(
             organization_id=principal.organization_id,
             owner_id=principal.user_id,
-            department_id=await self._department(db, principal.user_id),
+            department_id=await primary_department(db, principal.user_id),
             workspace_id=workspace.id,
             run_id=body.run_id,
             image_profile=image,

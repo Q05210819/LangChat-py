@@ -27,9 +27,10 @@ from app.a2a.entities import A2APeer
 from app.api.errors import PlatformError
 from app.auth.credentials import CredentialService, EncryptedSecret
 from app.auth.data_scope import visible_predicate
-from app.auth.entities import Credential, UserDepartment, now_ms
+from app.auth.departments import primary_department
+from app.auth.entities import Credential, now_ms
 from app.auth.policy import ResourceRef, authorize
-from app.auth.principal import Principal
+from app.auth.principal import Principal, require_user
 from app.connectors.entities import CustomTool, OpenApiConnector, OpenApiOperation
 from app.connectors.openapi import (
     _INVALID,
@@ -71,12 +72,6 @@ CREDENTIAL_PURPOSE_PREFIX = 'connector:'
 
 def credential_purpose(resource_id: str) -> str:
     return f'{CREDENTIAL_PURPOSE_PREFIX}{resource_id}'
-
-
-def _user(principal: Principal) -> str:
-    if principal.kind != 'USER' or not principal.user_id:
-        raise PlatformError('AUTH_403', '无权限访问', 403)
-    return principal.user_id
 
 
 def _bad(message: str):
@@ -271,12 +266,6 @@ class ConnectorService:
             ) from exc
         return row.id if row is not None else None
 
-    async def _primary_department(self, db: AsyncSession, user_id: str) -> str | None:
-        return await db.scalar(select(UserDepartment.department_id).where(
-            UserDepartment.user_id == user_id,
-            UserDepartment.is_primary.is_(True),
-        ))
-
     async def _list_scoped(self, db, principal, model, kind: str):
         predicate = await visible_predicate(db, model, principal, 'read', kind=kind)
         return list(await db.scalars(select(model).where(
@@ -363,7 +352,7 @@ class ConnectorService:
     async def create_connector(
         self, db: AsyncSession, principal: Principal, body: OpenApiConnectorInput,
     ) -> OpenApiConnector:
-        owner_id = _user(principal)
+        owner_id = require_user(principal)
         if body.credential and body.credential_id:
             _bad('credential 与 credentialId 不能同时提供')
         base_url = validate_url(body.base_url, label='baseUrl')
@@ -376,7 +365,7 @@ class ConnectorService:
         now = now_ms()
         row = OpenApiConnector(
             organization_id=principal.organization_id, owner_id=owner_id,
-            department_id=await self._primary_department(db, owner_id),
+            department_id=await primary_department(db, owner_id),
             name=body.name.strip(), base_url=base_url,
             spec_json=canonical_json(body.spec), spec_hash=spec_hash(body.spec),
             credential_id=body.credential_id,
@@ -685,12 +674,12 @@ class ConnectorService:
     async def create_custom_tool(
         self, db: AsyncSession, principal: Principal, body: CustomToolInput,
     ) -> CustomTool:
-        owner_id = _user(principal)
+        owner_id = require_user(principal)
         self._validate_custom(body)
         now = now_ms()
         row = CustomTool(
             organization_id=principal.organization_id, owner_id=owner_id,
-            department_id=await self._primary_department(db, owner_id),
+            department_id=await primary_department(db, owner_id),
             name=body.name.strip(), description=body.description,
             http_method=body.http_method, url_template=body.url_template.strip(),
             parameters_json=canonical_json(body.parameters),
@@ -817,7 +806,7 @@ class ConnectorService:
     async def create_peer(
         self, db: AsyncSession, principal: Principal, body: A2APeerInput,
     ) -> A2APeer:
-        owner_id = _user(principal)
+        owner_id = require_user(principal)
         if body.credential and body.credential_id:
             _bad('credential 与 credentialId 不能同时提供')
         credential = body.credential or await self._resolve_credential(
@@ -831,7 +820,7 @@ class ConnectorService:
         now = now_ms()
         row = A2APeer(
             organization_id=principal.organization_id, owner_id=owner_id,
-            department_id=await self._primary_department(db, owner_id),
+            department_id=await primary_department(db, owner_id),
             name=body.name.strip(), card_url=card_url,
             card_hash=card.card_hash, protocol_version=card.protocol_version,
             interface_url=validate_url(card.url, label='interfaceUrl'), credential_id=None,

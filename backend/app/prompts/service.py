@@ -17,8 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import PlatformError
 from app.auth.data_scope import visible_predicate
-from app.auth.entities import UserDepartment, now_ms
+from app.auth.departments import primary_department
+from app.auth.entities import now_ms
 from app.auth.policy import Principal
+from app.auth.principal import require_user
 from app.prompts.entities import PromptTemplate, PromptTemplateRevision
 from app.prompts.schemas import (
     PromptInput,
@@ -32,12 +34,6 @@ VAR_TOKEN_RE = re.compile(r'\{\{([A-Za-z][A-Za-z0-9_]{0,63})\}\}')
 TYPE_NAMES = frozenset({'STRING', 'INTEGER', 'NUMBER', 'BOOLEAN', 'ENUM'})
 VISIBILITIES = frozenset({'PRIVATE', 'ORG'})
 STATUSES = frozenset({'DRAFT', 'ENABLED', 'PUBLISHED', 'DISABLED'})
-
-
-def _user(principal: Principal) -> str:
-    if principal.kind != 'USER' or not principal.user_id:
-        raise PlatformError('AUTH_403', '无权限访问', 403)
-    return principal.user_id
 
 
 def _bad(message: str):
@@ -128,13 +124,6 @@ def render(content: str, variables: list[dict], values: dict[str, Any] | None) -
     return rendered
 
 
-async def _primary_department(db: AsyncSession, user_id: str) -> str | None:
-    return await db.scalar(select(UserDepartment.department_id).where(
-        UserDepartment.user_id == user_id,
-        UserDepartment.is_primary.is_(True),
-    ))
-
-
 def _variables(raw: str | None) -> list[dict]:
     try:
         parsed = json.loads(raw or '[]')
@@ -172,7 +161,7 @@ class PromptService:
         ))
 
     async def load_visible(self, db, principal, prompt_id) -> PromptTemplate:
-        _user(principal)
+        require_user(principal)
         row = await self._scoped(db, principal, prompt_id)
         if row is None:
             raise PlatformError('COMMON_404', '提示词模板不存在', 404)
@@ -185,7 +174,7 @@ class PromptService:
         return row
 
     async def load_owned(self, db, principal, prompt_id) -> PromptTemplate:
-        user_id = _user(principal)
+        user_id = require_user(principal)
         row = await self._scoped(db, principal, prompt_id)
         if row is None:
             raise PlatformError('COMMON_404', '提示词模板不存在', 404)
@@ -194,7 +183,7 @@ class PromptService:
         return row
 
     async def list(self, db: AsyncSession, principal: Principal) -> list[PromptTemplate]:
-        _user(principal)
+        require_user(principal)
         rows = await db.scalars(select(PromptTemplate).where(
             await visible_predicate(db, PromptTemplate, principal, 'read', kind='prompt'),
         ).order_by(PromptTemplate.create_time.desc(), PromptTemplate.id))
@@ -234,7 +223,7 @@ class PromptService:
         return values
 
     async def create(self, db: AsyncSession, principal: Principal, body: PromptInput) -> PromptTemplate:
-        owner_id = _user(principal)
+        owner_id = require_user(principal)
         values = self._validated_meta(body.model_dump(exclude_unset=True, by_alias=False), True)
         name = values.get('name') or (body.name or '')
         if not name or not str(name).strip():
@@ -244,7 +233,7 @@ class PromptService:
         validate_content(content, variables)
         row = PromptTemplate(
             organization_id=principal.organization_id, owner_id=owner_id,
-            department_id=await _primary_department(db, owner_id),
+            department_id=await primary_department(db, owner_id),
             name=str(name).strip(), category=values.get('category'),
             visibility=values.get('visibility', 'PRIVATE'),
             status=values.get('status', 'DRAFT'),

@@ -19,8 +19,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.entities import Agent, AgentRevision
 from app.api.errors import PlatformError
 from app.auth.data_scope import visible_predicate
-from app.auth.entities import UserDepartment, now_ms
+from app.auth.departments import primary_department
+from app.auth.entities import now_ms
 from app.auth.policy import Principal, ResourceRef, authorize
+from app.auth.principal import require_user
 from app.settings import Settings
 from app.workflows.entities import (
     WORKFLOW_STATUSES,
@@ -47,12 +49,6 @@ from app.workflows.validator import (
     definition_variables,
     validate_definition,
 )
-
-
-def _user(principal: Principal) -> str:
-    if principal.kind != 'USER' or not principal.user_id:
-        raise PlatformError('AUTH_403', '无权限访问', 403)
-    return principal.user_id
 
 
 def _bad(message: str):
@@ -98,13 +94,6 @@ async def _scoped(db: AsyncSession, principal: Principal, model, entity_id: str)
     ))
 
 
-async def _primary_department(db: AsyncSession, user_id: str) -> str | None:
-    return await db.scalar(select(UserDepartment.department_id).where(
-        UserDepartment.user_id == user_id,
-        UserDepartment.is_primary.is_(True),
-    ))
-
-
 class WorkflowService:
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -142,7 +131,7 @@ class WorkflowService:
         )
 
     async def load_visible(self, db, principal, workflow_id) -> Workflow:
-        _user(principal)
+        require_user(principal)
         row = await _scoped(db, principal, Workflow, workflow_id)
         if row is None:
             raise PlatformError('COMMON_404', '工作流不存在', 404)
@@ -155,7 +144,7 @@ class WorkflowService:
         return row
 
     async def load_owned(self, db, principal, workflow_id) -> Workflow:
-        user_id = _user(principal)
+        user_id = require_user(principal)
         row = await _scoped(db, principal, Workflow, workflow_id)
         if row is None:
             raise PlatformError('COMMON_404', '工作流不存在', 404)
@@ -164,7 +153,7 @@ class WorkflowService:
         return row
 
     async def list(self, db: AsyncSession, principal: Principal) -> list[Workflow]:
-        _user(principal)
+        require_user(principal)
         rows = await db.scalars(select(Workflow).where(
             await visible_predicate(db, Workflow, principal, 'read', kind='workflow'),
         ).order_by(Workflow.create_time.desc(), Workflow.id))
@@ -178,7 +167,7 @@ class WorkflowService:
     async def create(
         self, db: AsyncSession, principal: Principal, body: WorkflowInput,
     ) -> Workflow:
-        owner_id = _user(principal)
+        owner_id = require_user(principal)
         values = self._validated_meta(body.model_dump(exclude_unset=True, by_alias=False))
         name = str(values.get('name') or '').strip()
         if not name:
@@ -187,7 +176,7 @@ class WorkflowService:
         await self._validated_definition(db, principal, definition)
         row = Workflow(
             organization_id=principal.organization_id, owner_id=owner_id,
-            department_id=await _primary_department(db, owner_id), name=name,
+            department_id=await primary_department(db, owner_id), name=name,
             description=values.get('description'),
             visibility=values.get('visibility', 'PRIVATE'),
             status=values.get('status', 'DRAFT'),
@@ -425,7 +414,7 @@ class WorkflowService:
     async def load_template_visible(
         self, db, principal, template_id,
     ) -> WorkflowTemplate:
-        _user(principal)
+        require_user(principal)
         row = await _scoped(db, principal, WorkflowTemplate, template_id)
         if row is None:
             raise PlatformError('COMMON_404', '工作流模板不存在', 404)
@@ -442,7 +431,7 @@ class WorkflowService:
     async def load_template_owned(
         self, db, principal, template_id,
     ) -> WorkflowTemplate:
-        user_id = _user(principal)
+        user_id = require_user(principal)
         row = await _scoped(db, principal, WorkflowTemplate, template_id)
         if row is None:
             raise PlatformError('COMMON_404', '工作流模板不存在', 404)
@@ -453,7 +442,7 @@ class WorkflowService:
     async def list_templates(
         self, db: AsyncSession, principal: Principal,
     ) -> list[WorkflowTemplate]:
-        _user(principal)
+        require_user(principal)
         rows = await db.scalars(select(WorkflowTemplate).where(
             await visible_predicate(
                 db, WorkflowTemplate, principal, 'read', kind='workflow_template',
@@ -469,7 +458,7 @@ class WorkflowService:
     async def create_template(
         self, db: AsyncSession, principal: Principal, body: WorkflowTemplateInput,
     ) -> WorkflowTemplate:
-        owner_id = _user(principal)
+        owner_id = require_user(principal)
         values = self._template_meta(body.model_dump(exclude_unset=True, by_alias=False))
         name = str(values.get('name') or '').strip()
         if not name:
@@ -478,7 +467,7 @@ class WorkflowService:
         await self._validated_definition(db, principal, definition)
         row = WorkflowTemplate(
             organization_id=principal.organization_id, owner_id=owner_id,
-            department_id=await _primary_department(db, owner_id), name=name,
+            department_id=await primary_department(db, owner_id), name=name,
             category=values.get('category'),
             visibility=values.get('visibility', 'PRIVATE'),
             status=values.get('status', 'DRAFT'),

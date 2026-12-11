@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.errors import PlatformError
 from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize
-from app.auth.principal import Principal
+from app.auth.principal import Principal, require_user
 from app.billing import entitlements, metering
 from app.billing.entities import METRIC_KNOWLEDGE_BASE, SOURCE_KNOWLEDGE
 from app.files.entities import StoredFile
@@ -84,12 +84,6 @@ def _job_document_id(job: Job) -> str | None:
     return str(value) if value else None
 
 
-def _user(principal: Principal) -> str:
-    if principal.kind != 'USER' or not principal.user_id:
-        raise PlatformError('AUTH_403', '无权限访问', 403)
-    return principal.user_id
-
-
 def _config_text(value) -> str:
     if value is None:
         return '{}'
@@ -144,7 +138,7 @@ class KnowledgeService:
     async def load_visible(
         self, db: AsyncSession, principal: Principal, knowledge_id: str,
     ) -> KnowledgeBase:
-        _user(principal)
+        require_user(principal)
         row = await self._scoped(db, principal, knowledge_id)
         await authorize(db, principal, 'read', ResourceRef('knowledge', row.id))
         return row
@@ -152,13 +146,13 @@ class KnowledgeService:
     async def load_owned(
         self, db: AsyncSession, principal: Principal, knowledge_id: str,
     ) -> KnowledgeBase:
-        _user(principal)
+        require_user(principal)
         row = await self._scoped(db, principal, knowledge_id)
         await authorize(db, principal, 'update', ResourceRef('knowledge', row.id))
         return row
 
     async def list(self, db: AsyncSession, principal: Principal) -> list[KnowledgeBase]:
-        user_id = _user(principal)
+        user_id = require_user(principal)
         rows = await db.scalars(select(KnowledgeBase).where(
             KnowledgeBase.organization_id == principal.organization_id,
             (KnowledgeBase.owner_id == user_id) | (KnowledgeBase.visibility == 'ORG'),
@@ -180,7 +174,7 @@ class KnowledgeService:
     async def create(
         self, db: AsyncSession, principal: Principal, body: KnowledgeInput,
     ) -> KnowledgeBase:
-        owner_id = _user(principal)
+        owner_id = require_user(principal)
         values = self._validated(body, None)
         await entitlements.status_gate(db, principal.organization_id)
         await entitlements.check_available(
@@ -422,7 +416,7 @@ class KnowledgeService:
         self, db: AsyncSession, principal: Principal, knowledge_id: str | None,
         doc_id: str, *, write: bool,
     ) -> KnowledgeDocument:
-        _user(principal)
+        require_user(principal)
         query = select(KnowledgeDocument).where(
             KnowledgeDocument.id == doc_id,
             KnowledgeDocument.organization_id == principal.organization_id,

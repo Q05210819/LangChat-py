@@ -31,9 +31,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.entities import Agent, AgentRevision
 from app.api.errors import PlatformError
 from app.auth import service as auth_service
+from app.auth.departments import primary_department
 from app.auth.entities import User, now_ms
 from app.auth.policy import ResourceRef, authorize
-from app.auth.principal import Principal
+from app.auth.principal import Principal, require_user
 from app.billing import metering
 from app.billing.entities import SOURCE_WORKFLOW
 from app.db import Database
@@ -67,11 +68,7 @@ from app.workflows.schemas import (
     WorkflowRunResumeInput,
     WorkflowTestRunInput,
 )
-from app.workflows.service import (
-    _primary_department,
-    parse_definition,
-    validate_variable_values,
-)
+from app.workflows.service import parse_definition, validate_variable_values
 from app.workflows.validator import definition_variables
 
 JOB_KIND = 'run.execute'
@@ -251,8 +248,7 @@ class WorkflowRunService:
         self, db: AsyncSession, principal: Principal, workflow: Workflow,
         revision: WorkflowRevision, body: WorkflowTestRunInput,
     ) -> tuple[Run, str]:
-        if principal.kind != 'USER' or not principal.user_id:
-            raise PlatformError('AUTH_403', '无权限访问', 403)
+        require_user(principal)
         definition = parse_definition(revision.definition_json)
         values = dict(body.variables or {})
         validate_variable_values(definition, values)
@@ -267,7 +263,7 @@ class WorkflowRunService:
             agent_id=None,
             agent_revision_id=None,
             conversation_id=conversation_id,
-            department_id=await _primary_department(db, principal.user_id),
+            department_id=await primary_department(db, principal.user_id),
             workflow_revision_id=revision.id,
             parent_run_id=None,
             status='QUEUED',

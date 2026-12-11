@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.errors import PlatformError
 from app.auth.entities import now_ms
 from app.auth.policy import ResourceRef, authorize
-from app.auth.principal import Principal
+from app.auth.principal import Principal, require_user
 from app.connectors.service import ConnectorService
 from app.db import Database
 from app.settings import Settings
@@ -66,12 +66,6 @@ def tags_list(raw: str | None) -> list[str]:
     except json.JSONDecodeError:
         return []
     return [str(item) for item in parsed] if isinstance(parsed, list) else []
-
-
-def _user(principal: Principal) -> str:
-    if principal.kind != 'USER' or not principal.user_id:
-        raise PlatformError('AUTH_403', '无权限访问', 403)
-    return principal.user_id
 
 
 def _metadata(raw: str | None) -> dict:
@@ -138,7 +132,7 @@ class SkillService:
     async def _require(
         self, db: AsyncSession, principal: Principal, skill_id: str,
     ) -> tuple[str, Skill]:
-        user_id = _user(principal)
+        user_id = require_user(principal)
         row = await self._scoped(db, principal, skill_id)
         if row is None:
             raise PlatformError('COMMON_404', '技能不存在', 404)
@@ -161,7 +155,7 @@ class SkillService:
         return row
 
     async def list(self, db: AsyncSession, principal: Principal) -> list[Skill]:
-        user_id = _user(principal)
+        user_id = require_user(principal)
         rows = await db.scalars(select(Skill).where(
             Skill.organization_id == principal.organization_id,
             or_(Skill.owner_id == user_id, Skill.visibility == 'ORG'),
@@ -188,7 +182,7 @@ class SkillService:
         self, db: AsyncSession, principal: Principal, package: SkillPackage,
         filename: str | None,
     ) -> Skill:
-        owner_id = _user(principal)
+        owner_id = require_user(principal)
         metadata = package.metadata
         now = now_ms()
         skill = Skill(

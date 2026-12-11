@@ -32,7 +32,8 @@ from app.analysis.entities import SemanticModel, SemanticModelRevision
 from app.analysis.sql_policy import dialect_for
 from app.analysis.structure import ConfiguredTable, parse_structure
 from app.api.errors import PlatformError
-from app.auth.entities import UserDepartment, now_ms
+from app.auth.departments import primary_department
+from app.auth.entities import now_ms
 from app.auth.principal import Principal
 
 SCHEMA_VERSION = '1'
@@ -542,12 +543,7 @@ class SemanticModelService:
         tables = parse_structure(datasource.structure_json)
         self._ensure_valid(definition, tables)
         owner_id = principal.user_id if principal.kind == 'USER' else None
-        department_id = None
-        if owner_id:
-            department_id = await db.scalar(select(UserDepartment.department_id).where(
-                UserDepartment.user_id == owner_id,
-                UserDepartment.is_primary.is_(True),
-            ))
+        department_id = await primary_department(db, owner_id)
         model = SemanticModel(
             organization_id=principal.organization_id,
             department_id=department_id,
