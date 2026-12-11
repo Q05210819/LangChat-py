@@ -58,7 +58,7 @@ from app.knowledge.schemas import (
     SegmentDTO,
     SegmentInput,
 )
-from app.knowledge.segments import SegmentSnapshot, chunk_document
+from app.knowledge.segments import chunk_document, make_segment
 from app.settings import Settings
 
 VISIBILITIES = frozenset({'PRIVATE', 'ORG'})
@@ -595,7 +595,11 @@ class KnowledgeService:
                 KnowledgeSegment.document_id == doc.id,
             ))
             for position, chunk in enumerate(chunks):
-                db.add(self._make_segment(doc, principal, chunk, position))
+                db.add(make_segment(
+                    doc, chunk, position,
+                    organization_id=principal.organization_id,
+                    actor=principal.subject_id,
+                ))
             doc.ingestion_config = write_ingest_settings(
                 doc.ingestion_config, outcome.profile,
                 chunk_size=body.chunk_size, overlap=body.overlap_size,
@@ -642,27 +646,6 @@ class KnowledgeService:
             'taskStatus': task_status,
             'jobIds': job_ids,
         }
-
-    def _make_segment(
-        self, doc: KnowledgeDocument, principal: Principal, chunk: SegmentSnapshot,
-        position: int,
-    ) -> KnowledgeSegment:
-        first_line = chunk.text.strip().splitlines()[0] if chunk.text.strip() else ''
-        return KnowledgeSegment(
-            organization_id=principal.organization_id,
-            knowledge_id=doc.knowledge_id,
-            document_id=doc.id,
-            name=first_line[:200] or None,
-            content=chunk.text,
-            position=position,
-            enabled=True,
-            content_revision=chunk.content_revision,
-            index_hash=None,
-            status=0,
-            source=json.dumps(chunk.source, ensure_ascii=False),
-            creator=principal.subject_id,
-            updater=principal.subject_id,
-        )
 
     async def preview(
         self, db: AsyncSession, principal: Principal, knowledge_id: str, body: PreviewInput,

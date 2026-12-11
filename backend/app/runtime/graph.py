@@ -105,7 +105,6 @@ def build_graph(settings: Settings, context: RunContext, cancel: asyncio.Event):
                 principal=context.principal,
                 knowledge_ids=list(context.knowledge_ids),
                 query=query,
-                agent_revision_id=context.agent.revision_id,
             ))
         except PlatformError as exc:
             # Policy is re-checked at retrieval time; a revoked share aborts the run.

@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import re
 import shlex
 import shutil
 import tempfile
@@ -32,9 +31,9 @@ from app.api.errors import PlatformError
 from app.files.storage import safe_filename
 from app.knowledge.parsers import (
     PARSER_VERSION,
-    ParsedBlock,
     ParsedDocument,
     ParseOptions,
+    blocks_from_markdown,
     parse_document,
 )
 from app.settings import Settings
@@ -47,7 +46,6 @@ _LEGACY_TARGETS = {'.doc': 'docx', '.xls': 'xlsx', '.ppt': 'pptx'}
 _DOCLING_FALLBACK_CODES = frozenset({
     'DOCLING_NOT_CONFIGURED', 'DOCLING_UNAVAILABLE', 'DOCLING_TIMEOUT',
 })
-_BLANK_LINE = re.compile(r'\n\s*\n')
 
 
 # -- storage materialization ---------------------------------------------------------
@@ -115,26 +113,6 @@ def _docling_markdown(payload) -> str:
     return markdown
 
 
-def _docling_blocks(markdown: str, options: ParseOptions) -> list[ParsedBlock]:
-    blocks: list[ParsedBlock] = []
-    for number, part in enumerate(_BLANK_LINE.split(markdown), 1):
-        text = part.strip()
-        if text:
-            blocks.append(ParsedBlock(text, {'block': number}))
-    if options.max_chars > 0:
-        total = 0
-        trimmed: list[ParsedBlock] = []
-        for block in blocks:
-            if total >= options.max_chars:
-                break
-            remaining = options.max_chars - total
-            text = block.text[:remaining]
-            trimmed.append(ParsedBlock(text, block.source))
-            total += len(text)
-        blocks = trimmed
-    return blocks
-
-
 async def _docling_parse(
     settings: Settings, path: Path, filename: str, options: ParseOptions,
     client_factory,
@@ -170,7 +148,7 @@ async def _docling_parse(
             'DOCLING_INVALID_RESPONSE', 'Docling 返回了无法解析的响应', 502,
         ) from exc
 
-    blocks = _docling_blocks(_docling_markdown(payload), options)
+    blocks = blocks_from_markdown(_docling_markdown(payload), options)
     if not blocks:
         raise PlatformError('DOC_NO_TEXT', '文档不包含可索引的文本')
     return ParsedDocument(

@@ -5,11 +5,11 @@
 edit can bump the revision and immediately invalidate any stored vector.
 """
 
+import json
 from dataclasses import dataclass, field
 
+from app.knowledge.entities import KnowledgeDocument, KnowledgeSegment
 from app.knowledge.parsers import ParsedBlock, ParsedDocument
-
-STRATEGIES = frozenset({'TEXT', 'MARKDOWN', 'QA'})
 
 
 @dataclass(frozen=True)
@@ -17,6 +17,28 @@ class SegmentSnapshot:
     text: str
     content_revision: int = 1
     source: dict = field(default_factory=dict)
+
+
+def make_segment(
+    document: KnowledgeDocument, chunk: SegmentSnapshot, position: int, *,
+    organization_id: str, actor: str,
+) -> KnowledgeSegment:
+    first_line = chunk.text.strip().splitlines()[0] if chunk.text.strip() else ''
+    return KnowledgeSegment(
+        organization_id=organization_id,
+        knowledge_id=document.knowledge_id,
+        document_id=document.id,
+        name=first_line[:200] or None,
+        content=chunk.text,
+        position=position,
+        enabled=True,
+        content_revision=chunk.content_revision,
+        index_hash=None,
+        status=0,
+        source=json.dumps(chunk.source, ensure_ascii=False),
+        creator=actor,
+        updater=actor,
+    )
 
 
 def _window(block: ParsedBlock, chunk_size: int, overlap: int) -> list[SegmentSnapshot]:

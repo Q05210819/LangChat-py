@@ -14,7 +14,6 @@ unavailable services and rate limits are retried within the job's attempt budget
 
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass
 
@@ -39,7 +38,7 @@ from app.knowledge.ingest import (
     write_ingest_settings,
 )
 from app.knowledge.parsers import ParseOptions
-from app.knowledge.segments import SegmentSnapshot, chunk_document
+from app.knowledge.segments import chunk_document, make_segment
 from app.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -62,27 +61,6 @@ class ReparseOutcome:
     error: str | None = None
     segments: int = 0
     index_job_id: str | None = None
-
-
-def _segment(
-    document: KnowledgeDocument, chunk: SegmentSnapshot, position: int, actor: str,
-) -> KnowledgeSegment:
-    first_line = chunk.text.strip().splitlines()[0] if chunk.text.strip() else ''
-    return KnowledgeSegment(
-        organization_id=document.organization_id,
-        knowledge_id=document.knowledge_id,
-        document_id=document.id,
-        name=first_line[:200] or None,
-        content=chunk.text,
-        position=position,
-        enabled=True,
-        content_revision=chunk.content_revision,
-        index_hash=None,
-        status=0,
-        source=json.dumps(chunk.source, ensure_ascii=False),
-        creator=actor,
-        updater=actor,
-    )
 
 
 async def _stored_source(
@@ -160,7 +138,10 @@ class ReparseService:
                 KnowledgeSegment.document_id == document.id,
             ))
             for position, chunk in enumerate(chunks):
-                db.add(_segment(document, chunk, position, actor))
+                db.add(make_segment(
+                    document, chunk, position,
+                    organization_id=document.organization_id, actor=actor,
+                ))
             document.ingestion_config = write_ingest_settings(
                 document.ingestion_config, profile,
                 chunk_size=chunk_size, overlap=overlap, strategy=strategy,

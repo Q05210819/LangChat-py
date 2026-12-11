@@ -83,15 +83,7 @@ def parse_config(
 
 
 def serialize(config: RetrievalConfig) -> str:
-    return json.dumps({
-        'profile': config.profile,
-        'topK': config.top_k,
-        'rrfK': config.rrf_k,
-        'reranker': {
-            'mode': config.reranker_mode,
-            'modelId': config.reranker_model_id,
-        },
-    }, ensure_ascii=False)
+    return json.dumps(as_dto(config), ensure_ascii=False)
 
 
 def as_dto(config: RetrievalConfig) -> dict:
