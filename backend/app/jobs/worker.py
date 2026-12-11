@@ -31,11 +31,24 @@ from app.settings import Settings
 from app.workspace.service import WorkspaceService
 
 
-def build_worker_dispatcher(settings: Settings, database) -> JobDispatcher:
-    """Build a dispatcher registering every kind a Celery worker may execute."""
-    dispatcher = JobDispatcher(settings, database)
-    # Late-bound client factory mirrors the API registration so tests/operators can swap
-    # ``dispatcher.client_factory`` after building, exactly as in ``create_app``.
+def register_heavy_handlers(
+    dispatcher: JobDispatcher,
+    settings: Settings,
+    database,
+    *,
+    files: FileService,
+    media: MediaService | None = None,
+    sandbox: SandboxService | None = None,
+) -> None:
+    """Register the job kinds a Celery worker may execute.
+
+    Shared by ``app.main.create_app`` and :func:`build_worker_dispatcher`, so the API
+    process and Celery worker always register the same kinds with identical wiring.
+    ``media``/``sandbox`` handlers stay gated by their settings flags, so a job can never
+    be executed by a worker with the feature switched off.
+    """
+    # Late-bound client factory: tests (and operators) may replace
+    # ``dispatcher.client_factory`` after startup, as they could before the registry.
     client_factory = lambda: dispatcher.client_factory()  # noqa: E731
     dispatcher.registry.register(
         INDEX_JOB_KIND,
@@ -44,32 +57,39 @@ def build_worker_dispatcher(settings: Settings, database) -> JobDispatcher:
     dispatcher.registry.register(
         REPARSE_JOB_KIND,
         ReparseJobHandler(
-            settings, database, create_storage(settings),
+            settings, database, files.storage,
             client_factory=client_factory,
             # The follow-up index job is itself routed through this dispatcher, so it is
             # enqueued to Celery (when enabled) instead of running in the worker loop.
             schedule=dispatcher.schedule,
         ),
     )
+    if settings.media_enabled and media is not None:
+        dispatcher.registry.register(
+            MEDIA_JOB_KIND, MediaGenerateJobHandler(media),
+        )
+    if settings.sandbox_enabled and sandbox is not None:
+        dispatcher.registry.register(
+            SANDBOX_JOB_KIND, SandboxExecJobHandler(sandbox),
+        )
+
+
+def build_worker_dispatcher(settings: Settings, database) -> JobDispatcher:
+    """Build a dispatcher registering every kind a Celery worker may execute."""
+    dispatcher = JobDispatcher(settings, database)
+    files = FileService(settings, create_storage(settings))
+    media = sandbox = None
     if settings.media_enabled or settings.sandbox_enabled:
-        files = FileService(settings, create_storage(settings))
         content = ContentSafetyService(settings, database)
-        workspaces = WorkspaceService(settings, files, content)
         if settings.media_enabled:
-            dispatcher.registry.register(
-                MEDIA_JOB_KIND,
-                MediaGenerateJobHandler(
-                    MediaService(settings, database, files, content),
-                ),
-            )
+            media = MediaService(settings, database, files, content)
         if settings.sandbox_enabled:
-            dispatcher.registry.register(
-                SANDBOX_JOB_KIND,
-                SandboxExecJobHandler(
-                    SandboxService(settings, database, files, workspaces),
-                ),
-            )
+            workspaces = WorkspaceService(settings, files, content)
+            sandbox = SandboxService(settings, database, files, workspaces)
+    register_heavy_handlers(
+        dispatcher, settings, database, files=files, media=media, sandbox=sandbox,
+    )
     return dispatcher
 
 
-__all__ = ['build_worker_dispatcher']
+__all__ = ['build_worker_dispatcher', 'register_heavy_handlers']

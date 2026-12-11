@@ -45,9 +45,7 @@ from app.governance.cleanup import RETENTION_JOB_KIND, RetentionCleanupJobHandle
 from app.governance.content import ContentSafetyService
 from app.governance.router import router as governance_router
 from app.jobs.dispatch import JobDispatcher
-from app.knowledge.indexing import JOB_KIND as INDEX_JOB_KIND
-from app.knowledge.indexing import IndexJobHandler
-from app.knowledge.reparse import REPARSE_JOB_KIND, ReparseJobHandler
+from app.jobs.worker import register_heavy_handlers
 from app.knowledge.router import aigc_router as knowledge_aigc_router
 from app.knowledge.router import core_router as knowledge_core_router
 from app.logging import configure_logging
@@ -55,7 +53,7 @@ from app.mailer import create_mailer
 from app.mcp.router import router as mcp_router
 from app.mcp.service import McpService
 from app.media.router import router as media_router
-from app.media.service import MEDIA_JOB_KIND, MediaGenerateJobHandler, MediaService
+from app.media.service import MediaService
 from app.memory.cleanup import CLEANUP_JOB_KIND, MemoryCleanupJobHandler
 from app.memory.embedding import EMBED_JOB_KIND, MemoryEmbedJobHandler
 from app.memory.extraction import EXTRACT_JOB_KIND, MemoryExtractJobHandler
@@ -71,11 +69,7 @@ from app.prompts.router import router as prompts_router
 from app.runtime.router import router as runtime_router
 from app.runtime.service import RunService, interrupt_stale_runs
 from app.sandbox.router import router as sandbox_router
-from app.sandbox.service import (
-    SANDBOX_JOB_KIND,
-    SandboxExecJobHandler,
-    SandboxService,
-)
+from app.sandbox.service import SandboxService
 from app.settings import Settings
 from app.skills.router import router as skills_router
 from app.tenancy.context import reset_context
@@ -155,35 +149,23 @@ def create_app(settings: Settings) -> FastAPI:
             semantics=app.state.semantic_service,
         )
         app.state.mcp_service = McpService(credentials=CredentialService(settings))
+        content = ContentSafetyService(settings, database)
         app.state.workspace_service = WorkspaceService(
-            settings, app.state.file_service,
-            ContentSafetyService(settings, database),
+            settings, app.state.file_service, content,
         )
         app.state.sandbox_service = SandboxService(
             settings, database, app.state.file_service, app.state.workspace_service,
         )
         app.state.media_service = MediaService(
-            settings, database, app.state.file_service,
-            ContentSafetyService(settings, database),
+            settings, database, app.state.file_service, content,
         )
         app.state.job_dispatcher = JobDispatcher(settings, database)
         dispatcher = app.state.job_dispatcher
-        # Late-bound client factory: tests (and operators) may replace
-        # ``dispatcher.client_factory`` after startup, as they could before the registry.
-        dispatcher.registry.register(
-            INDEX_JOB_KIND,
-            IndexJobHandler(
-                settings, database,
-                client_factory=lambda: dispatcher.client_factory(),
-            ),
-        )
-        dispatcher.registry.register(
-            REPARSE_JOB_KIND,
-            ReparseJobHandler(
-                settings, database, app.state.file_service.storage,
-                client_factory=lambda: dispatcher.client_factory(),
-                schedule=dispatcher.schedule,
-            ),
+        register_heavy_handlers(
+            dispatcher, settings, database,
+            files=app.state.file_service,
+            media=app.state.media_service,
+            sandbox=app.state.sandbox_service,
         )
         dispatcher.registry.register(
             RUN_JOB_KIND, RunExecuteHandler(app.state.workflow_runs),
@@ -210,18 +192,6 @@ def create_app(settings: Settings) -> FastAPI:
         dispatcher.registry.register(
             PURGE_JOB_KIND, PurgeJobHandler(settings, database),
         )
-        if settings.sandbox_enabled:
-            # Owner decision 3: the handler is only wired when execution is explicitly on, so
-            # a ``sandbox.exec`` job can never be dispatched while the feature is disabled.
-            dispatcher.registry.register(
-                SANDBOX_JOB_KIND, SandboxExecJobHandler(app.state.sandbox_service),
-            )
-        if settings.media_enabled:
-            # Owner decision 4: only wire the handler when media is explicitly enabled; with
-            # media off the routes fail closed and ``media.generate`` is never dispatched.
-            dispatcher.registry.register(
-                MEDIA_JOB_KIND, MediaGenerateJobHandler(app.state.media_service),
-            )
         try:
             await interrupt_stale_runs(database)
         except Exception:
@@ -275,35 +245,17 @@ def create_app(settings: Settings) -> FastAPI:
     app.add_middleware(TenantContextMiddleware)
     app.add_middleware(RequestTraceMiddleware)
     install_error_handlers(app)
-    app.include_router(auth_router)
-    app.include_router(signup_router)
-    app.include_router(department_ext_router)
-    app.include_router(departments_router)
-    app.include_router(files_router)
-    app.include_router(workspace_router)
-    app.include_router(sandbox_router)
-    app.include_router(media_router)
-    app.include_router(models_router)
-    app.include_router(agents_router)
-    app.include_router(runtime_router)
-    app.include_router(openai_router)
-    app.include_router(skills_router)
-    app.include_router(connectors_router)
-    app.include_router(mcp_router)
-    app.include_router(knowledge_aigc_router)
-    app.include_router(knowledge_core_router)
-    app.include_router(memory_router)
-    app.include_router(governance_router)
-    app.include_router(datasources_router)
-    app.include_router(analysis_router)
-    app.include_router(reviews_router)
-    app.include_router(market_router)
-    app.include_router(prompts_router)
-    app.include_router(workflows_router)
-    app.include_router(monitor_router)
-    app.include_router(explore_router)
-    app.include_router(billing_router)
-    app.include_router(tenancy_router)
+    for router in (
+        auth_router, signup_router, department_ext_router, departments_router,
+        files_router, workspace_router, sandbox_router, media_router,
+        models_router, agents_router, runtime_router, openai_router,
+        skills_router, connectors_router, mcp_router, knowledge_aigc_router,
+        knowledge_core_router, memory_router, governance_router, datasources_router,
+        analysis_router, reviews_router, market_router, prompts_router,
+        workflows_router, monitor_router, explore_router, billing_router,
+        tenancy_router,
+    ):
+        app.include_router(router)
 
     @app.get("/health/live")
     async def live():
