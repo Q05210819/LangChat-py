@@ -131,8 +131,7 @@ class UsageSample(NamedTuple):
 class MeteringService:
     """Process-wide writer configured once from the application lifespan."""
 
-    def __init__(self, settings, database) -> None:
-        self.settings = settings
+    def __init__(self, database) -> None:
         self.database = database
 
     # -- public API ----------------------------------------------------------
@@ -324,10 +323,10 @@ class MeteringService:
 _service: MeteringService | None = None
 
 
-def configure_metering(settings, database) -> MeteringService:
+def configure_metering(database) -> MeteringService:
     """Install the process-wide service. Called once from the app lifespan."""
     global _service
-    _service = MeteringService(settings, database)
+    _service = MeteringService(database)
     return _service
 
 

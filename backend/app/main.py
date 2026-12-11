@@ -130,7 +130,7 @@ def create_app(settings: Settings) -> FastAPI:
         # The lease store is only installed when Redis answers at startup; without it
         # the runtime and job dispatcher use their in-process bounds, so an absent or
         # unreachable Redis never stalls a run on a connection timeout.
-        configure_metering(settings, database)
+        configure_metering(database)
         # Billing Wave 4: the provider is fail-closed unless a deployment explicitly
         # selects the deterministic fake and sets a webhook secret. Exposed on app.state
         # so the webhook route can verify deliveries without reaching for globals.

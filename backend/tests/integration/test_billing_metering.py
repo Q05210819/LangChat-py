@@ -124,7 +124,7 @@ async def database(tmp_path):
 async def billing(database):
     """A database with the plan catalogue and the process-wide metering installed."""
     db, settings = database
-    metering.configure_metering(settings, db)
+    metering.configure_metering(db)
     try:
         yield db, settings
     finally:
@@ -442,11 +442,9 @@ class _BrokenSessions:
 
 
 async def test_metering_outage_retries_once_then_fails_the_request(billing):
-    _db, settings = billing
+    _db, _settings = billing
     broken = _BrokenSessions()
-    service = metering.MeteringService(
-        settings, SimpleNamespace(sessions=broken),
-    )
+    service = metering.MeteringService(SimpleNamespace(sessions=broken))
 
     with pytest.raises(PlatformError) as excinfo:
         await service.record(
