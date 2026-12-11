@@ -131,8 +131,6 @@ def _run_event(row: RunEventRow) -> RunEvent:
         type=str(envelope.get('type') or row.type),
         payload=dict(envelope.get('data') or {}),
         schema_version=int(envelope.get('schemaVersion') or row.schema_version or 1),
-        event_id=str(envelope.get('eventId') or ''),
-        created_at=int(envelope.get('createdAt') or row.create_time),
     )
 
 

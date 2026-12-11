@@ -450,7 +450,7 @@ class WorkflowService:
         ).order_by(WorkflowTemplate.create_time.desc(), WorkflowTemplate.id))
         return list(rows)
 
-    def _template_meta(self, values: dict) -> dict:
+    def _validated_meta(self, values: dict) -> dict:
         _upper_choice(values, 'visibility', WORKFLOW_VISIBILITIES, '未知可见范围')
         _upper_choice(values, 'status', WORKFLOW_STATUSES, '未知状态')
         return values
@@ -459,7 +459,7 @@ class WorkflowService:
         self, db: AsyncSession, principal: Principal, body: WorkflowTemplateInput,
     ) -> WorkflowTemplate:
         owner_id = require_user(principal)
-        values = self._template_meta(body.model_dump(exclude_unset=True, by_alias=False))
+        values = self._validated_meta(body.model_dump(exclude_unset=True, by_alias=False))
         name = str(values.get('name') or '').strip()
         if not name:
             _bad('name 不能为空')
@@ -483,7 +483,7 @@ class WorkflowService:
         body: WorkflowTemplateInput,
     ) -> WorkflowTemplate:
         row = await self.load_template_owned(db, principal, template_id)
-        values = self._template_meta(body.model_dump(exclude_unset=True, by_alias=False))
+        values = self._validated_meta(body.model_dump(exclude_unset=True, by_alias=False))
         if 'name' in values:
             name = str(values['name'] or '').strip()
             if not name:

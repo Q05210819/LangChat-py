@@ -209,7 +209,7 @@ class PromptService:
         await db.flush()
         return revision
 
-    def _validated_meta(self, values: dict, creating: bool) -> dict:
+    def _validated_meta(self, values: dict) -> dict:
         if 'visibility' in values:
             visibility = str(values['visibility'] or '').strip().upper()
             if visibility not in VISIBILITIES:
@@ -224,7 +224,7 @@ class PromptService:
 
     async def create(self, db: AsyncSession, principal: Principal, body: PromptInput) -> PromptTemplate:
         owner_id = require_user(principal)
-        values = self._validated_meta(body.model_dump(exclude_unset=True, by_alias=False), True)
+        values = self._validated_meta(body.model_dump(exclude_unset=True, by_alias=False))
         name = values.get('name') or (body.name or '')
         if not name or not str(name).strip():
             _bad('name 不能为空')
@@ -248,7 +248,7 @@ class PromptService:
         self, db: AsyncSession, principal: Principal, prompt_id: str, body: PromptInput,
     ) -> PromptTemplate:
         row = await self.load_owned(db, principal, prompt_id)
-        values = self._validated_meta(body.model_dump(exclude_unset=True, by_alias=False), False)
+        values = self._validated_meta(body.model_dump(exclude_unset=True, by_alias=False))
         if 'name' in values:
             if not values['name'] or not str(values['name']).strip():
                 _bad('name 不能为空')
