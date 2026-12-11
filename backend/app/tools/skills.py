@@ -16,16 +16,15 @@ from app.connectors.service import ConnectorService
 from app.models.types import ToolSpec
 from app.skills.entities import Skill, SkillVersion
 from app.skills.service import SkillService, actions_list
-from app.tools.registry import ToolRegistry
+from app.tools.registry import MAX_TOOL_NAME, ToolRegistry, unique_name
 from app.tools.types import ToolDefinition
 
 _INVALID = re.compile(r'[^a-zA-Z0-9_-]+')
-MAX_NAME = 64
 
 
 def skill_tool_name(raw: str) -> str:
     name = _INVALID.sub('-', (raw or '').strip().lower()).strip('-_')
-    return (name or 'skill')[:MAX_NAME]
+    return (name or 'skill')[:MAX_TOOL_NAME]
 
 
 def _description(skill: Skill, version: SkillVersion) -> str:
@@ -55,12 +54,7 @@ def build_skill_registry(
     used: set[str] = set()
     for skill, version in pairs:
         base = skill_tool_name(skill.name)
-        name = base
-        suffix = 2
-        while name in used:
-            tail = f'-{suffix}'
-            name = base[: MAX_NAME - len(tail)] + tail
-            suffix += 1
+        name = unique_name(base, used)
         used.add(name)
         definitions.append(ToolDefinition(
             spec=ToolSpec(
