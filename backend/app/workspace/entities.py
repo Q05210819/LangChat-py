@@ -13,7 +13,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.auth.entities import Audit, Identity, now_ms
 from app.db import Base
 
-WORKSPACE_STATUSES = frozenset({'ACTIVE', 'ARCHIVED'})
 FILE_KINDS = frozenset({'INPUT', 'ARTIFACT'})
 
 
