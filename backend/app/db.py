@@ -1,7 +1,9 @@
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
 from app.settings import Settings
+from app.tenancy.context import current
 
 
 class Base(DeclarativeBase):
@@ -18,8 +20,6 @@ class Database:
                            pool_timeout=settings.health_timeout_seconds)
         self.engine = create_async_engine(settings.database_url, **options)
         if settings.database_url.startswith("sqlite"):
-            from sqlalchemy import event
-
             @event.listens_for(self.engine.sync_engine, "connect")
             def enable_foreign_keys(connection, _):
                 cursor = connection.cursor()
@@ -41,10 +41,6 @@ class Database:
         pooled connections. This is only installed for non-SQLite (PostgreSQL)
         URLs; SQLite relies solely on the ORM filter.
         """
-        from sqlalchemy import event, text
-
-        from app.tenancy.context import current
-
         # ``begin`` is the connection-level event that fires when a pooled connection
         # actually starts a transaction (``after_begin`` is a Session event and cannot
         # be attached to an Engine). ``AsyncSession.begin()`` begins lazily on the first

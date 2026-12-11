@@ -8,6 +8,8 @@ organization / owner graph is created atomically.
 
 from __future__ import annotations
 
+import uuid
+
 from fastapi import APIRouter, Request
 from sqlalchemy import select
 
@@ -205,8 +207,6 @@ def _unique_username(email: str, existing: bool) -> str:
     base = email[:100]
     if not existing:
         return base
-    import uuid
-
     return f'{base[:80]}-{uuid.uuid4().hex[:8]}'
 
 

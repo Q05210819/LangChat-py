@@ -1,5 +1,7 @@
 """Prompt template endpoints and template-to-CHAT-application instantiation."""
 
+import json
+
 from fastapi import APIRouter, Request
 
 from app.agents.schemas import AgentInput
@@ -7,7 +9,7 @@ from app.agents.service import AgentService
 from app.api.errors import PlatformError, ok
 from app.auth.router import DB, Current
 from app.prompts.schemas import PromptInput, PromptInstantiateInput
-from app.prompts.service import PromptService
+from app.prompts.service import PromptService, render
 from app.settings import Settings
 
 router = APIRouter(prefix='/api/v1/aigc/prompts', tags=['prompts'])
@@ -82,10 +84,6 @@ async def instantiate_prompt(
             '工作流/智能体型应用需要已发布的工作流版本',
             400,
         )
-    import json
-
-    from app.prompts.service import render
-
     variables = json.loads(revision.variables_json or '[]')
     rendered = render(revision.content, variables, body.variables)
     visibility = (body.visibility or row.visibility or 'PRIVATE').strip().upper()

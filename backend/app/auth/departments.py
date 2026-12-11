@@ -7,6 +7,9 @@ RESOURCE kind for a USER or ROLE subject; the resolver compiles them to SQL pred
 provider is selected the local RBAC decision stands and the map is never consulted.
 """
 
+from __future__ import annotations
+
+import json
 from typing import Any
 
 from fastapi import APIRouter
@@ -335,8 +338,6 @@ async def get_role_data_scopes(role_id: str, db: DB, current: Current):
 
 
 def _json(raw: str | None) -> dict[str, Any] | None:
-    import json
-
     if not raw:
         return None
     try:
@@ -373,7 +374,6 @@ async def set_role_data_scopes(role_id: str, body: list[DataScopeInput], db: DB,
     if role.id == 'role_admin':
         _bad('内置管理员的全部权限不可编辑')
     seen: set[str] = set()
-    import json
 
     organization_id = current.principal.organization_id
     for item in body:

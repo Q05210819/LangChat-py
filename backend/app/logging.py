@@ -28,13 +28,6 @@ class _StdoutHandler(logging.StreamHandler):
         super().emit(record)
 
 
-def _level_value(level: str) -> int:
-    value = logging.getLevelNamesMapping().get(level.strip().upper())
-    if value is None:
-        raise ValueError(f'unknown log level: {level!r}')
-    return value
-
-
 def configure_logging(level: str = 'INFO') -> logging.Logger:
     """Attach an idempotent stdout handler to the application logger.
 
@@ -42,7 +35,7 @@ def configure_logging(level: str = 'INFO') -> logging.Logger:
     host (for example pytest's capture) is left alone.
     """
     logger = logging.getLogger(APP_LOGGER_NAME)
-    logger.setLevel(_level_value(level))
+    logger.setLevel(level)
     if not any(getattr(handler, _HANDLER_MARKER, False) for handler in logger.handlers):
         handler = _StdoutHandler()
         handler.setFormatter(logging.Formatter('%(levelname)s:     %(name)s - %(message)s'))
