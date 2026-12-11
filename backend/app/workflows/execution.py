@@ -37,6 +37,7 @@ from app.auth.principal import Principal
 from app.billing import metering
 from app.billing.entities import SOURCE_WORKFLOW
 from app.db import Database
+from app.jobs import leases
 from app.jobs.entities import Job
 from app.jobs.registry import JobContext, JobResult
 from app.models.entities import Model
@@ -60,7 +61,6 @@ from app.tenancy.entities import CheckpointThread
 from app.workflows.compiler import WorkflowRuntime, compile_workflow
 from app.workflows.entities import Workflow, WorkflowRevision
 from app.workflows.schemas import (
-    RUN_TERMINAL_STATUSES,
     WorkflowEventPageDTO,
     WorkflowRunDTO,
     WorkflowRunEventDTO,
@@ -348,12 +348,9 @@ class WorkflowRunService:
         ):
             # A malformed payload can never become valid on retry.
             return JobResult(status='handled')
-        try:
-            await self.execute_run(context, run_id, action)
-        except Exception:
-            # execute_run records the terminal state itself; anything escaping means the
-            # attempt died (lease expiry/reconciler decides about a retry).
-            raise
+        # execute_run records the terminal state itself; anything escaping means the
+        # attempt died (lease expiry/reconciler decides about a retry).
+        await self.execute_run(context, run_id, action)
         return JobResult(status='handled')
 
     # ------------------------------------------------------------------ execution
@@ -362,13 +359,10 @@ class WorkflowRunService:
         failure: tuple[str, str] | None = None
         adapter = None
         client = None
+        lease = leases.JobLease.from_context(context)
         async with self.database.sessions.begin() as db:
             job = await db.get(Job, context.job_id)
-            if (
-                job is None
-                or job.status != 'running'
-                or job.attempt_token != context.attempt_token
-            ):
+            if not leases.still_owned(job, lease):
                 return
             run = await db.get(Run, run_id)
             if run is None or run.organization_id != context.organization_id:
@@ -1079,7 +1073,7 @@ class WorkflowRunService:
             items=items,
             next_after_seq=items[-1].seq if items else after_seq,
             has_more=has_more,
-            terminal=run.status in RUN_TERMINAL_STATUSES,
+            terminal=run.status in TERMINAL_RUN_STATUSES,
             status=run.status,
         )
 
@@ -1100,7 +1094,7 @@ class WorkflowRunService:
             for row in rows:
                 cursor = row.seq
                 yield _run_event(row)
-            if status in RUN_TERMINAL_STATUSES:
+            if status in TERMINAL_RUN_STATUSES:
                 # Terminal event is written after the status UPDATE; one final read
                 # closes that small window before ending the stream.
                 async with self.database.sessions() as db:

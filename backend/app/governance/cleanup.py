@@ -39,11 +39,7 @@ class RetentionCleanupService:
     async def run_claimed(self, context: JobContext, lease: leases.JobLease) -> RetentionOutcome:
         async with self.database.sessions.begin() as db:
             job = await db.get(Job, context.job_id)
-            if (
-                job is None
-                or job.status != 'running'
-                or job.attempt_token != lease.attempt_token
-            ):
+            if not leases.still_owned(job, lease):
                 return RetentionOutcome('skipped')
             now = now_ms()
             event_result = await db.execute(delete(SecurityEvent).where(
@@ -82,12 +78,7 @@ class RetentionCleanupJobHandler:
         self.service = RetentionCleanupService(settings, database)
 
     async def __call__(self, context: JobContext, database) -> JobResult:
-        lease = leases.JobLease(
-            job_id=context.job_id,
-            attempt=context.attempt,
-            attempt_token=context.attempt_token,
-            worker_id=context.worker_id,
-        )
+        lease = leases.JobLease.from_context(context)
         outcome = await self.service.run_claimed(context, lease)
         if outcome.status == 'skipped':
             return JobResult(status='skipped')

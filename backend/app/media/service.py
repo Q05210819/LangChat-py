@@ -71,13 +71,6 @@ def _iter_bytes(data: bytes) -> AsyncIterator[bytes]:
     return generator()
 
 
-def _lease(context: JobContext) -> leases.JobLease:
-    return leases.JobLease(
-        job_id=context.job_id, attempt=context.attempt,
-        attempt_token=context.attempt_token, worker_id=context.worker_id,
-    )
-
-
 class MediaService:
     def __init__(
         self, settings: Settings, database, files: FileService,
@@ -342,21 +335,19 @@ class MediaService:
     # ---- job execution ------------------------------------------------------
     async def run_video_job(self, context: JobContext) -> JobResult:
         task_id = str(context.payload.get('taskId') or '')
+        lease = leases.JobLease.from_context(context)
         async with self.database.sessions.begin() as db:
             job = await db.get(Job, context.job_id)
-            if (
-                job is None or job.status != 'running'
-                or job.attempt_token != context.attempt_token
-            ):
+            if not leases.still_owned(job, lease):
                 return JobResult(status='skipped')
             task = await db.get(MediaTask, task_id)
             if task is None or task.organization_id != context.organization_id:
                 await leases.fail_job(
-                    db, lease=_lease(context), error='媒体任务不存在', permanent=True,
+                    db, lease=lease, error='媒体任务不存在', permanent=True,
                 )
                 return JobResult(status='failed')
             if task.status in MEDIA_TERMINAL_STATUSES:
-                await leases.complete_job(db, lease=_lease(context))
+                await leases.complete_job(db, lease=lease)
                 return JobResult(status='handled')
             task.status = 'RUNNING'
             await db.flush()
@@ -367,7 +358,7 @@ class MediaService:
         adapter = self.adapters.get(provider)
         if adapter is None:
             await self._finish_video(
-                context, task_id, status='FAILED', error_code='MEDIA_PROVIDER_UNAVAILABLE',
+                lease, task_id, status='FAILED', error_code='MEDIA_PROVIDER_UNAVAILABLE',
             )
             return JobResult(status='handled')
         media_context = MediaContext(organization_id=organization_id, owner_id=owner_id)
@@ -384,7 +375,7 @@ class MediaService:
         try:
             ref = await adapter.submit_video(request, media_context)
         except MediaError as exc:
-            await self._finish_video(context, task_id, status='FAILED', error_code=exc.code)
+            await self._finish_video(lease, task_id, status='FAILED', error_code=exc.code)
             return JobResult(status='handled')
 
         deadline = time.monotonic() + self.settings.media_poll_timeout_seconds
@@ -393,37 +384,33 @@ class MediaService:
                 poll = await adapter.poll_video(ref, media_context)
             except MediaError as exc:
                 await self._finish_video(
-                    context, task_id, status='FAILED', error_code=exc.code,
+                    lease, task_id, status='FAILED', error_code=exc.code,
                 )
                 return JobResult(status='handled')
             if poll.status == 'SUCCEEDED':
                 await self._finish_video(
-                    context, task_id, status='SUCCEEDED',
+                    lease, task_id, status='SUCCEEDED',
                     result_file_id=poll.file_id, result_url=poll.url,
                 )
                 return JobResult(status='handled')
             if poll.status == 'FAILED':
                 await self._finish_video(
-                    context, task_id, status='FAILED',
+                    lease, task_id, status='FAILED',
                     error_code=poll.error_code or 'MEDIA_PROVIDER_REJECTED',
                 )
                 return JobResult(status='handled')
             await asyncio.sleep(self.settings.media_poll_interval_seconds)
-        await self._finish_video(context, task_id, status='FAILED', error_code='MEDIA_TIMEOUT')
+        await self._finish_video(lease, task_id, status='FAILED', error_code='MEDIA_TIMEOUT')
         return JobResult(status='handled')
 
     async def _finish_video(
-        self, context: JobContext, task_id: str, *, status: str,
+        self, lease: leases.JobLease, task_id: str, *, status: str,
         error_code: str | None = None, result_file_id: str | None = None,
         result_url: str | None = None,
     ) -> None:
-        lease = _lease(context)
         async with self.database.sessions.begin() as db:
-            job = await db.get(Job, context.job_id)
-            if (
-                job is None or job.status != 'running'
-                or job.attempt_token != context.attempt_token
-            ):
+            job = await db.get(Job, lease.job_id)
+            if not leases.still_owned(job, lease):
                 return  # Lease lost to another worker: never double-write.
             task = await db.get(MediaTask, task_id)
             if task is None:

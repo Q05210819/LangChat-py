@@ -196,16 +196,14 @@ class SandboxService:
     async def run_claimed(self, context: JobContext) -> JobResult:
         execution_id = str(context.payload.get('executionId') or '')
         script = str(context.payload.get('script') or '')
+        lease = leases.JobLease.from_context(context)
         async with self.database.sessions.begin() as db:
             job = await db.get(Job, context.job_id)
-            if (
-                job is None or job.status != 'running'
-                or job.attempt_token != context.attempt_token
-            ):
+            if not leases.still_owned(job, lease):
                 return JobResult(status='skipped')
             execution = await db.get(SandboxExecution, execution_id)
             if execution is None or execution.organization_id != context.organization_id:
-                await leases.fail_job(db, lease=_lease(context), error='执行记录不存在',
+                await leases.fail_job(db, lease=lease, error='执行记录不存在',
                                       permanent=True)
                 return JobResult(status='failed')
             execution.status = 'RUNNING'
@@ -217,7 +215,7 @@ class SandboxService:
             result = await self.runner.run(image=image, script=script)
         except SandboxRuntimeError as exc:
             await self._finish(
-                context, execution_id,
+                lease, execution_id,
                 status='FAILED', error_code=exc.code, exit_code=None,
                 output=None, truncated=False,
             )
@@ -233,23 +231,19 @@ class SandboxService:
         else:
             status, error_code = 'FAILED', 'SANDBOX_EXIT_NONZERO'
         await self._finish(
-            context, execution_id, status=status, error_code=error_code,
+            lease, execution_id, status=status, error_code=error_code,
             exit_code=result.exit_code, output=output, truncated=truncated,
         )
         return JobResult(status='handled')
 
     async def _finish(
-        self, context: JobContext, execution_id: str, *, status: str,
+        self, lease: leases.JobLease, execution_id: str, *, status: str,
         error_code: str | None, exit_code: int | None,
         output: bytes | None, truncated: bool,
     ) -> None:
-        lease = _lease(context)
         async with self.database.sessions.begin() as db:
-            job = await db.get(Job, context.job_id)
-            if (
-                job is None or job.status != 'running'
-                or job.attempt_token != context.attempt_token
-            ):
+            job = await db.get(Job, lease.job_id)
+            if not leases.still_owned(job, lease):
                 # Lease lost to another worker: do not double-write.
                 return
             execution = await db.get(SandboxExecution, execution_id)
@@ -290,15 +284,6 @@ class SandboxService:
                 await leases.fail_job(
                     db, lease=lease, error=error_code or '执行失败', permanent=True,
                 )
-
-
-def _lease(context: JobContext) -> leases.JobLease:
-    return leases.JobLease(
-        job_id=context.job_id,
-        attempt=context.attempt,
-        attempt_token=context.attempt_token,
-        worker_id=context.worker_id,
-    )
 
 
 class SandboxExecJobHandler:

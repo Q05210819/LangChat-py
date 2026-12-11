@@ -66,11 +66,6 @@ def _worker_process_init(**_kwargs) -> None:
     _bootstrap_worker()
 
 
-@worker_process_init.connect
-def _worker_ready(**_kwargs) -> None:
-    _bootstrap_worker()
-
-
 @task_prerun.connect
 def _task_prerun(task_id=None, task=None, **_kwargs) -> None:
     from app.api.errors import request_id_context

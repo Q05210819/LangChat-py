@@ -14,7 +14,6 @@ dropping it would leave the resource (a run, a generation) stuck forever.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import time
 from collections.abc import AsyncIterator
@@ -44,17 +43,13 @@ from app.tenancy.purge import PURGE_JOB_KIND
 
 logger = logging.getLogger(__name__)
 
-CELERY_KINDS = frozenset({
-    INDEX_JOB_KIND, REPARSE_JOB_KIND, MEDIA_JOB_KIND, SANDBOX_JOB_KIND,
-})
-
-
-def parse_payload(raw: str | None) -> dict:
-    try:
-        value = json.loads(raw or '{}')
-    except ValueError:
-        return {}
-    return value if isinstance(value, dict) else {}
+CELERY_TASK_NAMES = {
+    INDEX_JOB_KIND: 'index_document',
+    REPARSE_JOB_KIND: 'reparse_document',
+    MEDIA_JOB_KIND: 'generate_media',
+    SANDBOX_JOB_KIND: 'run_sandbox',
+}
+CELERY_KINDS = frozenset(CELERY_TASK_NAMES)
 
 
 class JobDispatcher:
@@ -98,15 +93,10 @@ class JobDispatcher:
         if self.settings.celery_enabled:
             from app.jobs import tasks as celery_tasks
 
-            task_for_kind = {
-                INDEX_JOB_KIND: celery_tasks.index_document,
-                REPARSE_JOB_KIND: celery_tasks.reparse_document,
-                MEDIA_JOB_KIND: celery_tasks.generate_media,
-                SANDBOX_JOB_KIND: celery_tasks.run_sandbox,
-            }
             remaining: list[str] = []
             for job_id in job_ids:
-                task = task_for_kind.get(kinds.get(job_id))
+                task_name = CELERY_TASK_NAMES.get(kinds.get(job_id, ''))
+                task = getattr(celery_tasks, task_name, None) if task_name else None
                 if task is not None:
                     # Correlation ids travel as message headers so the worker can set
                     # the tenant/request/job contextvars before running the task.
@@ -173,10 +163,7 @@ class JobDispatcher:
             )).first()
             if row is None:
                 return None
-            if (
-                tenant is not None and not tenant.is_bypass
-                and row.organization_id != tenant.organization_id
-            ):
+            if leases.foreign_tenant(tenant, row.organization_id):
                 logger.warning('refusing to run job %s outside its tenant', job_id)
                 return None
             return row.organization_id
@@ -226,7 +213,7 @@ class JobDispatcher:
                 # Re-checked under the claim transaction: the caller in another tenant
                 # can neither run nor disturb this job; the reconciler picks it up.
                 owner = await db.scalar(select(Job.organization_id).where(Job.id == job_id))
-                if owner != tenant.organization_id:
+                if leases.foreign_tenant(tenant, owner):
                     logger.warning('refusing to run job %s outside its tenant', job_id)
                     return None
             job = await db.get(Job, job_id)
@@ -255,7 +242,7 @@ class JobDispatcher:
                 job_id=job.id,
                 organization_id=job.organization_id,
                 kind=job.kind,
-                payload=parse_payload(job.payload),
+                payload=leases.parse_payload(job.payload),
                 attempt=lease.attempt,
                 worker_id=worker_id,
                 attempt_token=lease.attempt_token,
@@ -271,7 +258,9 @@ class JobDispatcher:
                 )
             return JOB_KIND_UNSUPPORTED
 
-        keep_alive = asyncio.create_task(self._keep_alive(lease))
+        keep_alive = asyncio.create_task(
+            leases.keep_alive(self.database, self.settings, lease)
+        )
         started = time.perf_counter()
         try:
             with tenancy.tenant_scope(context.organization_id):
@@ -344,15 +333,6 @@ class JobDispatcher:
             if status is not None:
                 results.append(status)
         return results
-
-    async def _keep_alive(self, lease: leases.JobLease) -> None:
-        interval = self.settings.job_heartbeat_seconds
-        lease_ms = self.settings.job_lease_seconds * 1000
-        while True:
-            await asyncio.sleep(interval)
-            async with self.database.sessions.begin() as db:
-                if not await leases.heartbeat(db, lease, lease_ms=lease_ms):
-                    return
 
     async def drain(self) -> None:
         if self._tasks:

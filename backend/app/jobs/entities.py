@@ -4,8 +4,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.auth.entities import Audit, Identity, now_ms
 from app.db import Base
 
-JOB_STATUSES = frozenset({'queued', 'running', 'succeeded', 'failed'})
-
 
 class Job(Identity, Audit, Base):
     """A unit of recoverable work.

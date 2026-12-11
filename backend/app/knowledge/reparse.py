@@ -18,7 +18,7 @@ import json
 import logging
 from dataclasses import dataclass
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import PlatformError
@@ -34,7 +34,6 @@ from app.knowledge.ingest import (
     REPARSE_JOB_KIND,
     chunk_options,
     desired_fingerprint,
-    enqueue_dirty_reparses,
     parse_with_profile,
     read_profile,
     write_ingest_settings,
@@ -63,14 +62,6 @@ class ReparseOutcome:
     error: str | None = None
     segments: int = 0
     index_job_id: str | None = None
-
-
-def _payload(job: Job) -> dict:
-    try:
-        value = json.loads(job.payload or '{}')
-    except ValueError:
-        return {}
-    return value if isinstance(value, dict) else {}
 
 
 def _segment(
@@ -124,13 +115,9 @@ class ReparseService:
         outcome = ReparseOutcome('skipped')
         async with self.database.sessions.begin() as db:
             job = await db.get(Job, context.job_id)
-            if (
-                job is None
-                or job.status != 'running'
-                or job.attempt_token != lease.attempt_token
-            ):
+            if not leases.still_owned(job, lease):
                 return ReparseOutcome('skipped')
-            payload = _payload(job)
+            payload = leases.parse_payload(job.payload)
             document = await db.get(KnowledgeDocument, str(payload.get('documentId') or ''))
             if document is None or document.organization_id != context.organization_id:
                 await leases.fail_job(db, lease, '文档不存在', permanent=True)
@@ -236,12 +223,7 @@ class ReparseJobHandler:
         self.schedule = schedule
 
     async def __call__(self, context: JobContext, database) -> JobResult:
-        lease = leases.JobLease(
-            job_id=context.job_id,
-            attempt=context.attempt,
-            attempt_token=context.attempt_token,
-            worker_id=context.worker_id,
-        )
+        lease = leases.JobLease.from_context(context)
         outcome = await self.service.run_claimed(context, lease)
         if outcome.status == 'skipped':
             return JobResult(status='skipped')
@@ -257,25 +239,6 @@ class ReparseJobHandler:
         )
 
 
-async def enqueue_dirty(db: AsyncSession, settings: Settings, limit: int = 100) -> list[str]:
-    """Compatibility wrapper used by the reconciler."""
-    return await enqueue_dirty_reparses(db, settings, limit=limit)
-
-
-async def queued_reparse_document_ids(db: AsyncSession) -> set[str]:
-    rows = list(await db.scalars(select(Job).where(
-        Job.kind == REPARSE_JOB_KIND,
-        Job.status.in_(('queued', 'running')),
-    )))
-    ids: set[str] = set()
-    for job in rows:
-        document_id = _payload(job).get('documentId')
-        if document_id:
-            ids.add(str(document_id))
-    return ids
-
-
 __all__ = [
     'REPARSE_JOB_KIND', 'ReparseJobHandler', 'ReparseService',
-    'enqueue_dirty', 'queued_reparse_document_ids',
 ]

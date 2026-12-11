@@ -8,7 +8,10 @@ completion and failure are all rejected instead of resurrecting stale work.
 
 from __future__ import annotations
 
+import asyncio
+import json
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from sqlalchemy import select, update
@@ -16,6 +19,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.entities import now_ms
 from app.jobs.entities import Job
+from app.jobs.registry import JobContext
+
+if TYPE_CHECKING:
+    from app.db import Database
+    from app.settings import Settings
 
 DEFAULT_LEASE_MS = 120_000
 DEFAULT_STALE_MS = 60_000
@@ -29,6 +37,23 @@ class JobLease:
     attempt_token: str
     worker_id: str
 
+    @classmethod
+    def from_context(cls, context: JobContext) -> JobLease:
+        return cls(
+            job_id=context.job_id,
+            attempt=context.attempt,
+            attempt_token=context.attempt_token,
+            worker_id=context.worker_id,
+        )
+
+
+def parse_payload(raw: str | None) -> dict:
+    try:
+        value = json.loads(raw or '{}')
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
 
 def _owned(lease: JobLease):
     return (
@@ -36,6 +61,32 @@ def _owned(lease: JobLease):
         Job.status == 'running',
         Job.attempt_token == lease.attempt_token,
     )
+
+
+def still_owned(job: Job | None, lease: JobLease) -> bool:
+    return (
+        job is not None
+        and job.status == 'running'
+        and job.attempt_token == lease.attempt_token
+    )
+
+
+def foreign_tenant(tenant, organization_id: str) -> bool:
+    return (
+        tenant is not None
+        and not tenant.is_bypass
+        and tenant.organization_id != organization_id
+    )
+
+
+async def _update_owned(db: AsyncSession, lease: JobLease, **values) -> bool:
+    result = await db.execute(
+        update(Job)
+        .where(*_owned(lease))
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount == 1
 
 
 async def claim_job(
@@ -72,30 +123,19 @@ async def claim_job(
 async def heartbeat(
     db: AsyncSession, lease: JobLease, *, lease_ms: int = DEFAULT_LEASE_MS,
 ) -> bool:
-    result = await db.execute(
-        update(Job)
-        .where(*_owned(lease))
-        .values(lease_expires_at=now_ms() + lease_ms)
-        .execution_options(synchronize_session=False)
-    )
-    return result.rowcount == 1
+    return await _update_owned(db, lease, lease_expires_at=now_ms() + lease_ms)
 
 
 async def complete_job(db: AsyncSession, lease: JobLease, *, progress: int = 100) -> bool:
-    result = await db.execute(
-        update(Job)
-        .where(*_owned(lease))
-        .values(
-            status='succeeded',
-            attempt_token=None,
-            worker_id=None,
-            lease_expires_at=None,
-            progress=progress,
-            error=None,
-        )
-        .execution_options(synchronize_session=False)
+    return await _update_owned(
+        db, lease,
+        status='succeeded',
+        attempt_token=None,
+        worker_id=None,
+        lease_expires_at=None,
+        progress=progress,
+        error=None,
     )
-    return result.rowcount == 1
 
 
 async def fail_job(
@@ -103,23 +143,28 @@ async def fail_job(
 ) -> bool:
     """Permanent failures stop; retryable ones go back to the queue for another attempt."""
     message = (error or '任务执行失败')[:2000]
-    if permanent:
-        values = {
-            'status': 'failed', 'attempt_token': None, 'worker_id': None,
-            'lease_expires_at': None, 'error': message,
-        }
-    else:
-        values = {
-            'status': 'queued', 'attempt_token': None, 'worker_id': None,
-            'lease_expires_at': None, 'available_at': now_ms(), 'error': message,
-        }
-    result = await db.execute(
-        update(Job)
-        .where(*_owned(lease))
-        .values(**values)
-        .execution_options(synchronize_session=False)
-    )
-    return result.rowcount == 1
+    values = {
+        'status': 'failed' if permanent else 'queued',
+        'attempt_token': None,
+        'worker_id': None,
+        'lease_expires_at': None,
+        'error': message,
+    }
+    if not permanent:
+        values['available_at'] = now_ms()
+    return await _update_owned(db, lease, **values)
+
+
+async def keep_alive(
+    database: Database, settings: Settings, lease: JobLease,
+) -> None:
+    interval = settings.job_heartbeat_seconds
+    lease_ms = settings.job_lease_seconds * 1000
+    while True:
+        await asyncio.sleep(interval)
+        async with database.sessions.begin() as db:
+            if not await heartbeat(db, lease, lease_ms=lease_ms):
+                return
 
 
 async def reconcile_jobs(

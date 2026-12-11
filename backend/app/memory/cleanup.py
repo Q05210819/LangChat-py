@@ -47,21 +47,8 @@ class CleanupOutcome:
     skipped_ids: list[str] = field(default_factory=list)
 
 
-def _payload(job: Job) -> dict:
-    try:
-        value = json.loads(job.payload or '{}')
-    except ValueError:
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
 def _operation_metadata(raw: str | None, *, purged_at: int) -> str:
-    try:
-        value = json.loads(raw or '{}')
-    except (TypeError, ValueError):
-        value = {}
-    if not isinstance(value, dict):
-        value = {}
+    value = leases.parse_payload(raw)
     # Never carry erased content forward; only explainability metadata survives.
     value.pop('content', None)
     value['purgedAt'] = purged_at
@@ -102,13 +89,9 @@ class MemoryCleanupService:
     ) -> CleanupOutcome:
         async with self.database.sessions.begin() as db:
             job = await db.get(Job, context.job_id)
-            if (
-                job is None
-                or job.status != 'running'
-                or job.attempt_token != lease.attempt_token
-            ):
+            if not leases.still_owned(job, lease):
                 return CleanupOutcome('skipped')
-            payload = _payload(job)
+            payload = leases.parse_payload(job.payload)
             owner_id = str(payload.get('ownerId') or job.creator or '')
             if not owner_id:
                 await leases.fail_job(db, lease, '缺少 ownerId', permanent=True)
@@ -193,12 +176,7 @@ class MemoryCleanupJobHandler:
         self.service = MemoryCleanupService(settings, database)
 
     async def __call__(self, context: JobContext, database) -> JobResult:
-        lease = leases.JobLease(
-            job_id=context.job_id,
-            attempt=context.attempt,
-            attempt_token=context.attempt_token,
-            worker_id=context.worker_id,
-        )
+        lease = leases.JobLease.from_context(context)
         outcome = await self.service.run_claimed(context, lease)
         if outcome.status == 'skipped':
             return JobResult(status='skipped')

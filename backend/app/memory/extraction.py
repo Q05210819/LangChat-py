@@ -105,12 +105,6 @@ def extract_candidates(
     return candidates
 
 
-def _payload(job: Job) -> dict:
-    try:
-        value = json.loads(job.payload or '{}')
-    except ValueError:
-        return {}
-    return value if isinstance(value, dict) else {}
 
 
 async def enqueue_extraction(
@@ -151,13 +145,9 @@ class MemoryExtractionService:
     ) -> ExtractionOutcome:
         async with self.database.sessions.begin() as db:
             job = await db.get(Job, context.job_id)
-            if (
-                job is None
-                or job.status != 'running'
-                or job.attempt_token != lease.attempt_token
-            ):
+            if not leases.still_owned(job, lease):
                 return ExtractionOutcome('skipped')
-            payload = _payload(job)
+            payload = leases.parse_payload(job.payload)
             conversation_id = str(payload.get('conversationId') or '')
             owner_id = str(payload.get('ownerId') or job.creator or '')
             conversation = await db.get(Conversation, conversation_id)
@@ -239,12 +229,7 @@ class MemoryExtractJobHandler:
         self.service = MemoryExtractionService(settings, database)
 
     async def __call__(self, context: JobContext, database) -> JobResult:
-        lease = leases.JobLease(
-            job_id=context.job_id,
-            attempt=context.attempt,
-            attempt_token=context.attempt_token,
-            worker_id=context.worker_id,
-        )
+        lease = leases.JobLease.from_context(context)
         outcome = await self.service.run_claimed(context, lease)
         if outcome.status == 'skipped':
             return JobResult(status='skipped')
