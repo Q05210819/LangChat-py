@@ -25,7 +25,10 @@
     "approval": "人工审批"
   },
   "canvas": {
-    "pickTarget": "已选中输出端口，点击目标节点的输入端口完成连线。"
+    "pickTarget": "已选中输出端口，点击目标节点的输入端口完成连线。",
+    "zoomIn": "放大画布",
+    "zoomOut": "缩小画布",
+    "zoomReset": "重置缩放"
   },
   "fields": {
     "nodeId": "节点 ID",
