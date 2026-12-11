@@ -15,7 +15,7 @@ A stock ``alembic check`` diffs ORM metadata against the live database and there
 * ``migrations/env.py`` passes :func:`include_object` to Alembic so autogenerate/``check``
   ignore exactly these objects — ``alembic check`` then exits 0 on a clean head while any
   *new*, unlisted drift still surfaces (and fails the check);
-* ``app/tenancy/drill.py`` uses :data:`KNOWN_PREEXISTING_DRIFT` to assert the migration
+* ``app/tenancy/drill.py`` uses :func:`unexpected_drift` to assert the migration
   drill introduces no drift beyond this documented baseline.
 
 Adding schema outside the ORM is a deliberate design choice; when you do it, add the

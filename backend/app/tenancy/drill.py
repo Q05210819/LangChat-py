@@ -45,7 +45,7 @@ import psycopg
 from sqlalchemy.engine import make_url
 
 from app.auth.entities import now_ms
-from app.schema_drift import KNOWN_PREEXISTING_DRIFT
+from app.schema_drift import unexpected_drift
 from app.settings import Settings
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -542,7 +542,7 @@ def run(args) -> dict:
         # op outside the set means the migration itself really is unclean.
         head_ops = _alembic_check_ops(args.database_url)
         report['alembicCheckDrift'] = sorted(head_ops)
-        unexpected = head_ops - KNOWN_PREEXISTING_DRIFT
+        unexpected = unexpected_drift(head_ops)
         if unexpected:
             report['alembicCheck'] = 'dirty'
             report['problems'] = [
@@ -593,7 +593,7 @@ def run(args) -> dict:
 
         # Round-trip must restore the exact same (baseline) autogenerate state.
         re_ops = _alembic_check_ops(args.database_url)
-        re_unexpected = re_ops - KNOWN_PREEXISTING_DRIFT
+        re_unexpected = unexpected_drift(re_ops)
         if re_unexpected:
             report['alembicCheck'] = 'dirty'
             report['problems'] = [
