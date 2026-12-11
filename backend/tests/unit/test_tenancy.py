@@ -7,7 +7,7 @@ This test scans every Python file in ``app/`` for calls that bypass ORM filterin
 
 It ensures each such call either:
 1. Contains an explicit ``organization_id`` condition (string match)
-2. Is wrapped in ``bypass_block()`` or preceded by ``bypass_tenancy()``
+2. Is wrapped in ``tenant_bypass()``
 3. Is explicitly allowlisted in ``BYPASS_INVENTORY.md``
 
 The test is expected to **fail** in Wave 1‑C, producing a report that guides developers
@@ -49,42 +49,17 @@ BYPASS_CALLS = {
     "delete",         # sqlalchemy.delete()
 }
 
-# Context managers that temporarily disable tenant filtering.
-BYPASS_CONTEXTS = {"bypass_block"}
-
-# Functions that globally disable tenant filtering.
-BYPASS_GLOBALS = {"bypass_tenancy"}
-
-
 class BypassVisitor(ast.NodeVisitor):
-    """AST visitor that collects bypass calls and their context."""
+    """AST visitor that collects bypass calls."""
     def __init__(self, filepath: str):
         self.filepath = filepath
-        self.findings = []  # list of (line, col, call_name, context_info)
-        self.current_context = []  # stack of context managers/functions
+        self.findings = []  # list of (line, col, call_name)
 
     def visit_Call(self, node: ast.Call) -> None:
         # Determine the call name as a string.
         call_name = self._call_name(node)
         if call_name in BYPASS_CALLS:
-            self.findings.append((
-                node.lineno, node.col_offset, call_name,
-                self.current_context.copy(),
-            ))
-        self.generic_visit(node)
-
-    def visit_With(self, node: ast.With) -> None:
-        # Check if this is a bypass_block context manager.
-        for item in node.items:
-            ctx_name = self._call_name(item.context_expr)
-            if ctx_name in BYPASS_CONTEXTS:
-                self.current_context.append(ctx_name)
-                try:
-                    self.generic_visit(node)
-                finally:
-                    if self.current_context and self.current_context[-1] == ctx_name:
-                        self.current_context.pop()
-                return
+            self.findings.append((node.lineno, node.col_offset, call_name))
         self.generic_visit(node)
 
     def _call_name(self, node) -> str:
@@ -120,11 +95,7 @@ def scan_file(filepath: Path) -> tuple[list, list]:
 
     # For each finding, check if the line (or nearby lines) contain an org‑id pattern.
     lines_without_org = []
-    for lineno, col, call_name, ctx in visitor.findings:
-        # If the call is inside a bypass context, it's exempt.
-        if any(c in BYPASS_CONTEXTS for c in ctx):
-            continue
-
+    for lineno, col, call_name in visitor.findings:
         # Check a window around the call line.
         start = max(0, lineno - 3)
         end = min(len(lines), lineno + 3)
@@ -132,7 +103,7 @@ def scan_file(filepath: Path) -> tuple[list, list]:
 
         has_org_id = any(pattern.search(window) for pattern in ORG_ID_PATTERNS)
         if not has_org_id:
-            lines_without_org.append((lineno, call_name, ctx))
+            lines_without_org.append((lineno, call_name))
 
     return visitor.findings, lines_without_org
 
@@ -166,9 +137,8 @@ def test_bypass_inventory():
         report = ["Tenant‑bypass calls without explicit organization_id constraint:\n"]
         for filepath in sorted(violations.keys()):
             report.append(f"  {filepath}:")
-            for lineno, call_name, ctx in violations[filepath]:
-                ctx_str = f" [in {', '.join(ctx)}]" if ctx else ""
-                report.append(f"    line {lineno}: {call_name}{ctx_str}")
+            for lineno, call_name in violations[filepath]:
+                report.append(f"    line {lineno}: {call_name}")
         report.append(f"\nTotal bypass calls scanned: {total_calls}")
         report.append(f"Files with violations: {len(violations)}")
         pytest.fail("\n".join(report))
@@ -178,13 +148,13 @@ def test_bypass_inventory():
 
 
 def test_shadow_filter_logs_warning():
-    """Smoke test that the shadow filter can be installed without crashing."""
-    from app.tenancy.filter import install_tenant_filter
+    """Smoke test that the filter module imports and the registry can be built."""
+    from app.tenancy import filter as tenancy_filter
     from app.tenancy.registry import startup_registration
 
-    # Should not raise.
+    # Importing the module installs the do_orm_execute listener; should not raise.
     startup_registration()
-    install_tenant_filter()
+    assert callable(tenancy_filter.tenant_filtering_listener)
 
 
 def test_tenant_context_set_reset():
@@ -201,16 +171,6 @@ def test_tenant_context_set_reset():
     reset_context()
     assert current() is None
 
-
-@pytest.mark.asyncio
-async def test_bypass_block_requires_context():
-    """bypass_block() should raise when no tenant context is active."""
-    from app.tenancy.context import bypass_block
-
-    with pytest.raises(RuntimeError, match="requires an active tenant context"):
-        # No context set → should raise.
-        async with bypass_block():
-            pass
 
 def test_wave5_lifecycle_models_are_tenant_scoped():
     """The five Wave 5 tables are classified as tenant models, not parent-scoped."""

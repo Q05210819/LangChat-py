@@ -7,14 +7,21 @@ filter.
 
 from __future__ import annotations
 
-from app.tenancy.filter import install_tenant_filter
+import logging
+
+from app.tenancy.filter import TENANCY_ENFORCE
 from app.tenancy.registry import startup_registration
+
+logger = logging.getLogger(__name__)
 
 
 def install_tenancy() -> None:
     """Classify models and install the tenant filter (safe to call repeatedly)."""
     startup_registration()
-    install_tenant_filter()
+    if TENANCY_ENFORCE:
+        logger.info('Tenant filtering is ENABLED (fail-closed enforcement)')
+    else:
+        logger.warning('Tenant filtering is DISABLED (legacy/test mode)')
 
 
 __all__ = ['install_tenancy']
